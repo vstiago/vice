@@ -1,0 +1,291 @@
+"""User configuration, project `.vice.toml`, and workspace trust security model.
+
+Security boundary (non-negotiable):
+- Custom compiler executables and command templates are loaded EXCLUSIVELY from
+  user-owned ``compilers.toml`` (``~/.config/vice/compilers.toml`` or
+  ``%APPDATA%\\vice\\compilers.toml``).
+- Project-local ``.vice.toml`` files can NEVER define compilers/executables;
+  even project flags require explicit workspace trust keyed by canonical path
+  and SHA-256 content hash.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import sys
+import tomllib
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Literal, cast
+
+from vice_core.schema import InputMode, OutputMode
+
+ParserPreset = Literal["gas", "passthrough"]
+VALID_PARSER_PRESETS: frozenset[str] = frozenset({"gas", "passthrough"})
+VALID_INPUT_MODES: frozenset[str] = frozenset({"stdin", "file"})
+VALID_OUTPUT_MODES: frozenset[str] = frozenset({"stdout", "file"})
+
+
+class SecurityBoundaryError(ValueError):
+    """Raised when an untrusted or project-scoped file attempts forbidden config."""
+
+
+@dataclass(frozen=True)
+class CustomCompilerConfig:
+    """Declarative compiler definition loaded ONLY from user-owned ``compilers.toml``."""
+
+    id: str
+    name: str
+    executable: str
+    args: tuple[str, ...] = ()
+    languages: tuple[str, ...] = ()
+    input_mode: InputMode = "stdin"
+    output_mode: OutputMode = "stdout"
+    parser: ParserPreset = "gas"
+    temp_suffix: str = ".c"
+    target: str = ""
+
+
+@dataclass(frozen=True)
+class ProjectConfig:
+    """Safe project-level defaults loaded from a TRUSTED repository ``.vice.toml``."""
+
+    default_compiler: str | None = None
+    flags: tuple[str, ...] = ()
+    source_file: Path | None = None
+
+
+def default_user_config_dir() -> Path:
+    """Return user-owned config directory for ``compilers.toml``."""
+    if sys.platform == "win32":
+        appdata = os.environ.get("APPDATA")
+        if appdata:
+            return Path(appdata) / "vice"
+        return Path.home() / "AppData" / "Roaming" / "vice"
+    xdg = os.environ.get("XDG_CONFIG_HOME")
+    if xdg:
+        return Path(xdg) / "vice"
+    return Path.home() / ".config" / "vice"
+
+
+def default_user_state_dir() -> Path:
+    """Return user-owned state directory for ``trust.json``."""
+    if sys.platform == "win32":
+        local = os.environ.get("LOCALAPPDATA")
+        if local:
+            return Path(local) / "vice"
+        return Path.home() / "AppData" / "Local" / "vice"
+    xdg = os.environ.get("XDG_STATE_HOME")
+    if xdg:
+        return Path(xdg) / "vice"
+    return Path.home() / ".local" / "state" / "vice"
+
+
+def file_sha256(path: Path) -> str:
+    """Compute SHA-256 hex digest of a file's bytes."""
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def canonical_key(path: Path) -> str:
+    """Canonical path string for stable cross-platform trust map keys."""
+    resolved = str(path.resolve())
+    if sys.platform == "win32":
+        return resolved.lower()
+    return resolved
+
+
+class WorkspaceTrustStore:
+    """Persistent allow-list mapping canonical config file path -> trusted SHA-256 hash."""
+
+    def __init__(self, store_path: Path | None = None) -> None:
+        self._path = store_path or (default_user_state_dir() / "trust.json")
+
+    @property
+    def path(self) -> Path:
+        return self._path
+
+    def _load(self) -> dict[str, str]:
+        if not self._path.is_file():
+            return {}
+        try:
+            raw = json.loads(self._path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return {}
+        if not isinstance(raw, dict):
+            return {}
+        return {str(k): str(v) for k, v in raw.items() if isinstance(k, str) and isinstance(v, str)}
+
+    def _save(self, entries: dict[str, str]) -> None:
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        self._path.write_text(
+            json.dumps(entries, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+
+    def is_trusted(self, config_file: Path) -> bool:
+        """Return True iff ``config_file`` exists and its exact SHA-256 hash is trusted."""
+        if not config_file.is_file():
+            return False
+        entries = self._load()
+        expected = entries.get(canonical_key(config_file))
+        if not expected:
+            return False
+        return expected == file_sha256(config_file)
+
+    def trust(self, config_file: Path) -> str:
+        """Record ``config_file``'s current SHA-256 hash as trusted and return the digest."""
+        if not config_file.is_file():
+            raise FileNotFoundError(f"Cannot trust missing file: {config_file}")
+        digest = file_sha256(config_file)
+        entries = self._load()
+        entries[canonical_key(config_file)] = digest
+        self._save(entries)
+        return digest
+
+    def revoke(self, config_file: Path) -> bool:
+        """Remove ``config_file`` from the trust allow-list."""
+        entries = self._load()
+        key = canonical_key(config_file)
+        if key not in entries:
+            return False
+        del entries[key]
+        self._save(entries)
+        return True
+
+    def list_trusted(self) -> dict[str, str]:
+        return self._load()
+
+
+def load_user_compilers(config_path: Path | None = None) -> list[CustomCompilerConfig]:
+    """Load user-defined compilers from user-owned ``compilers.toml``."""
+    path = config_path or (default_user_config_dir() / "compilers.toml")
+    if not path.is_file():
+        return []
+
+    raw = tomllib.loads(path.read_text(encoding="utf-8"))
+    compilers_table = raw.get("compilers", {})
+    if not isinstance(compilers_table, dict):
+        raise ValueError("[compilers] in compilers.toml must be a table")
+
+    out: list[CustomCompilerConfig] = []
+    for comp_id, entry in compilers_table.items():
+        if not isinstance(entry, dict):
+            raise ValueError(f"[compilers.{comp_id}] must be a table")
+        exe = entry.get("executable")
+        if not isinstance(exe, str) or not exe.strip():
+            raise ValueError(f"[compilers.{comp_id}].executable must be a non-empty string")
+        name = entry.get("name", comp_id)
+        if not isinstance(name, str):
+            raise ValueError(f"[compilers.{comp_id}].name must be a string")
+
+        args_raw = entry.get("args", [])
+        if not isinstance(args_raw, list) or not all(isinstance(a, str) for a in args_raw):
+            raise ValueError(f"[compilers.{comp_id}].args must be a list of strings")
+
+        langs_raw = entry.get("languages", [])
+        if not isinstance(langs_raw, list) or not all(isinstance(lang, str) for lang in langs_raw):
+            raise ValueError(f"[compilers.{comp_id}].languages must be a list of strings")
+
+        in_mode = entry.get("input_mode", "stdin")
+        if in_mode not in VALID_INPUT_MODES:
+            raise ValueError(f"[compilers.{comp_id}].input_mode invalid: {in_mode!r}")
+
+        out_mode = entry.get("output_mode", "stdout")
+        if out_mode not in VALID_OUTPUT_MODES:
+            raise ValueError(f"[compilers.{comp_id}].output_mode invalid: {out_mode!r}")
+
+        parser = entry.get("parser", "gas")
+        if parser not in VALID_PARSER_PRESETS:
+            raise ValueError(f"[compilers.{comp_id}].parser invalid: {parser!r}")
+
+        temp_suffix = entry.get("temp_suffix", ".c")
+        if not isinstance(temp_suffix, str):
+            raise ValueError(f"[compilers.{comp_id}].temp_suffix must be a string")
+
+        target = entry.get("target", "")
+        if not isinstance(target, str):
+            raise ValueError(f"[compilers.{comp_id}].target must be a string")
+
+        out.append(
+            CustomCompilerConfig(
+                id=str(comp_id),
+                name=name,
+                executable=exe,
+                args=tuple(args_raw),
+                languages=tuple(lang.lower() for lang in langs_raw),
+                input_mode=cast(InputMode, in_mode),
+                output_mode=cast(OutputMode, out_mode),
+                parser=cast(ParserPreset, parser),
+                temp_suffix=temp_suffix,
+                target=target,
+            )
+        )
+    return out
+
+
+def find_project_config_file(start_dir: Path) -> Path | None:
+    """Walk upward from ``start_dir`` to locate the nearest ``.vice.toml``."""
+    cur = start_dir.resolve()
+    if cur.is_file():
+        cur = cur.parent
+    for parent in (cur, *cur.parents):
+        candidate = parent / ".vice.toml"
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def load_project_config(
+    start_dir: Path,
+    *,
+    trust_store: WorkspaceTrustStore | None = None,
+) -> tuple[ProjectConfig | None, Path | None]:
+    """Load nearest ``.vice.toml`` ONLY if trusted.
+
+    Returns ``(config, untrusted_path)``. If a ``.vice.toml`` exists but is NOT
+    trusted, returns ``(None, path)`` so callers can prompt ``:ViceTrust``.
+    Raises :class:`SecurityBoundaryError` if a project ``.vice.toml`` attempts
+    to define custom compilers/executables.
+    """
+    cfg_path = find_project_config_file(start_dir)
+    if cfg_path is None:
+        return None, None
+
+    store = trust_store or WorkspaceTrustStore()
+    if not store.is_trusted(cfg_path):
+        return None, cfg_path
+
+    raw = tomllib.loads(cfg_path.read_text(encoding="utf-8"))
+
+    # Hard security boundary: repository .vice.toml may NEVER define compilers or executables.
+    forbidden_keys = {"compilers", "compiler_command", "executable", "command", "commands"}
+    present_forbidden = forbidden_keys.intersection(raw.keys())
+    if present_forbidden:
+        names = ", ".join(sorted(present_forbidden))
+        raise SecurityBoundaryError(
+            f"Project .vice.toml cannot define custom compilers or executables ({names}); "
+            "move compiler definitions to user-owned compilers.toml."
+        )
+
+    default_compiler = raw.get("default_compiler")
+    if default_compiler is not None and not isinstance(default_compiler, str):
+        raise ValueError(".vice.toml default_compiler must be a string")
+
+    flags_raw = raw.get("flags", [])
+    if not isinstance(flags_raw, list) or not all(isinstance(f, str) for f in flags_raw):
+        raise ValueError(".vice.toml flags must be a list of strings")
+
+    return (
+        ProjectConfig(
+            default_compiler=default_compiler,
+            flags=tuple(flags_raw),
+            source_file=cfg_path,
+        ),
+        None,
+    )
