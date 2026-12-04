@@ -43,6 +43,7 @@ function M.setup(opts)
   if opts.keymaps and type(opts.keymaps) == "table" then
     local map_targets = {
       open = "<Plug>(ViceOpen)",
+      compare = "<Plug>(ViceCompare)",
       close = "<Plug>(ViceClose)",
       toggle_highlight = "<Plug>(ViceToggleHighlight)",
       compilers = "<Plug>(ViceCompilers)",
@@ -59,6 +60,10 @@ end
 
 function M.open(compiler_id, extra_args)
   return vim.fn["vice#core#open"](compiler_id or "", extra_args or {})
+end
+
+function M.compare(args)
+  return vim.fn["vice#core#compare"](args or {})
 end
 
 function M.close()

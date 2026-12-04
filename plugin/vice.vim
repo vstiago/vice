@@ -39,6 +39,8 @@ endfunction
 
 command! -nargs=* -complete=customlist,s:complete_open ViceOpen
       \ call s:cmd_open([<f-args>])
+command! -nargs=* -complete=customlist,s:complete_open ViceCompare
+      \ call vice#core#compare([<f-args>])
 command! -nargs=0 ViceClose
       \ call vice#core#close()
 command! -nargs=* ViceFlags
@@ -54,6 +56,7 @@ command! -nargs=0 ViceCheckHealth
 
 " Non-invasive opt-in <Plug> mappings (no hardcoded leader mappings)
 nnoremap <silent> <Plug>(ViceOpen)            :<C-u>ViceOpen<CR>
+nnoremap <silent> <Plug>(ViceCompare)         :<C-u>ViceCompare<CR>
 nnoremap <silent> <Plug>(ViceClose)           :<C-u>ViceClose<CR>
 nnoremap <silent> <Plug>(ViceToggleHighlight) :<C-u>ViceToggleHighlight<CR>
 nnoremap <silent> <Plug>(ViceCompilers)       :<C-u>ViceCompilers<CR>

@@ -28,6 +28,15 @@ engine asynchronously over binary NDJSON JSON-RPC 2.0.
         source buffer with different compilers or flags (e.g., `:ViceOpen
         clang -O0` and `:ViceOpen clang -O3`) to compare outputs side-by-side.
 
+:ViceCompare [specA] vs [specB]                                 *:ViceCompare*
+        Convenience command opening two synchronized mirrors side-by-side for
+        the current source buffer. With no arguments, compares `-O0` vs `-O3`.
+        Examples:
+            :ViceCompare
+            :ViceCompare clang -O0 vs clang -O3
+            :ViceCompare clang -O2 vs llvm-ir -O1
+            :ViceCompare gcc clang
+
 :ViceClose                                                        *:ViceClose*
         Close the current `vice` assembly mirror, or close all mirrors
         attached to the current source buffer and clear highlights.
@@ -66,6 +75,7 @@ your `vimrc` or `init.lua`:
 
 Available `<Plug>` targets:
     <Plug>(ViceOpen)
+    <Plug>(ViceCompare)
     <Plug>(ViceClose)
     <Plug>(ViceToggleHighlight)
     <Plug>(ViceCompilers)

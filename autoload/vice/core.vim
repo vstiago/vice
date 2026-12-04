@@ -130,6 +130,57 @@ function! vice#core#open(compiler_id, extra_args) abort
   return l:pane.pane_id
 endfunction
 
+function! s:parse_spec_tokens(tokens) abort
+  if empty(a:tokens)
+    return {'compiler': '', 'args': []}
+  endif
+  if a:tokens[0] =~# '^-'
+    return {'compiler': '', 'args': copy(a:tokens)}
+  endif
+  return {'compiler': a:tokens[0], 'args': a:tokens[1:]}
+endfunction
+
+function! vice#core#compare(fargs) abort
+  let l:left_tokens = []
+  let l:right_tokens = []
+
+  if empty(a:fargs)
+    let l:left_tokens = ['-O0']
+    let l:right_tokens = ['-O3']
+  else
+    let l:sep_idx = -1
+    let l:i = 0
+    while l:i < len(a:fargs)
+      if a:fargs[l:i] ==? 'vs' || a:fargs[l:i] ==# '::'
+        let l:sep_idx = l:i
+        break
+      endif
+      let l:i += 1
+    endwhile
+
+    if l:sep_idx >= 0
+      let l:left_tokens = l:sep_idx > 0 ? a:fargs[0 : l:sep_idx - 1] : []
+      let l:right_tokens = (l:sep_idx + 1 < len(a:fargs)) ? a:fargs[l:sep_idx + 1 :] : []
+    elseif len(a:fargs) == 2
+      let l:left_tokens = [a:fargs[0]]
+      let l:right_tokens = [a:fargs[1]]
+    else
+      call vice#compat#notify('Usage: :ViceCompare [specA] vs [specB] (e.g. :ViceCompare clang -O0 vs clang -O3)', 'warn')
+      return []
+    endif
+  endif
+
+  let l:left = s:parse_spec_tokens(l:left_tokens)
+  let l:right = s:parse_spec_tokens(l:right_tokens)
+
+  let l:p1 = vice#core#open(l:left.compiler, l:left.args)
+  if empty(l:p1)
+    return []
+  endif
+  let l:p2 = vice#core#open(l:right.compiler, l:right.args)
+  return empty(l:p2) ? [l:p1] : [l:p1, l:p2]
+endfunction
+
 function! vice#core#compile_pane(src_bufnr, pane_id) abort
   let l:sess = get(s:sessions, string(a:src_bufnr), {})
   if empty(l:sess) || !has_key(l:sess.mirrors, a:pane_id)

@@ -179,3 +179,69 @@ qall!
         or Path(r"C:\Program Files\LLVM\bin\clang.exe").is_file()
     ):
         assert isinstance(result["asm_line_count"], int) and result["asm_line_count"] >= 5
+
+
+@pytest.mark.parametrize("editor", ["nvim", "vim"])
+def test_headless_editor_vice_compare_asm_and_llvm_ir(
+    editor: str,
+    tmp_path: Path,
+) -> None:
+    if not (shutil.which("clang") or Path(r"C:\Program Files\LLVM\bin\clang.exe").is_file()):
+        pytest.skip("clang not installed on this machine")
+
+    out_json = tmp_path / f"{editor}_compare.json"
+    script_path = tmp_path / f"run_compare_{editor}.vim"
+    script_path.write_text(
+        r"""
+set nocompatible
+set nomore
+let &runtimepath = $VICE_TEST_REPO . ',' . &runtimepath
+let g:vice_python_cmd = $VICE_TEST_PYTHON
+let g:vice_timeout_ms = 25000
+
+runtime plugin/vice.vim
+
+execute 'edit ' . fnameescape($VICE_TEST_SRC)
+let s:src_buf = bufnr('%')
+
+ViceCompare clang -O2 vs llvm-ir -O1
+let s:sess = vice#core#get_session(s:src_buf)
+let s:mirrors = values(get(s:sess, 'mirrors', {}))
+
+let s:waited = 0
+while s:waited < 15000
+  let s:ready = 1
+  for s:p in s:mirrors
+    if type(get(s:p, 'last_result', v:null)) != v:t_dict
+      let s:ready = 0
+      break
+    endif
+  endfor
+  if s:ready && len(s:mirrors) == 2
+    break
+  endif
+  sleep 50m
+  let s:waited += 50
+endwhile
+
+let s:fts = sort(map(copy(s:mirrors), 'getbufvar(v:val.dst_bufnr, "&filetype")'))
+let s:oks = map(copy(s:mirrors), 'type(get(v:val, "last_result", v:null)) == v:t_dict && get(v:val.last_result, "ok", 0) ? 1 : 0')
+
+let s:res = {
+      \ 'mirror_count': len(s:mirrors),
+      \ 'filetypes': s:fts,
+      \ 'oks': s:oks,
+      \ }
+
+call vice#core#shutdown_all()
+call writefile([json_encode(s:res)], $VICE_TEST_OUT)
+qall!
+""",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+    result = _run_editor_script(editor, script_path, out_json)
+    assert result["mirror_count"] == 2
+    assert result["filetypes"] == ["asm", "llvm"]
+    assert result["oks"] == [1, 1]
