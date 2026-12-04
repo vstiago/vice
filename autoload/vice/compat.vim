@@ -4,6 +4,7 @@
 let s:hl_count = 16
 let s:nvim_hl_ns = has('nvim') ? nvim_create_namespace('vice_highlights') : 0
 let s:nvim_stale_ns = has('nvim') ? nvim_create_namespace('vice_stale') : 0
+let s:nvim_diag_ns = has('nvim') ? nvim_create_namespace('vice_diagnostics') : 0
 let s:signs_defined = 0
 
 function! vice#compat#hl_count() abort
@@ -129,5 +130,83 @@ function! vice#compat#set_stale_dim(bufnr, enabled) abort
         let l:lnum += 1
       endwhile
     endif
+  endif
+endfunction
+
+function! vice#compat#clear_diagnostics(src_bufnr) abort
+  if !bufexists(a:src_bufnr)
+    return
+  endif
+  if has('nvim')
+    call v:lua.vim.diagnostic.reset(s:nvim_diag_ns, a:src_bufnr)
+  else
+    let l:winid = bufwinid(a:src_bufnr)
+    if l:winid != -1
+      call setloclist(l:winid, [], 'r', {'title': 'vice diagnostics'})
+    endif
+  endif
+endfunction
+
+function! vice#compat#set_diagnostics(src_bufnr, diagnostics) abort
+  if !bufexists(a:src_bufnr)
+    return
+  endif
+  if empty(a:diagnostics)
+    call vice#compat#clear_diagnostics(a:src_bufnr)
+    return
+  endif
+
+  if has('nvim')
+    let l:items = []
+    for l:d in a:diagnostics
+      let l:lnum = get(l:d, 'line', v:null)
+      let l:col = get(l:d, 'col', v:null)
+      let l:sev_str = get(l:d, 'severity', 'error')
+      let l:sev = l:sev_str ==# 'error' ? 1 : (l:sev_str ==# 'warning' ? 2 : 3)
+      call add(l:items, {
+            \ 'lnum': (type(l:lnum) == v:t_number && l:lnum >= 1) ? (l:lnum - 1) : 0,
+            \ 'col': (type(l:col) == v:t_number && l:col >= 1) ? (l:col - 1) : 0,
+            \ 'severity': l:sev,
+            \ 'source': 'vice',
+            \ 'message': get(l:d, 'message', ''),
+            \ })
+    endfor
+    call v:lua.vim.diagnostic.set(s:nvim_diag_ns, a:src_bufnr, l:items, {})
+  else
+    let l:winid = bufwinid(a:src_bufnr)
+    let l:qf_items = []
+    for l:d in a:diagnostics
+      let l:lnum = get(l:d, 'line', v:null)
+      let l:col = get(l:d, 'col', v:null)
+      let l:sev_str = get(l:d, 'severity', 'error')
+      let l:type = l:sev_str ==# 'error' ? 'E' : (l:sev_str ==# 'warning' ? 'W' : 'I')
+      call add(l:qf_items, {
+            \ 'bufnr': a:src_bufnr,
+            \ 'lnum': (type(l:lnum) == v:t_number && l:lnum >= 1) ? l:lnum : 1,
+            \ 'col': (type(l:col) == v:t_number && l:col >= 1) ? l:col : 1,
+            \ 'type': l:type,
+            \ 'text': get(l:d, 'message', ''),
+            \ })
+    endfor
+    if l:winid != -1
+      call setloclist(l:winid, [], 'r', {'title': 'vice diagnostics', 'items': l:qf_items})
+    endif
+  endif
+endfunction
+
+function! vice#compat#notify(msg, level) abort
+  if has('nvim')
+    let l:lv = a:level ==# 'error' ? 4 : (a:level ==# 'warn' ? 3 : 2)
+    call v:lua.vim.notify('[vice] ' . a:msg, l:lv)
+  else
+    if a:level ==# 'error'
+      echohl ErrorMsg
+    elseif a:level ==# 'warn'
+      echohl WarningMsg
+    else
+      echohl MoreMsg
+    endif
+    echom '[vice] ' . a:msg
+    echohl None
   endif
 endfunction
