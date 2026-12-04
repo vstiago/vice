@@ -245,3 +245,68 @@ qall!
     assert result["mirror_count"] == 2
     assert result["filetypes"] == ["asm", "llvm"]
     assert result["oks"] == [1, 1]
+
+
+@pytest.mark.parametrize("editor", ["nvim", "vim"])
+def test_headless_editor_vice_context_markdown_and_json(
+    editor: str,
+    tmp_path: Path,
+) -> None:
+    if not (shutil.which("clang") or Path(r"C:\Program Files\LLVM\bin\clang.exe").is_file()):
+        pytest.skip("clang not installed on this machine")
+
+    out_json = tmp_path / f"{editor}_context.json"
+    script_path = tmp_path / f"run_context_{editor}.vim"
+    script_path.write_text(
+        r"""
+set nocompatible
+set nomore
+let &runtimepath = $VICE_TEST_REPO . ',' . &runtimepath
+let g:vice_python_cmd = $VICE_TEST_PYTHON
+let g:vice_timeout_ms = 25000
+
+runtime plugin/vice.vim
+
+execute 'edit ' . fnameescape($VICE_TEST_SRC)
+let s:src_buf = bufnr('%')
+
+let s:p1 = vice#core#open('clang', ['-O2'])
+let s:sess = vice#core#get_session(s:src_buf)
+
+let s:waited = 0
+while s:waited < 15000
+  let s:p = get(s:sess.mirrors, s:p1, {})
+  if type(get(s:p, 'last_result', v:null)) == v:t_dict
+    break
+  endif
+  sleep 50m
+  let s:waited += 50
+endwhile
+
+3,5ViceContext markdown
+let s:md = getreg('"')
+3,5ViceContext json
+let s:js = getreg('"')
+
+let s:res = {'md': s:md, 'json_parsed': json_decode(s:js)}
+call vice#core#shutdown_all()
+call writefile([json_encode(s:res)], $VICE_TEST_OUT)
+qall!
+""",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+    result = _run_editor_script(editor, script_path, out_json)
+    md = str(result["md"])
+    assert "### Source: `math_cpp.cpp` (lines 3-5)" in md
+    assert "### Output: `clang`" in md
+    assert "square" in md
+
+    parsed = result["json_parsed"]
+    assert isinstance(parsed, dict)
+    assert parsed["schema_version"] == 1
+    assert parsed["source"]["start_line"] == 3
+    assert parsed["source"]["end_line"] == 5
+    assert len(parsed["mirrors"]) == 1
+    assert len(parsed["mirrors"][0]["lines"]) >= 2
