@@ -1,0 +1,245 @@
+"""Compiler adapter registry and high-level ``compile_source`` orchestrator."""
+
+from __future__ import annotations
+
+import subprocess
+import threading
+from collections.abc import Callable
+from pathlib import Path
+
+from vice_core.adapters.base import CompilerAdapter, CompilerDescriptor
+from vice_core.adapters.c_cpp import ClangAdapter, GccAdapter, infer_c_cpp_language
+from vice_core.adapters.custom import CustomAdapter
+from vice_core.compile_db import lookup_compile_flags
+from vice_core.config import (
+    SecurityBoundaryError,
+    WorkspaceTrustStore,
+    load_project_config,
+    load_user_compilers,
+)
+from vice_core.demangle import Demangler
+from vice_core.runner import run_command_spec
+from vice_core.schema import (
+    CompilationResult,
+    CompileRequest,
+    CompilerInfo,
+    CompileStats,
+    Diagnostic,
+)
+
+
+class CompilerRegistry:
+    """Registry combining built-in adapters with user-owned ``compilers.toml`` adapters."""
+
+    def __init__(
+        self,
+        *,
+        user_config_path: Path | None = None,
+        load_defaults: bool = True,
+        demangler: Demangler | None = None,
+    ) -> None:
+        self._adapters: dict[str, CompilerAdapter] = {}
+        self._aliases: dict[str, str] = {}
+        if load_defaults:
+            self.register(ClangAdapter(adapter_id="clang", demangler=demangler))
+            self.register(GccAdapter(adapter_id="gcc", demangler=demangler))
+            self._aliases["clang++"] = "clang"
+            self._aliases["g++"] = "gcc"
+            for cfg in load_user_compilers(user_config_path):
+                self.register(CustomAdapter(cfg, demangler=demangler))
+
+    def register(self, adapter: CompilerAdapter) -> None:
+        self._adapters[adapter.id] = adapter
+
+    def get(self, compiler_id: str) -> CompilerAdapter | None:
+        canonical = self._aliases.get(compiler_id, compiler_id)
+        return self._adapters.get(canonical)
+
+    def list_compilers(self) -> list[CompilerDescriptor]:
+        return [adapter.detect() for adapter in self._adapters.values()]
+
+    def resolve(
+        self,
+        compiler_id: str,
+        *,
+        filetype: str | None = None,
+        source_path: str | None = None,
+    ) -> CompilerAdapter | None:
+        if compiler_id and compiler_id != "auto":
+            return self.get(compiler_id)
+
+        # Auto-select the first available compiler matching inferred language.
+        lang = infer_c_cpp_language(filetype=filetype, source_path=source_path, default_lang="cpp")
+        target_lang = "cpp" if lang == "c++" else lang
+
+        for adapter in self._adapters.values():
+            desc = adapter.detect()
+            if desc.available and (not desc.languages or target_lang in desc.languages):
+                return adapter
+
+        # Fallback: first available compiler regardless of language tag.
+        for adapter in self._adapters.values():
+            if adapter.detect().available:
+                return adapter
+        return None
+
+
+def compile_source(
+    req: CompileRequest,
+    *,
+    registry: CompilerRegistry | None = None,
+    trust_store: WorkspaceTrustStore | None = None,
+    cancel_event: threading.Event | None = None,
+    on_process_start: Callable[[subprocess.Popen[bytes]], None] | None = None,
+) -> CompilationResult:
+    """Execute an end-to-end compilation and return a validated Schema v1 result."""
+    reg = registry or CompilerRegistry()
+    store = trust_store or WorkspaceTrustStore()
+
+    project_args: list[str] = []
+    cwd_override: str | None = None
+    untrusted_notices: list[Diagnostic] = []
+    compiler_id = req.compiler_id
+
+    if req.source_path:
+        src_path = Path(req.source_path)
+        try:
+            proj_cfg, untrusted_vice_toml = load_project_config(src_path, trust_store=store)
+        except SecurityBoundaryError as exc:
+            return CompilationResult.failure(
+                compiler=CompilerInfo(id=compiler_id, executable=""),
+                error_kind="internal_error",
+                exit_code=1,
+                raw_stderr=str(exc),
+                diagnostics=(
+                    Diagnostic(
+                        file=str(src_path),
+                        line=None,
+                        col=None,
+                        severity="error",
+                        message=str(exc),
+                    ),
+                ),
+                request_id=req.request_id,
+                buffer_tick=req.buffer_tick,
+            )
+
+        if untrusted_vice_toml is not None:
+            untrusted_notices.append(
+                Diagnostic(
+                    file=str(untrusted_vice_toml),
+                    line=None,
+                    col=None,
+                    severity="note",
+                    message=(
+                        f"Untrusted project config ignored: {untrusted_vice_toml}. "
+                        "Run :ViceTrust to allow project flags."
+                    ),
+                )
+            )
+        elif proj_cfg is not None:
+            project_args.extend(proj_cfg.flags)
+            if compiler_id == "auto" and proj_cfg.default_compiler:
+                compiler_id = proj_cfg.default_compiler
+
+        db_match, untrusted_db = lookup_compile_flags(src_path, trust_store=store)
+        if untrusted_db is not None:
+            untrusted_notices.append(
+                Diagnostic(
+                    file=str(untrusted_db),
+                    line=None,
+                    col=None,
+                    severity="note",
+                    message=(
+                        f"Untrusted compile_commands.json ignored: {untrusted_db}. "
+                        "Run :ViceTrust to allow project compile flags."
+                    ),
+                )
+            )
+        elif db_match is not None:
+            project_args.extend(db_match.args)
+            cwd_override = db_match.directory
+
+    adapter = reg.resolve(compiler_id, filetype=req.filetype, source_path=req.source_path)
+    if adapter is None:
+        return CompilationResult.failure(
+            compiler=CompilerInfo(id=compiler_id, executable=""),
+            error_kind="compiler_not_found",
+            exit_code=127,
+            raw_stderr=f"Compiler not found or unavailable: {compiler_id!r}",
+            diagnostics=tuple(untrusted_notices),
+            request_id=req.request_id,
+            buffer_tick=req.buffer_tick,
+        )
+
+    spec = adapter.build_command(req, project_args=project_args, cwd_override=cwd_override)
+    comp_info = adapter.compiler_info(spec)
+
+    run_res = run_command_spec(
+        spec,
+        req.source_text,
+        timeout_ms=req.timeout_ms,
+        max_output_bytes=req.max_output_bytes,
+        cancel_event=cancel_event,
+        on_process_start=on_process_start,
+    )
+
+    parsed_diags = adapter.parse_diagnostics(run_res.stderr, req)
+    all_diags = (*untrusted_notices, *parsed_diags)
+
+    if run_res.not_found:
+        return CompilationResult.failure(
+            compiler=comp_info,
+            error_kind="compiler_not_found",
+            exit_code=run_res.exit_code,
+            raw_stderr=run_res.stderr,
+            diagnostics=all_diags,
+            request_id=req.request_id,
+            buffer_tick=req.buffer_tick,
+            compile_ms=run_res.compile_ms,
+        )
+
+    if run_res.timed_out:
+        return CompilationResult.failure(
+            compiler=comp_info,
+            error_kind="timeout",
+            exit_code=run_res.exit_code,
+            raw_stderr=run_res.stderr or f"Compilation timed out after {req.timeout_ms}ms",
+            diagnostics=all_diags,
+            request_id=req.request_id,
+            buffer_tick=req.buffer_tick,
+            compile_ms=run_res.compile_ms,
+        )
+
+    if run_res.exit_code != 0 and not run_res.truncated:
+        return CompilationResult.failure(
+            compiler=comp_info,
+            error_kind="compile_error",
+            exit_code=run_res.exit_code,
+            raw_stderr=run_res.stderr,
+            diagnostics=all_diags,
+            request_id=req.request_id,
+            buffer_tick=req.buffer_tick,
+            compile_ms=run_res.compile_ms,
+        )
+
+    parsed_asm = adapter.parse_assembly(run_res.stdout, req)
+    return CompilationResult(
+        request_id=req.request_id,
+        buffer_tick=req.buffer_tick,
+        ok=True,
+        error_kind=None,
+        exit_code=0 if run_res.truncated else run_res.exit_code,
+        truncated=run_res.truncated or parsed_asm.truncated,
+        compiler=comp_info,
+        files=parsed_asm.files,
+        lines=parsed_asm.lines,
+        mappings=parsed_asm.mappings,
+        diagnostics=all_diags,
+        raw_stderr=run_res.stderr,
+        stats=CompileStats(
+            compile_ms=run_res.compile_ms,
+            instruction_count=parsed_asm.instruction_count,
+            raw_bytes=run_res.raw_bytes,
+        ),
+    )

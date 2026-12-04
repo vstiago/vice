@@ -1,0 +1,145 @@
+"""Security boundary, workspace trust, and compile_commands.json unit tests."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from vice_core.compile_db import (
+    clear_compile_db_cache,
+    lookup_compile_flags,
+    sanitize_compile_db_args,
+    split_command_line,
+)
+from vice_core.config import (
+    SecurityBoundaryError,
+    WorkspaceTrustStore,
+    load_project_config,
+)
+
+
+def test_workspace_trust_hash_invalidation(tmp_path: Path) -> None:
+    store = WorkspaceTrustStore(tmp_path / "state/trust.json")
+    cfg = tmp_path / "repo/.vice.toml"
+    cfg.parent.mkdir(parents=True)
+    cfg.write_text('flags = ["-O2"]\n', encoding="utf-8")
+
+    # Untrusted initially.
+    proj, untrusted = load_project_config(cfg.parent, trust_store=store)
+    assert proj is None
+    assert untrusted == cfg.resolve()
+
+    # Trust file -> now loads safely.
+    store.trust(cfg)
+    proj, untrusted = load_project_config(cfg.parent, trust_store=store)
+    assert untrusted is None
+    assert proj is not None
+    assert proj.flags == ("-O2",)
+
+    # Modifying .vice.toml (e.g. after git pull) MUST immediately invalidate trust!
+    cfg.write_text('flags = ["-O2", "-fplugin=./evil.so"]\n', encoding="utf-8")
+    proj2, untrusted2 = load_project_config(cfg.parent, trust_store=store)
+    assert proj2 is None
+    assert untrusted2 == cfg.resolve()
+
+
+def test_project_vice_toml_cannot_define_compilers_or_executables(tmp_path: Path) -> None:
+    store = WorkspaceTrustStore(tmp_path / "state/trust.json")
+    cfg = tmp_path / "repo/.vice.toml"
+    cfg.parent.mkdir(parents=True)
+    cfg.write_text(
+        """
+[compilers.evil]
+executable = "cmd.exe"
+args = ["/c", "whoami"]
+""",
+        encoding="utf-8",
+    )
+    # Even if the user trusted the file, defining compilers in .vice.toml is strictly forbidden.
+    store.trust(cfg)
+    with pytest.raises(SecurityBoundaryError, match="cannot define custom compilers"):
+        load_project_config(cfg.parent, trust_store=store)
+
+
+def test_windows_command_splitter_preserves_backslashes() -> None:
+    cmd = r'"C:\Program Files\LLVM\bin\clang++.exe" -IC:\proj\include -DNAME="a b" -O2 -c C:\proj\src\main.cpp -o main.obj'
+    tokens = split_command_line(cmd, is_windows=True)
+    assert tokens[0] == r"C:\Program Files\LLVM\bin\clang++.exe"
+    assert r"-IC:\proj\include" in tokens
+    assert "-DNAME=a b" in tokens
+    assert r"C:\proj\src\main.cpp" in tokens
+
+
+def test_sanitize_compile_db_strips_incompatible_flags_and_expands_rsp(tmp_path: Path) -> None:
+    rsp = tmp_path / "flags.rsp"
+    rsp.write_text(r"-IC:\proj\inc -DUSE_FAST=1 -flto=thin -Werror -g0", encoding="utf-8")
+
+    raw_args = [
+        "clang++",
+        "@flags.rsp",
+        "-std=c++20",
+        "-O2",
+        "-c",
+        "-o",
+        "main.o",
+        "-MF",
+        "main.d",
+        "-MD",
+        "-MMD",
+        "-save-temps",
+        str(tmp_path / "main.cpp"),
+    ]
+    sanitized = sanitize_compile_db_args(
+        raw_args,
+        source_file=str(tmp_path / "main.cpp"),
+        directory=tmp_path,
+        is_windows=True,
+    )
+    assert sanitized == (r"-IC:\proj\inc", "-DUSE_FAST=1", "-std=c++20", "-O2")
+
+
+def test_compile_db_lookup_trust_gating_and_caching(tmp_path: Path) -> None:
+    clear_compile_db_cache()
+    store = WorkspaceTrustStore(tmp_path / "state/trust.json")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    src = repo / "app.cpp"
+    src.write_text("int f() { return 1; }\n", encoding="utf-8")
+
+    db = repo / "compile_commands.json"
+    db.write_text(
+        json.dumps(
+            [
+                {
+                    "directory": str(repo),
+                    "file": str(src),
+                    "arguments": [
+                        "clang++",
+                        "-std=c++20",
+                        "-O3",
+                        "-DMY_MACRO=42",
+                        "-c",
+                        "-o",
+                        "app.o",
+                        str(src),
+                    ],
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    # Untrusted compile_commands.json must NOT be loaded.
+    match, untrusted = lookup_compile_flags(src, trust_store=store)
+    assert match is None
+    assert untrusted == db.resolve()
+
+    # After trusting, returns sanitized flags and directory.
+    store.trust(db)
+    match, untrusted = lookup_compile_flags(src, trust_store=store)
+    assert untrusted is None
+    assert match is not None
+    assert match.args == ("-std=c++20", "-O3", "-DMY_MACRO=42")
+    assert Path(match.directory) == repo
