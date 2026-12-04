@@ -1,0 +1,27 @@
+
+math_cpp.o:	file format elf64-x86-64
+
+Disassembly of section .text:
+
+0000000000000000 <vice_demo::square(int)>:
+; vice_demo::square(int)():
+; .\tests/fixtures/sources\math_cpp.cpp:3
+       0: 89 f8                        	mov	eax, edi
+; .\tests/fixtures/sources\math_cpp.cpp:4
+       2: 0f af c7                     	imul	eax, edi
+       5: c3                           	ret
+       6: 66 2e 0f 1f 84 00 00 00 00 00	nop	word ptr cs:[rax + rax]
+
+0000000000000010 <vice_demo::compute(int, int)>:
+; vice_demo::compute(int, int)():
+; .\tests/fixtures/sources\math_cpp.cpp:8
+      10: 89 f9                        	mov	ecx, edi
+      12: 0f af cf                     	imul	ecx, edi
+      15: 01 f1                        	add	ecx, esi
+      17: 89 f0                        	mov	eax, esi
+      19: 0f af c6                     	imul	eax, esi
+      1c: 29 f8                        	sub	eax, edi
+      1e: 39 f7                        	cmp	edi, esi
+      20: 0f 4f c1                     	cmovg	eax, ecx
+; .\tests/fixtures/sources\math_cpp.cpp:12
+      23: c3                           	ret

@@ -139,3 +139,44 @@ def test_zig_adapter_command_and_parsing() -> None:
     parsed = adapter.parse_assembly(raw, req)
     assert any(line.text == "add:" for line in parsed.lines)
     assert 2 in parsed.mappings.source_to_asm
+
+
+def test_objdump_parser_and_live_disassembly(tmp_path: Path) -> None:
+    import pytest
+
+    from vice_core.config import WorkspaceTrustStore
+    from vice_core.parsers.objdump import parse_objdump_disassembly
+    from vice_core.registry import CompilerRegistry, compile_source
+
+    raw = (FIXTURES_DIR / "objdump/math_cpp_O2.objdump.txt").read_text(encoding="utf-8")
+    parsed = parse_objdump_disassembly(raw, source_path="math_cpp.cpp")
+    labels = [line.text for line in parsed.lines if line.kind == "label"]
+    assert "vice_demo::square(int):" in labels
+    assert "vice_demo::compute(int, int):" in labels
+    assert any("0f af c7" in line.text and "imul" in line.text for line in parsed.lines)
+    assert 4 in parsed.mappings.source_to_asm
+    assert 8 in parsed.mappings.source_to_asm
+    assert 12 in parsed.mappings.source_to_asm
+
+    # Live two-step compile -> llvm-objdump test if clang + llvm-objdump are installed!
+    reg = CompilerRegistry(user_config_path=tmp_path / "missing.toml")
+    obj_adapter = reg.get("objdump")
+    assert obj_adapter is not None
+    if not obj_adapter.detect().available:
+        pytest.skip("clang + llvm-objdump not installed on this machine")
+
+    res = compile_source(
+        CompileRequest(
+            source_text="int double_it(int x) {\n    return x * 2;\n}\n",
+            filetype="cpp",
+            compiler_id="objdump",
+            extra_args=("-O2",),
+            timeout_ms=30_000,
+        ),
+        registry=reg,
+        trust_store=WorkspaceTrustStore(tmp_path / "trust.json"),
+    )
+    assert res.ok is True, res.raw_stderr
+    assert res.stats.instruction_count > 0
+    assert any("double_it" in line.text for line in res.lines)
+    assert 2 in res.mappings.source_to_asm

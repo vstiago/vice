@@ -32,7 +32,7 @@ endfunction
 function! s:complete_open(arglead, cmdline, cursorpos) abort
   let l:parts = split(strpart(a:cmdline, 0, a:cursorpos))
   if len(l:parts) <= 1 || (len(l:parts) == 2 && !empty(a:arglead))
-    return filter(['auto', 'clang', 'clang++', 'gcc', 'g++', 'llvm-ir', 'ir'], 'v:val =~# "^" . a:arglead')
+    return filter(['auto', 'clang', 'clang++', 'gcc', 'g++', 'llvm-ir', 'ir', 'objdump', 'rustc', 'msvc', 'zig', 'go'], 'v:val =~# "^" . a:arglead')
   endif
   return filter(['-O0', '-O1', '-O2', '-O3', '-Os', '-std=c++20', '-std=c++23', '-Wall'], 'v:val =~# "^" . a:arglead')
 endfunction
