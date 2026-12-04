@@ -1,0 +1,11 @@
+error[E0425]: cannot find value `missing_var` in this scope
+ --> math.rs:4:12
+  |
+4 |     return missing_var;
+  |            ^^^^^^^^^^^ not found in this scope
+
+warning: unused variable: `z`
+ --> math.rs:2:9
+  |
+2 |     let z = 1;
+  |         ^ help: if this is intentional, prefix it with an underscore: `_z`
