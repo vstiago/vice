@@ -10,6 +10,7 @@ from pathlib import Path
 from vice_core.adapters.base import CompilerAdapter, CompilerDescriptor
 from vice_core.adapters.c_cpp import ClangAdapter, GccAdapter, infer_c_cpp_language
 from vice_core.adapters.custom import CustomAdapter
+from vice_core.adapters.llvm_ir import LlvmIrAdapter
 from vice_core.compile_db import lookup_compile_flags
 from vice_core.config import (
     SecurityBoundaryError,
@@ -43,8 +44,11 @@ class CompilerRegistry:
         if load_defaults:
             self.register(ClangAdapter(adapter_id="clang", demangler=demangler))
             self.register(GccAdapter(adapter_id="gcc", demangler=demangler))
+            self.register(LlvmIrAdapter(adapter_id="llvm-ir", demangler=demangler))
             self._aliases["clang++"] = "clang"
             self._aliases["g++"] = "gcc"
+            self._aliases["ir"] = "llvm-ir"
+            self._aliases["clang-ir"] = "llvm-ir"
             for cfg in load_user_compilers(user_config_path):
                 self.register(CustomAdapter(cfg, demangler=demangler))
 

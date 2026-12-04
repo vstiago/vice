@@ -11,6 +11,7 @@ from vice_core.config import CustomCompilerConfig
 from vice_core.demangle import Demangler
 from vice_core.parsers.diagnostics import parse_diagnostics as parse_stderr_diagnostics
 from vice_core.parsers.gas import ParsedAssembly, parse_gas_assembly
+from vice_core.parsers.llvm_ir import parse_llvm_ir
 from vice_core.schema import (
     AsmLine,
     CommandSpec,
@@ -99,6 +100,16 @@ class CustomAdapter:
     def parse_assembly(self, raw_text: str, req: CompileRequest) -> ParsedAssembly:
         if self._config.parser == "passthrough":
             return _parse_passthrough(raw_text, max_lines=req.max_lines)
+        if self._config.parser == "llvm-ir":
+            return parse_llvm_ir(
+                raw_text,
+                source_path=req.source_path or "<stdin>",
+                demangle=req.demangle,
+                demangler=self._demangler,
+                filter_directives=req.filter_directives,
+                filter_comments=req.filter_comments,
+                max_lines=req.max_lines,
+            )
         return parse_gas_assembly(
             raw_text,
             source_path=req.source_path or "<stdin>",

@@ -61,3 +61,40 @@ def test_parse_llvm_ir_max_lines_truncation() -> None:
     capped = parse_llvm_ir(raw, source_path="math_cpp.cpp", max_lines=4)
     assert capped.truncated is True
     assert len(capped.lines) == 4
+
+
+def test_llvm_ir_adapter_command_and_live_clang(tmp_path: Path) -> None:
+    import pytest
+
+    from vice_core.adapters.llvm_ir import LlvmIrAdapter
+    from vice_core.config import WorkspaceTrustStore
+    from vice_core.registry import CompilerRegistry, compile_source
+    from vice_core.schema import CompileRequest
+
+    adapter = LlvmIrAdapter(executable_override="clang++", target_override="x86_64-linux-gnu")
+    spec = adapter.build_command(
+        CompileRequest(source_text="int f(int x) { return x + 1; }\n", filetype="cpp")
+    )
+    assert "-emit-llvm" in spec.argv
+    assert "-masm=intel" not in spec.argv
+
+    reg = CompilerRegistry(user_config_path=tmp_path / "missing.toml")
+    ir_adapter = reg.get("ir")
+    assert ir_adapter is not None and ir_adapter.id == "llvm-ir"
+    if not ir_adapter.detect().available:
+        pytest.skip("clang not installed on this machine")
+
+    res = compile_source(
+        CompileRequest(
+            source_text="int add_one(int x) {\n    return x + 1;\n}\n",
+            filetype="cpp",
+            compiler_id="llvm-ir",
+            extra_args=("-O1",),
+            timeout_ms=30_000,
+        ),
+        registry=reg,
+        trust_store=WorkspaceTrustStore(tmp_path / "trust.json"),
+    )
+    assert res.ok is True, res.raw_stderr
+    assert any("define " in line.text and "add_one" in line.text for line in res.lines)
+    assert 2 in res.mappings.source_to_asm
