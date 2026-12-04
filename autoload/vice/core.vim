@@ -182,6 +182,31 @@ function! vice#core#compile_all_mirrors(src_bufnr) abort
   endfor
 endfunction
 
+function! vice#core#schedule_update(src_bufnr) abort
+  let l:sess = get(s:sessions, string(a:src_bufnr), {})
+  if empty(l:sess)
+    return
+  endif
+  if l:sess.debounce_timer != -1
+    silent! call timer_stop(l:sess.debounce_timer)
+    let l:sess.debounce_timer = -1
+  endif
+  let l:delay = get(g:, 'vice_debounce_ms', 400)
+  let l:sess.debounce_timer = timer_start(
+        \ l:delay,
+        \ {_ -> s:on_debounce_fire(a:src_bufnr)}
+        \ )
+endfunction
+
+function! s:on_debounce_fire(src_bufnr) abort
+  let l:sess = get(s:sessions, string(a:src_bufnr), {})
+  if empty(l:sess)
+    return
+  endif
+  let l:sess.debounce_timer = -1
+  call vice#core#compile_all_mirrors(a:src_bufnr)
+endfunction
+
 function! vice#core#set_flags(extra_args) abort
   let l:cur = bufnr('%')
   let l:args = type(a:extra_args) == v:t_list ? copy(a:extra_args) : split(a:extra_args)
