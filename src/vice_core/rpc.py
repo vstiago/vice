@@ -1,0 +1,321 @@
+"""Binary NDJSON JSON-RPC 2.0 stdio worker with cooperative subprocess cancellation.
+
+Uses binary ``sys.stdin.buffer`` / ``sys.stdout.buffer`` with strict UTF-8 ``\\n``
+framing (immune to Windows CRLF/cp1252 corruption) and a reader-loop + worker-thread
+model (avoiding Windows ``asyncio`` ``ProactorEventLoop`` stdin pipe limitations).
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import platform
+import subprocess
+import sys
+import threading
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, BinaryIO
+
+from vice_core import __version__
+from vice_core.config import WorkspaceTrustStore
+from vice_core.demangle import get_default_demangler
+from vice_core.registry import CompilerRegistry, compile_source
+from vice_core.schema import SCHEMA_VERSION, CompileRequest
+
+JSONRPC_VERSION = "2.0"
+
+ERR_PARSE = -32700
+ERR_INVALID_REQUEST = -32600
+ERR_METHOD_NOT_FOUND = -32601
+ERR_INVALID_PARAMS = -32602
+ERR_INTERNAL = -32603
+ERR_CANCELLED = -32800
+
+
+@dataclass
+class _ActiveJob:
+    request_id: int | str | None
+    pane_id: str
+    cancel_event: threading.Event = field(default_factory=threading.Event)
+    process: subprocess.Popen[bytes] | None = None
+    lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def attach_process(self, proc: subprocess.Popen[bytes]) -> None:
+        with self.lock:
+            self.process = proc
+            if self.cancel_event.is_set():
+                self._kill_locked()
+
+    def cancel(self) -> None:
+        self.cancel_event.set()
+        with self.lock:
+            self._kill_locked()
+
+    def _kill_locked(self) -> None:
+        proc = self.process
+        if proc is None or proc.poll() is not None:
+            return
+        with contextlib.suppress(OSError):
+            proc.terminate()
+
+
+class RpcServer:
+    """Thread-safe NDJSON JSON-RPC 2.0 server handling concurrent per-pane compiles."""
+
+    def __init__(
+        self,
+        *,
+        registry: CompilerRegistry | None = None,
+        trust_store: WorkspaceTrustStore | None = None,
+    ) -> None:
+        self._registry = registry or CompilerRegistry()
+        self._trust_store = trust_store or WorkspaceTrustStore()
+        self._write_lock = threading.Lock()
+        self._jobs_lock = threading.Lock()
+        self._active_by_pane: dict[str, _ActiveJob] = {}
+        self._active_by_id: dict[int | str, _ActiveJob] = {}
+        self._threads: set[threading.Thread] = set()
+        self._shutdown = threading.Event()
+
+    def _write_message(self, out: BinaryIO, payload: dict[str, Any]) -> None:
+        encoded = (json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n").encode(
+            "utf-8"
+        )
+        with self._write_lock:
+            out.write(encoded)
+            out.flush()
+
+    def _send_result(self, out: BinaryIO, req_id: int | str | None, result: Any) -> None:
+        if req_id is None:
+            return
+        self._write_message(
+            out,
+            {"jsonrpc": JSONRPC_VERSION, "id": req_id, "result": result},
+        )
+
+    def _send_error(
+        self,
+        out: BinaryIO,
+        req_id: int | str | None,
+        code: int,
+        message: str,
+        data: Any = None,
+    ) -> None:
+        err: dict[str, Any] = {"code": code, "message": message}
+        if data is not None:
+            err["data"] = data
+        self._write_message(
+            out,
+            {"jsonrpc": JSONRPC_VERSION, "id": req_id, "error": err},
+        )
+
+    def _cancel_pane(self, pane_id: str) -> bool:
+        with self._jobs_lock:
+            job = self._active_by_pane.pop(pane_id, None)
+            if job is not None and job.request_id is not None:
+                self._active_by_id.pop(job.request_id, None)
+        if job is not None:
+            job.cancel()
+            return True
+        return False
+
+    def _cancel_request_id(self, request_id: int | str) -> bool:
+        with self._jobs_lock:
+            job = self._active_by_id.pop(request_id, None)
+            if job is not None and self._active_by_pane.get(job.pane_id) is job:
+                self._active_by_pane.pop(job.pane_id, None)
+        if job is not None:
+            job.cancel()
+            return True
+        return False
+
+    def _cancel_all(self) -> None:
+        with self._jobs_lock:
+            jobs = list(self._active_by_pane.values())
+            self._active_by_pane.clear()
+            self._active_by_id.clear()
+        for job in jobs:
+            job.cancel()
+
+    def _register_job(self, job: _ActiveJob) -> None:
+        previous: _ActiveJob | None = None
+        with self._jobs_lock:
+            previous = self._active_by_pane.get(job.pane_id)
+            self._active_by_pane[job.pane_id] = job
+            if job.request_id is not None:
+                self._active_by_id[job.request_id] = job
+            if previous is not None and previous.request_id is not None:
+                self._active_by_id.pop(previous.request_id, None)
+        if previous is not None:
+            previous.cancel()
+
+    def _finish_job(self, job: _ActiveJob) -> None:
+        with self._jobs_lock:
+            if self._active_by_pane.get(job.pane_id) is job:
+                self._active_by_pane.pop(job.pane_id, None)
+            if job.request_id is not None and self._active_by_id.get(job.request_id) is job:
+                self._active_by_id.pop(job.request_id, None)
+
+    def _handle_compile_async(
+        self,
+        out: BinaryIO,
+        req_id: int | str | None,
+        params: Mapping[str, Any],
+    ) -> None:
+        pane_id = str(params.get("pane_id", "default"))
+        req_dict = dict(params)
+        req_dict.pop("pane_id", None)
+        if "request_id" not in req_dict and req_id is not None:
+            req_dict["request_id"] = req_id
+
+        try:
+            compile_req = CompileRequest.from_dict(req_dict)
+        except ValueError as exc:
+            self._send_error(out, req_id, ERR_INVALID_PARAMS, str(exc))
+            return
+
+        job = _ActiveJob(request_id=req_id, pane_id=pane_id)
+        self._register_job(job)
+
+        def _worker() -> None:
+            try:
+                result = compile_source(
+                    compile_req,
+                    registry=self._registry,
+                    trust_store=self._trust_store,
+                    cancel_event=job.cancel_event,
+                    on_process_start=job.attach_process,
+                )
+                if job.cancel_event.is_set():
+                    self._send_error(out, req_id, ERR_CANCELLED, "Compilation cancelled")
+                else:
+                    self._send_result(out, req_id, result.to_dict())
+            except Exception as exc:  # pragma: no cover - defensive RPC boundary
+                self._send_error(out, req_id, ERR_INTERNAL, str(exc))
+            finally:
+                self._finish_job(job)
+                self._threads.discard(threading.current_thread())
+
+        worker = threading.Thread(target=_worker, daemon=True)
+        self._threads.add(worker)
+        worker.start()
+
+    def handle_line(self, raw_line: bytes, out: BinaryIO) -> bool:
+        """Process one NDJSON line. Returns False when server should stop."""
+        text = raw_line.decode("utf-8", errors="replace").strip()
+        if not text:
+            return True
+
+        try:
+            msg = json.loads(text)
+        except json.JSONDecodeError as exc:
+            self._send_error(out, None, ERR_PARSE, f"Invalid JSON: {exc}")
+            return True
+
+        if not isinstance(msg, Mapping):
+            self._send_error(out, None, ERR_INVALID_REQUEST, "JSON-RPC message must be an object")
+            return True
+
+        req_id = msg.get("id")
+        if req_id is not None and (isinstance(req_id, bool) or not isinstance(req_id, (int, str))):
+            self._send_error(out, None, ERR_INVALID_REQUEST, "id must be int, string, or null")
+            return True
+
+        method = msg.get("method")
+        if not isinstance(method, str) or not method:
+            self._send_error(out, req_id, ERR_INVALID_REQUEST, "method must be a non-empty string")
+            return True
+
+        params_raw = msg.get("params", {})
+        if not isinstance(params_raw, Mapping):
+            self._send_error(out, req_id, ERR_INVALID_PARAMS, "params must be a JSON object")
+            return True
+
+        if method == "ping":
+            self._send_result(
+                out,
+                req_id,
+                {"pong": True, "version": __version__, "schema_version": SCHEMA_VERSION},
+            )
+            return True
+
+        if method == "health":
+            self._send_result(
+                out,
+                req_id,
+                {
+                    "version": __version__,
+                    "schema_version": SCHEMA_VERSION,
+                    "python": platform.python_version(),
+                    "platform": sys.platform,
+                    "compilers": [c.to_dict() for c in self._registry.list_compilers()],
+                    "demanglers": get_default_demangler().available_tools,
+                },
+            )
+            return True
+
+        if method == "list_compilers":
+            self._send_result(
+                out,
+                req_id,
+                {"compilers": [c.to_dict() for c in self._registry.list_compilers()]},
+            )
+            return True
+
+        if method == "compile":
+            self._handle_compile_async(out, req_id, params_raw)
+            return True
+
+        if method == "cancel":
+            cancelled = False
+            if "pane_id" in params_raw and isinstance(params_raw["pane_id"], str):
+                cancelled = self._cancel_pane(params_raw["pane_id"]) or cancelled
+            target_id = params_raw.get("request_id")
+            if isinstance(target_id, (int, str)) and not isinstance(target_id, bool):
+                cancelled = self._cancel_request_id(target_id) or cancelled
+            self._send_result(out, req_id, {"cancelled": cancelled})
+            return True
+
+        if method == "trust":
+            raw_path = params_raw.get("path")
+            if not isinstance(raw_path, str) or not raw_path:
+                self._send_error(out, req_id, ERR_INVALID_PARAMS, "trust requires a 'path' string")
+                return True
+            try:
+                digest = self._trust_store.trust(Path(raw_path))
+            except FileNotFoundError as exc:
+                self._send_error(out, req_id, ERR_INVALID_PARAMS, str(exc))
+                return True
+            self._send_result(out, req_id, {"trusted": True, "path": raw_path, "sha256": digest})
+            return True
+
+        if method == "shutdown":
+            self._cancel_all()
+            self._shutdown.set()
+            self._send_result(out, req_id, {"ok": True})
+            return False
+
+        self._send_error(out, req_id, ERR_METHOD_NOT_FOUND, f"Unknown method: {method!r}")
+        return True
+
+    def serve(self, inp: BinaryIO, out: BinaryIO) -> int:
+        """Read NDJSON requests until EOF or ``shutdown``, waiting cleanly for workers."""
+        try:
+            while not self._shutdown.is_set():
+                raw_line = inp.readline()
+                if not raw_line:
+                    break
+                should_continue = self.handle_line(raw_line, out)
+                if not should_continue:
+                    break
+        finally:
+            self._cancel_all()
+            for thread in list(self._threads):
+                thread.join(timeout=1.0)
+        return 0
+
+    def serve_stdio(self) -> int:
+        """Serve NDJSON JSON-RPC 2.0 on process binary ``stdin``/``stdout``."""
+        return self.serve(sys.stdin.buffer, sys.stdout.buffer)

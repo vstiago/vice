@@ -1,0 +1,218 @@
+"""Command-line interface for ``vice-core`` (compile, list-compilers, trust, serve)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+from typing import cast
+
+from vice_core import __version__
+from vice_core.compile_db import split_command_line
+from vice_core.config import WorkspaceTrustStore
+from vice_core.registry import CompilerRegistry, compile_source
+from vice_core.rpc import RpcServer
+from vice_core.schema import CompilationResult, CompileRequest, SyntaxFlavor
+
+
+def _format_text_result(result: CompilationResult) -> str:
+    if not result.ok:
+        if result.diagnostics:
+            return "\n".join(
+                f"{d.file}:{d.line or 0}:{d.col or 0}: {d.severity}: {d.message}"
+                for d in result.diagnostics
+            )
+        return result.raw_stderr or f"Compilation failed ({result.error_kind})"
+    return "\n".join(line.text for line in result.lines)
+
+
+def _cmd_compile(args: argparse.Namespace) -> int:
+    source_path: str | None = None
+    if args.file is None or args.file == "-":
+        source_text = sys.stdin.read()
+        source_path = args.source_path
+    else:
+        path = Path(args.file)
+        if not path.is_file():
+            print(f"vice: source file not found: {path}", file=sys.stderr)
+            return 2
+        source_text = path.read_text(encoding="utf-8")
+        source_path = str(path)
+
+    extra_args: list[str] = []
+    for raw_arg_group in args.args or []:
+        extra_args.extend(split_command_line(raw_arg_group))
+
+    req = CompileRequest(
+        source_text=source_text,
+        source_path=source_path,
+        filetype=args.filetype,
+        compiler_id=args.compiler,
+        extra_args=tuple(extra_args),
+        syntax=cast(SyntaxFlavor, args.syntax),
+        demangle=not args.no_demangle,
+        filter_directives=not args.keep_directives,
+        filter_comments=not args.keep_comments,
+        filter_unused_labels=not args.keep_unused_labels,
+        timeout_ms=args.timeout_ms,
+    )
+
+    result = compile_source(req)
+
+    if args.format == "json":
+        indent = 2 if args.pretty else None
+        sys.stdout.write(result.to_json(indent=indent) + "\n")
+    else:
+        output = _format_text_result(result)
+        if output:
+            stream = sys.stdout if result.ok else sys.stderr
+            stream.write(output + "\n")
+
+    if result.ok:
+        return 0
+    if result.error_kind == "compiler_not_found":
+        return 127
+    return 1
+
+
+def _cmd_list_compilers(args: argparse.Namespace) -> int:
+    reg = CompilerRegistry()
+    compilers = reg.list_compilers()
+    if args.format == "json":
+        payload = {"compilers": [c.to_dict() for c in compilers]}
+        indent = 2 if args.pretty else None
+        sys.stdout.write(json.dumps(payload, ensure_ascii=False, indent=indent) + "\n")
+        return 0
+
+    for comp in compilers:
+        status = "available" if comp.available else "missing"
+        langs = ",".join(comp.languages) if comp.languages else "*"
+        target = f" [{comp.target}]" if comp.target else ""
+        sys.stdout.write(
+            f"{comp.id:<12} {status:<10} ({comp.source}) [{langs}]{target} -> {comp.executable}\n"
+        )
+    return 0
+
+
+def _cmd_trust(args: argparse.Namespace) -> int:
+    store = WorkspaceTrustStore()
+    if args.list:
+        entries = store.list_trusted()
+        if args.format == "json":
+            sys.stdout.write(json.dumps(entries, indent=2) + "\n")
+        else:
+            for path, digest in sorted(entries.items()):
+                sys.stdout.write(f"{digest[:12]}  {path}\n")
+        return 0
+
+    if not args.path:
+        print("vice trust: provide a path or --list", file=sys.stderr)
+        return 2
+
+    target = Path(args.path)
+    if args.revoke:
+        removed = store.revoke(target)
+        sys.stdout.write(f"{'Revoked' if removed else 'Not trusted'}: {target}\n")
+        return 0
+
+    if not target.is_file():
+        print(f"vice trust: file not found: {target}", file=sys.stderr)
+        return 2
+    digest = store.trust(target)
+    sys.stdout.write(f"Trusted {target} (sha256:{digest[:12]})\n")
+    return 0
+
+
+def _cmd_serve(_args: argparse.Namespace) -> int:
+    return RpcServer().serve_stdio()
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="vice",
+        description="Local-first Compiler Explorer engine for Vim and Neovim",
+    )
+    parser.add_argument("--version", action="version", version=f"vice-core {__version__}")
+
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_compile = sub.add_parser("compile", help="Compile a file or stdin and output assembly/JSON")
+    p_compile.add_argument("file", nargs="?", help="Source file path (or '-' for stdin)")
+    p_compile.add_argument("--compiler", default="auto", help="Compiler ID (default: auto)")
+    p_compile.add_argument(
+        "--args",
+        action="append",
+        help="Extra compiler flags (may be repeated, e.g. --args='-O2 -std=c++20')",
+    )
+    p_compile.add_argument("--filetype", default=None, help="Override filetype (e.g. c, cpp)")
+    p_compile.add_argument(
+        "--source-path",
+        default=None,
+        help="Virtual source path when reading from stdin (used for relative #include)",
+    )
+    p_compile.add_argument(
+        "--syntax",
+        choices=("intel", "att", "auto"),
+        default="intel",
+        help="Assembly syntax flavor on x86/x86-64 (default: intel)",
+    )
+    p_compile.add_argument("--no-demangle", action="store_true", help="Disable symbol demangling")
+    p_compile.add_argument("--keep-directives", action="store_true", help="Keep directives")
+    p_compile.add_argument("--keep-comments", action="store_true", help="Keep comments")
+    p_compile.add_argument("--keep-unused-labels", action="store_true", help="Keep unused labels")
+    p_compile.add_argument("--timeout-ms", type=int, default=10_000, help="Compile timeout in ms")
+    p_compile.add_argument(
+        "--format",
+        choices=("text", "json"),
+        default="text",
+        help="Output format (default: text)",
+    )
+    p_compile.add_argument("--pretty", action="store_true", help="Pretty-print JSON output")
+    p_compile.set_defaults(handler=_cmd_compile)
+
+    p_list = sub.add_parser("list-compilers", help="List detected built-in and user compilers")
+    p_list.add_argument("--format", choices=("text", "json"), default="text")
+    p_list.add_argument("--pretty", action="store_true")
+    p_list.set_defaults(handler=_cmd_list_compilers)
+
+    p_trust = sub.add_parser("trust", help="Manage trusted workspace .vice.toml / compile_commands")
+    p_trust.add_argument("path", nargs="?", help="Path to .vice.toml or compile_commands.json")
+    p_trust.add_argument("--revoke", action="store_true", help="Revoke trust for path")
+    p_trust.add_argument("--list", action="store_true", help="List trusted files")
+    p_trust.add_argument("--format", choices=("text", "json"), default="text")
+    p_trust.set_defaults(handler=_cmd_trust)
+
+    p_serve = sub.add_parser("serve", help="Run persistent binary NDJSON JSON-RPC 2.0 stdio worker")
+    p_serve.set_defaults(handler=_cmd_serve)
+
+    return parser
+
+
+def _normalize_cli_argv(argv: Sequence[str]) -> list[str]:
+    """Allow ``--args -O2`` without argparse treating ``-O2`` as an unknown flag."""
+    normalized: list[str] = []
+    idx = 0
+    n = len(argv)
+    while idx < n:
+        tok = argv[idx]
+        if tok == "--args" and idx + 1 < n:
+            normalized.append(f"--args={argv[idx + 1]}")
+            idx += 2
+            continue
+        normalized.append(tok)
+        idx += 1
+    return normalized
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = build_parser()
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    args = parser.parse_args(_normalize_cli_argv(raw_argv))
+    handler = args.handler
+    return int(handler(args))
+
+
+if __name__ == "__main__":
+    sys.exit(main())
