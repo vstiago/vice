@@ -13,6 +13,7 @@ let g:vice_demangle           = get(g:, 'vice_demangle', 1)
 let g:vice_debounce_ms        = get(g:, 'vice_debounce_ms', 400)
 let g:vice_timeout_ms         = get(g:, 'vice_timeout_ms', 10000)
 let g:vice_highlights_enabled = get(g:, 'vice_highlights_enabled', 1)
+let g:vice_diff_cues          = get(g:, 'vice_diff_cues', 1)
 let g:vice_sync_cursor        = get(g:, 'vice_sync_cursor', 1)
 let g:vice_python_cmd         = get(g:, 'vice_python_cmd', '')
 

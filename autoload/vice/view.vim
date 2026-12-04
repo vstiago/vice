@@ -136,6 +136,7 @@ function! vice#view#on_compile_response(src_bufnr, pane_id, sent_tick, err, res)
     endif
     call setbufvar(l:pane.dst_bufnr, 'vice_status', l:status)
     call vice#view#render_highlights(l:sess)
+    call vice#view#refresh_semantic_diff(l:sess)
   else
     let l:pane.stale = 1
     let l:err_kind = get(a:res, 'error_kind', 'compile_error')
@@ -221,4 +222,42 @@ function! vice#view#on_cursor_moved(bufnr) abort
   finally
     let s:syncing = 0
   endtry
+endfunction
+
+function! vice#view#refresh_semantic_diff(sess) abort
+  if empty(a:sess) || !get(g:, 'vice_diff_cues', 1)
+    return
+  endif
+  let l:ids = sort(keys(a:sess.mirrors))
+  if len(l:ids) != 2
+    for l:p in values(a:sess.mirrors)
+      call vice#compat#clear_diff_cues(l:p.dst_bufnr)
+    endfor
+    return
+  endif
+
+  let l:left = a:sess.mirrors[l:ids[0]]
+  let l:right = a:sess.mirrors[l:ids[1]]
+  if type(l:left.last_result) != v:t_dict || !get(l:left.last_result, 'ok', 0)
+    return
+  endif
+  if type(l:right.last_result) != v:t_dict || !get(l:right.last_result, 'ok', 0)
+    return
+  endif
+
+  let l:left_lines = map(copy(get(l:left.last_result, 'lines', [])), 'get(v:val, "text", "")')
+  let l:right_lines = map(copy(get(l:right.last_result, 'lines', [])), 'get(v:val, "text", "")')
+  call vice#rpc#request(
+        \ 'diff',
+        \ {'left_lines': l:left_lines, 'right_lines': l:right_lines},
+        \ {err, res -> s:on_diff_response(l:left.dst_bufnr, l:right.dst_bufnr, err, res)}
+        \ )
+endfunction
+
+function! s:on_diff_response(left_bufnr, right_bufnr, err, res) abort
+  if type(a:err) == v:t_dict || type(a:res) != v:t_dict
+    return
+  endif
+  call vice#compat#apply_diff_cues(a:left_bufnr, get(a:res, 'left_cues', {}))
+  call vice#compat#apply_diff_cues(a:right_bufnr, get(a:res, 'right_cues', {}))
 endfunction

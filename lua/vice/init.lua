@@ -9,6 +9,7 @@ local OPTION_MAP = {
   debounce_ms = "vice_debounce_ms",
   timeout_ms = "vice_timeout_ms",
   highlights_enabled = "vice_highlights_enabled",
+  diff_cues = "vice_diff_cues",
   sync_cursor = "vice_sync_cursor",
   python_cmd = "vice_python_cmd",
   prefer_bundled_core = "vice_prefer_bundled_core",
@@ -17,6 +18,7 @@ local OPTION_MAP = {
 local BOOL_KEYS = {
   demangle = true,
   highlights_enabled = true,
+  diff_cues = true,
   sync_cursor = true,
   prefer_bundled_core = true,
 }
