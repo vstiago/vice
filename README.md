@@ -1,2 +1,156 @@
-# vice
-Vim Compiler Explorer
+# vice — Local Compiler Explorer for Vim & Neovim
+
+**`vice`** brings a fast, local-first, live Compiler Explorer directly into **Vim (8.2+/9+)** and **Neovim (0.10+)** on **Windows** and **Linux**.
+
+No web APIs, no uploading private code, no embedded `+python3` build headaches, and **zero runtime third-party Python dependencies**.
+
+---
+
+## Highlights
+
+- **Works in both Vim and Neovim (Windows & Linux)**: Async binary NDJSON JSON-RPC 2.0 stdio worker (`vice-core`, Python 3.11+ stdlib-only)—never freezes your editor and needs zero `pip install`.
+- **Real project & unsaved buffer support**: Pipes unsaved buffer contents via `stdin` with `-iquote <source_dir>` so relative `#include "..."` works while typing, plus trust-gated `compile_commands.json` flag loading.
+- **Cross-platform ABI & debug info**: Parses Linux ELF DWARF v4/v5 (`.file`/`.loc`), Windows Clang COFF/CodeView (`.cv_file`/`.cv_loc`, quoted MSVC labels, SEH), ARM64 (`//` comments, arch-gated `-masm=intel`), and **LLVM IR** (`!dbg`/`!DILocation`).
+- **Batched symbol demangling**: Demangles hundreds of C++ symbols in one call (in-process Windows `dbghelp.dll` for MSVC + `llvm-cxxfilt` / `c++filt`).
+- **Multi-pane comparisons**: Open multiple synchronized mirrors on one buffer (`:ViceCompare clang -O0 vs clang -O3`, or `:ViceCompare clang -O2 vs llvm-ir -O1`) with color-coded source↔output highlighting, bidirectional cursor sync, and dimmed `[STALE]` retention on transient syntax errors.
+- **Extensible by design**: Add any local compiler or cross-compiler declaratively via user-owned `compilers.toml` (`gas`, `llvm-ir`, or `passthrough` parsers).
+- **AI-friendly**: Export selected source lines + exact mapped assembly/IR + flags via `:ViceContext`, or script structured Schema v1 JSON with `vice compile --format json`.
+
+---
+
+## Requirements
+
+- **Editor**: Vim 8.2+ / 9+ or Neovim 0.10+
+- **Python**: Python 3.11+ on `PATH` (no external Python packages required)
+- **Compiler**: `clang`/`clang++` and/or `gcc`/`g++` (or any custom compiler configured in `compilers.toml`)
+
+---
+
+## Installation
+
+### Neovim (`lazy.nvim`)
+```lua
+{
+  "vstiago/vice",
+  config = function()
+    require("vice").setup({
+      default_compiler = "auto",
+      syntax = "intel", -- automatically gated to x86/x86-64 targets
+      debounce_ms = 400,
+      keymaps = {
+        open = "<leader>vo",
+        compare = "<leader>vd",
+        close = "<leader>vc",
+        toggle_highlight = "<leader>vh",
+        context = "<leader>vx",
+      },
+    })
+  end,
+}
+```
+
+### Vim (`vim-plug`)
+```vim
+Plug 'vstiago/vice'
+
+" Optional configuration & <Plug> mappings:
+let g:vice_default_compiler = 'auto'
+let g:vice_debounce_ms = 400
+
+nmap <leader>vo <Plug>(ViceOpen)
+nmap <leader>vd <Plug>(ViceCompare)
+nmap <leader>vc <Plug>(ViceClose)
+nmap <leader>vh <Plug>(ViceToggleHighlight)
+nmap <leader>vx <Plug>(ViceContext)
+xmap <leader>vx <Plug>(ViceContext)
+```
+
+### Native Vim / Neovim Packages
+```bash
+git clone https://github.com/vstiago/vice.git ~/.vim/pack/plugins/start/vice
+```
+
+### Verify your setup
+- **Neovim**: `:checkhealth vice`
+- **Vim**: `:ViceCheckHealth`
+
+---
+
+## Quickstart Commands
+
+| Command | Description |
+|---|---|
+| `:ViceOpen [compiler] [flags...]` | Open a synchronized assembly/IR pane (e.g. `:ViceOpen clang -O2`, `:ViceOpen llvm-ir -O1`). |
+| `:ViceCompare [A] vs [B]` | Open two synchronized mirrors side-by-side (defaults to `-O0 vs -O3`; try `:ViceCompare clang -O2 vs llvm-ir -O1`). |
+| `:ViceFlags [flags...]` | Update compiler flags on the current pane/session and recompile immediately. |
+| `:ViceToggleHighlight` | Toggle color-coded source↔output line highlights (light & dark theme aware). |
+| `:[range]ViceContext[!] [markdown\|json]` | Copy selected source + exact mapped assembly/IR + flags to clipboard (`+`) and unnamed register (`"`); add `!` to open in a `vice://context` buffer. |
+| `:ViceCompilers` | List detected built-in and user-configured compilers. |
+| `:ViceTrust [path]` | Trust a project `.vice.toml` or `compile_commands.json` by canonical path + SHA-256 hash. |
+| `:ViceClose` | Close the current mirror (or all mirrors for the current source buffer). |
+
+See `:help vice` ([doc/vice.txt](doc/vice.txt)) for full documentation.
+
+---
+
+## Standalone CLI (Scripts, CI & AI Agents)
+
+`vice-core` also runs directly as a CLI (install with `pipx install .` or run zero-install via `PYTHONPATH=src python -m vice_core`):
+
+```bash
+# Emit normalized Schema v1 JSON (lines, source_to_asm, asm_to_source, diagnostics)
+vice compile path/to/file.cpp --compiler clang --args "-O2" --format json --pretty
+
+# Inspect LLVM IR from the CLI
+vice compile path/to/file.cpp --compiler llvm-ir --args "-O1" --format text
+
+# List detected compilers and targets
+vice list-compilers
+```
+
+---
+
+## Adding Custom Compilers (`compilers.toml`)
+
+Define custom compilers, cross-compilers, or other languages in your **user-owned** `compilers.toml`:
+- **Linux / macOS**: `~/.config/vice/compilers.toml`
+- **Windows**: `%APPDATA%\vice\compilers.toml`
+
+```toml
+[compilers.arm64-clang]
+name = "Clang ARM64 Cross"
+executable = "clang++"
+args = ["--target=aarch64-linux-gnu", "-S", "-g1", "-x", "c++", "-", "-o", "-"]
+languages = ["cpp"]
+input_mode = "stdin"
+output_mode = "stdout"
+parser = "gas"          # "gas" | "llvm-ir" | "passthrough"
+target = "aarch64-linux-gnu"
+```
+
+Then run `:ViceOpen arm64-clang -O2` inside Vim or Neovim!
+
+### Security & Workspace Trust
+- Custom compiler executables/templates are **never** loaded from repository `.vice.toml` files—only from your user-owned `compilers.toml`.
+- Repository `.vice.toml` flags and `compile_commands.json` are ignored until explicitly approved with `:ViceTrust` (stored by canonical path + SHA-256 hash; any change on disk automatically revokes trust).
+
+---
+
+## Architecture & Development
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the layered architecture and Schema v1 specification, and [AGENTS.md](AGENTS.md) for contributor & AI-agent guidelines.
+
+```bash
+python -m venv .venv
+# Linux/macOS: source .venv/bin/activate | Windows: .\.venv\Scripts\Activate.ps1
+pip install -e ".[dev]"
+ruff check src tests && ruff format --check src tests && mypy src && pytest -v
+```
+
+*(The original 2021 `+python3` prototype is preserved at git tag `v0.0-legacy`.)*
+
+---
+
+## License
+
+MIT — see [LICENSE](LICENSE).
