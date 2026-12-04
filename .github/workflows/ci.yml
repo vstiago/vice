@@ -40,7 +40,30 @@ jobs:
         run: mypy src
 
       - name: Unit tests (pytest)
-        run: pytest -v
+        run: pytest -v tests/unit
+
+  editor-headless:
+    name: Headless Vim & Neovim Integration (ubuntu-latest)
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Vim, Neovim, GCC & Clang
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y vim neovim gcc g++ clang llvm
+
+      - name: Install pytest
+        run: python -m pip install --upgrade pip && pip install pytest
+
+      - name: Run headless Vim & Neovim integration tests
+        run: pytest -v tests/editor
 
   toolchain-availability:
     name: Toolchain & Editor Availability (${{ matrix.os }})

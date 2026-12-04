@@ -1,0 +1,174 @@
+"""Headless integration tests verifying vice in BOTH Neovim and classic Vim."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+SAMPLE_CPP = REPO_ROOT / "tests/fixtures/sources/math_cpp.cpp"
+
+
+def _find_editor(name: str) -> str | None:
+    found = shutil.which(name)
+    if found:
+        return found
+    if sys.platform == "win32":
+        candidates = {
+            "nvim": [Path(r"C:\Program Files\Neovim\bin\nvim.exe")],
+            "vim": [
+                Path.home() / r"AppData\Local\Programs\Vim\vim.exe",
+                Path(r"C:\Program Files\Vim\vim92\vim.exe"),
+            ],
+        }
+        for cand in candidates.get(name, []):
+            if cand.is_file():
+                return str(cand)
+    return None
+
+
+def _run_editor_script(editor: str, script_path: Path, out_json: Path) -> dict[str, object]:
+    exe = _find_editor(editor)
+    if exe is None:
+        pytest.skip(f"{editor} is not installed on this machine")
+
+    env = dict(os.environ)
+    env["VICE_TEST_REPO"] = str(REPO_ROOT)
+    env["VICE_TEST_SRC"] = str(SAMPLE_CPP)
+    env["VICE_TEST_OUT"] = str(out_json)
+    env["VICE_TEST_PYTHON"] = sys.executable
+
+    if editor == "nvim":
+        cmd = [exe, "--headless", "-u", "NONE", "-i", "NONE", "-S", str(script_path)]
+    else:
+        cmd = [exe, "-Nu", "NONE", "-i", "NONE", "--not-a-term", "-S", str(script_path)]
+
+    proc = subprocess.run(cmd, env=env, capture_output=True, timeout=30.0)
+    assert out_json.is_file(), (
+        f"{editor} failed to produce result JSON (exit={proc.returncode})\n"
+        f"STDOUT:\n{proc.stdout.decode('utf-8', errors='replace')}\n"
+        f"STDERR:\n{proc.stderr.decode('utf-8', errors='replace')}"
+    )
+    return dict(json.loads(out_json.read_text(encoding="utf-8")))
+
+
+@pytest.mark.parametrize("editor", ["nvim", "vim"])
+def test_headless_editor_bootstrap_rpc_and_multipane_lifecycle(
+    editor: str,
+    tmp_path: Path,
+) -> None:
+    out_json = tmp_path / f"{editor}_result.json"
+    script_path = tmp_path / f"run_{editor}.vim"
+
+    # Shared portable Vimscript test harness executed inside both Vim and Neovim!
+    script_path.write_text(
+        r"""
+set nocompatible
+let s:repo = $VICE_TEST_REPO
+let &runtimepath = s:repo . ',' . &runtimepath
+let g:vice_python_cmd = $VICE_TEST_PYTHON
+let g:vice_timeout_ms = 25000
+
+runtime plugin/vice.vim
+
+let s:res = {
+      \ 'editor': has('nvim') ? 'nvim' : 'vim',
+      \ 'commands_defined': exists(':ViceOpen') == 2 && exists(':ViceClose') == 2 && exists(':ViceFlags') == 2 && exists(':ViceCheckHealth') == 2,
+      \ 'engine_ok': 0,
+      \ 'pong': 0,
+      \ 'pong_err': v:null,
+      \ 'stderr': [],
+      \ 'multipane_count': 0,
+      \ 'asm_line_count': 0,
+      \ 'cleaned_up': 0,
+      \ 'lua_setup_ok': 1,
+      \ }
+
+if has('nvim')
+  lua require('vice').setup({ debounce_ms = 250, highlights_enabled = true })
+  let s:res.lua_setup_ok = (g:vice_debounce_ms == 250 && g:vice_highlights_enabled == 1) ? 1 : 0
+endif
+
+let s:eng = vice#bootstrap#resolve_engine()
+let s:res.engine_ok = get(s:eng, 'ok', 0)
+
+let s:pong_done = 0
+function! s:OnPong(err, res) abort
+  if type(a:res) == v:t_dict && get(a:res, 'pong', 0)
+    let s:res.pong = 1
+  else
+    let s:res.pong_err = a:err
+  endif
+  let s:pong_done = 1
+endfunction
+
+call vice#rpc#request('ping', {}, function('s:OnPong'))
+let s:waited = 0
+while !s:pong_done && s:waited < 5000
+  sleep 25m
+  let s:waited += 25
+endwhile
+let s:res.stderr = vice#rpc#last_stderr()
+
+" Open sample C++ buffer and open 2 synchronized mirrors (-O0 and -O2).
+execute 'edit ' . fnameescape($VICE_TEST_SRC)
+let s:src_buf = bufnr('%')
+
+let s:p1 = vice#core#open('auto', ['-O0'])
+let s:p2 = vice#core#open('auto', ['-O2'])
+let s:sess = vice#core#get_session(s:src_buf)
+let s:res.multipane_count = len(get(s:sess, 'mirrors', {}))
+
+" Wait up to 15s for the first mirror to receive a CompilationResult.
+let s:waited = 0
+while s:waited < 15000
+  let s:p = get(s:sess.mirrors, s:p1, {})
+  if type(get(s:p, 'last_result', v:null)) == v:t_dict
+    break
+  endif
+  sleep 50m
+  let s:waited += 50
+endwhile
+
+let s:p = get(s:sess.mirrors, s:p1, {})
+if type(get(s:p, 'last_result', v:null)) == v:t_dict && get(s:p.last_result, 'ok', 0)
+  let s:res.asm_line_count = len(getbufline(s:p.dst_bufnr, 1, '$'))
+  " Exercise cursor sync & highlight toggle without errors.
+  call cursor(4, 1)
+  call vice#view#on_cursor_moved(s:src_buf)
+  call vice#view#toggle_highlights()
+  call vice#view#toggle_highlights()
+endif
+
+" Close cleanly and verify session + worker shutdown.
+call vice#core#close()
+call vice#core#shutdown_all()
+let s:res.cleaned_up = empty(vice#core#all_sessions()) && !vice#rpc#is_running() ? 1 : 0
+
+call writefile([json_encode(s:res)], $VICE_TEST_OUT)
+qall!
+""",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+    result = _run_editor_script(editor, script_path, out_json)
+    assert result["commands_defined"] == 1
+    assert result["lua_setup_ok"] == 1
+    assert result["engine_ok"] == 1, f"engine failed: {result}"
+    assert result["pong"] == 1, f"ping failed: {result}"
+    assert result["multipane_count"] == 2
+    assert result["cleaned_up"] == 1
+    # If clang or gcc is installed on this host, verify real assembly rendered in the scratch pane!
+    if (
+        shutil.which("clang")
+        or shutil.which("gcc")
+        or Path(r"C:\Program Files\LLVM\bin\clang.exe").is_file()
+    ):
+        assert isinstance(result["asm_line_count"], int) and result["asm_line_count"] >= 5

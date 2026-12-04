@@ -1,0 +1,84 @@
+-- lua/vice/init.lua — Idiomatic Neovim setup() wrapper over shared vice autoload core
+
+local M = {}
+
+local OPTION_MAP = {
+  default_compiler = "vice_default_compiler",
+  syntax = "vice_syntax",
+  demangle = "vice_demangle",
+  debounce_ms = "vice_debounce_ms",
+  timeout_ms = "vice_timeout_ms",
+  highlights_enabled = "vice_highlights_enabled",
+  sync_cursor = "vice_sync_cursor",
+  python_cmd = "vice_python_cmd",
+  prefer_bundled_core = "vice_prefer_bundled_core",
+}
+
+local BOOL_KEYS = {
+  demangle = true,
+  highlights_enabled = true,
+  sync_cursor = true,
+  prefer_bundled_core = true,
+}
+
+--- Configure vice in Neovim (e.g. via lazy.nvim `opts` or `config`).
+---@param opts table|nil
+function M.setup(opts)
+  opts = opts or {}
+  for key, g_name in pairs(OPTION_MAP) do
+    local val = opts[key]
+    if val ~= nil then
+      if BOOL_KEYS[key] then
+        vim.g[g_name] = val and 1 or 0
+      else
+        vim.g[g_name] = val
+      end
+    end
+  end
+
+  if opts.python_cmd ~= nil then
+    vim.fn["vice#bootstrap#reset_cache"]()
+  end
+
+  if opts.keymaps and type(opts.keymaps) == "table" then
+    local map_targets = {
+      open = "<Plug>(ViceOpen)",
+      close = "<Plug>(ViceClose)",
+      toggle_highlight = "<Plug>(ViceToggleHighlight)",
+      compilers = "<Plug>(ViceCompilers)",
+      check_health = "<Plug>(ViceCheckHealth)",
+    }
+    for action, lhs in pairs(opts.keymaps) do
+      local rhs = map_targets[action]
+      if rhs and type(lhs) == "string" and lhs ~= "" then
+        vim.keymap.set("n", lhs, rhs, { silent = true, desc = "vice: " .. action })
+      end
+    end
+  end
+end
+
+function M.open(compiler_id, extra_args)
+  return vim.fn["vice#core#open"](compiler_id or "", extra_args or {})
+end
+
+function M.close()
+  vim.fn["vice#core#close"]()
+end
+
+function M.set_flags(extra_args)
+  vim.fn["vice#core#set_flags"](extra_args or {})
+end
+
+function M.toggle_highlights()
+  vim.fn["vice#view#toggle_highlights"]()
+end
+
+function M.trust(path)
+  vim.fn["vice#core#trust_file"](path or "")
+end
+
+function M.list_compilers()
+  vim.fn["vice#core#list_compilers"]()
+end
+
+return M
