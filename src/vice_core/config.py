@@ -22,8 +22,8 @@ from typing import Literal, cast
 
 from vice_core.schema import InputMode, OutputMode
 
-ParserPreset = Literal["gas", "passthrough"]
-VALID_PARSER_PRESETS: frozenset[str] = frozenset({"gas", "passthrough"})
+ParserPreset = Literal["gas", "llvm-ir", "passthrough"]
+VALID_PARSER_PRESETS: frozenset[str] = frozenset({"gas", "llvm-ir", "passthrough"})
 VALID_INPUT_MODES: frozenset[str] = frozenset({"stdin", "file"})
 VALID_OUTPUT_MODES: frozenset[str] = frozenset({"stdout", "file"})
 

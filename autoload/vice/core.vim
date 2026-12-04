@@ -56,7 +56,11 @@ function! s:create_scratch_pane(src_winid, compiler_id, extra_args) abort
   setlocal nowrap
   setlocal nomodifiable
   setlocal tabstop=8
-  setlocal filetype=asm
+  if a:compiler_id =~? 'ir$' || a:compiler_id =~? 'llvm'
+    setlocal filetype=llvm
+  else
+    setlocal filetype=asm
+  endif
 
   let l:label = empty(a:compiler_id) ? 'auto' : a:compiler_id
   let l:buf_name = 'vice://' . l:label . '/' . l:pane_id
