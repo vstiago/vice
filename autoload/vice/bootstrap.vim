@@ -26,11 +26,20 @@ endfunction
 
 function! s:parse_python_version(output) abort
   let l:line = trim(a:output)
-  let l:m = matchlist(l:line, '^\(\d\+\)\.\(\d\+\)')
+  let l:m = matchlist(l:line, '^\(\d\+\)[. \t]\+\(\d\+\)')
   if empty(l:m)
     return []
   endif
   return [str2nr(l:m[1]), str2nr(l:m[2])]
+endfunction
+
+function! s:run_system_argv(argv) abort
+  if has('nvim')
+    return system(a:argv)
+  endif
+  " Classic Vim <= 9.1 requires a string command for system(); shell-escape each arg safely.
+  let l:cmd = join(map(copy(a:argv), 'shellescape(v:val)'), ' ')
+  return system(l:cmd)
 endfunction
 
 function! s:probe_python(cmd_list) abort
@@ -43,8 +52,8 @@ function! s:probe_python(cmd_list) abort
     return {'ok': 0, 'reason': 'skipped Windows Microsoft Store stub: ' . l:resolved}
   endif
 
-  let l:probe = a:cmd_list + ['-c', 'import sys; print(str(sys.version_info[0]) + "." + str(sys.version_info[1]))']
-  let l:out = system(l:probe)
+  let l:probe = a:cmd_list + ['-c', 'import sys; print(sys.version_info[0], sys.version_info[1])']
+  let l:out = s:run_system_argv(l:probe)
   if v:shell_error != 0
     return {'ok': 0, 'reason': 'probe failed (exit ' . v:shell_error . ')'}
   endif
@@ -205,7 +214,7 @@ function! vice#bootstrap#collect_health() abort
     let $PYTHONPATH = l:engine.env['PYTHONPATH']
   endif
   try
-    let l:out = system(l:engine.cli_argv + ['list-compilers', '--format', 'json'])
+    let l:out = s:run_system_argv(l:engine.cli_argv + ['list-compilers', '--format', 'json'])
     if v:shell_error == 0
       let l:parsed = json_decode(l:out)
       let l:report.compilers = get(l:parsed, 'compilers', [])
