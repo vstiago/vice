@@ -60,3 +60,36 @@ def test_rustc_adapter_command_arch_gating_and_parsing() -> None:
         9,
         "warning",
     )
+
+
+def test_msvc_adapter_and_masm_parser() -> None:
+    from vice_core.adapters.msvc import MsvcAdapter
+
+    dem = Demangler(auto_discover=False)
+    dem._cache[("msvc", "?square@vice_demo@@YAHH@Z")] = "int vice_demo::square(int)"
+    dem._cache[("msvc", "?compute@vice_demo@@YAHHH@Z")] = "int vice_demo::compute(int, int)"
+
+    adapter = MsvcAdapter(executable_override=r"C:\VC\bin\cl.exe", demangler=dem)
+    req = CompileRequest(
+        source_text="int f() { return 1; }\n",
+        source_path=r"C:\proj\math_cpp.cpp",
+        filetype="cpp",
+        extra_args=("/O2",),
+    )
+    spec = adapter.build_command(req)
+    assert spec.input_mode == "file"
+    assert spec.output_mode == "file"
+    assert "/FAcs" in spec.argv
+    assert "/Fa{output}" in spec.argv
+
+    raw = (FIXTURES_DIR / "msvc/math_cpp_O2.cod").read_text(encoding="utf-8")
+    parsed = adapter.parse_assembly(raw, req)
+    labels = [line.text for line in parsed.lines if line.kind == "label"]
+    assert "int vice_demo::square(int):" in labels
+    assert "int vice_demo::compute(int, int):" in labels
+    assert "$LN2@compute:" in labels
+    assert "$LN4@square:" not in labels  # unreferenced local label stripped
+    assert not any("pdata" in line.text for line in parsed.lines)
+    assert 4 in parsed.mappings.source_to_asm
+    assert 8 in parsed.mappings.source_to_asm
+    assert 11 in parsed.mappings.source_to_asm
