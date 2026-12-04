@@ -53,6 +53,8 @@ command! -nargs=? -complete=file ViceTrust
       \ call vice#core#trust_file(<q-args>)
 command! -nargs=0 ViceCheckHealth
       \ call vice#bootstrap#check_health()
+command! -range=% -bang -nargs=? ViceContext
+      \ call vice#context#export(<line1>, <line2>, <range>, <bang>0, <q-args>)
 
 " Non-invasive opt-in <Plug> mappings (no hardcoded leader mappings)
 nnoremap <silent> <Plug>(ViceOpen)            :<C-u>ViceOpen<CR>
@@ -61,6 +63,8 @@ nnoremap <silent> <Plug>(ViceClose)           :<C-u>ViceClose<CR>
 nnoremap <silent> <Plug>(ViceToggleHighlight) :<C-u>ViceToggleHighlight<CR>
 nnoremap <silent> <Plug>(ViceCompilers)       :<C-u>ViceCompilers<CR>
 nnoremap <silent> <Plug>(ViceCheckHealth)     :<C-u>ViceCheckHealth<CR>
+nnoremap <silent> <Plug>(ViceContext)         :<C-u>ViceContext<CR>
+xnoremap <silent> <Plug>(ViceContext)         :ViceContext<CR>
 
 " Refresh default light/dark highlight palettes whenever colorscheme or background changes.
 augroup ViceHighlights

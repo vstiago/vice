@@ -61,6 +61,13 @@ engine asynchronously over binary NDJSON JSON-RPC 2.0.
         Run a diagnostic check of the Python 3.11+ engine, detected compilers,
         and demanglers. Neovim users may also run `:checkhealth vice`.
 
+:[range]ViceContext[!] [markdown|json]                          *:ViceContext*
+        Export the selected source lines (or whole buffer if no range is
+        given), their exact mapped assembly/IR lines from all open mirrors,
+        compiler flags/target, and diagnostics into the clipboard (`+`) and
+        unnamed register (`"`). Add `!` to also open the bundle in a scratch
+        `vice://context` buffer. Supports `markdown` (default) and `json`.
+
 ==============================================================================
 3. MAPPINGS                                                    *vice-mappings*
 
@@ -80,6 +87,7 @@ Available `<Plug>` targets:
     <Plug>(ViceToggleHighlight)
     <Plug>(ViceCompilers)
     <Plug>(ViceCheckHealth)
+    <Plug>(ViceContext)
 
 ==============================================================================
 4. CONFIGURATION                                                *vice-options*
