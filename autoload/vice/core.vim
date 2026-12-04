@@ -282,6 +282,126 @@ function! s:on_list_compilers(err, res) abort
   endfor
 endfunction
 
-" Lifecycle hooks populated in [2.2.3]; safe stub until then.
+function! s:clear_augroup(name) abort
+  if exists('#' . a:name)
+    silent! execute 'autocmd! ' . a:name
+    silent! execute 'augroup! ' . a:name
+  endif
+endfunction
+
 function! vice#core#setup_buffer_autocmds(src_bufnr, dst_bufnr) abort
+  let l:src_group = 'ViceSrc_' . a:src_bufnr
+  execute 'augroup ' . l:src_group
+    autocmd!
+    execute 'autocmd TextChanged,TextChangedI <buffer=' . a:src_bufnr . '> call vice#core#schedule_update(' . a:src_bufnr . ')'
+    execute 'autocmd CursorMoved <buffer=' . a:src_bufnr . '> call vice#view#on_cursor_moved(' . a:src_bufnr . ')'
+    execute 'autocmd BufWipeout,BufDelete <buffer=' . a:src_bufnr . '> call vice#core#on_src_closed(' . a:src_bufnr . ')'
+  augroup END
+
+  let l:dst_group = 'ViceDst_' . a:dst_bufnr
+  execute 'augroup ' . l:dst_group
+    autocmd!
+    execute 'autocmd CursorMoved <buffer=' . a:dst_bufnr . '> call vice#view#on_cursor_moved(' . a:dst_bufnr . ')'
+    execute 'autocmd BufWipeout,BufDelete <buffer=' . a:dst_bufnr . '> call vice#core#on_dst_closed(' . a:dst_bufnr . ')'
+  augroup END
+
+  augroup ViceGlobalLifecycle
+    autocmd!
+    autocmd VimLeavePre * call vice#core#shutdown_all()
+  augroup END
+endfunction
+
+function! vice#core#on_dst_closed(dst_bufnr) abort
+  let l:dst_key = string(a:dst_bufnr)
+  call s:clear_augroup('ViceDst_' . a:dst_bufnr)
+  if !has_key(s:dst_to_pane, l:dst_key)
+    return
+  endif
+
+  let l:ref = remove(s:dst_to_pane, l:dst_key)
+  let l:src_key = string(l:ref.src_bufnr)
+  let l:sess = get(s:sessions, l:src_key, {})
+  if empty(l:sess)
+    return
+  endif
+
+  if has_key(l:sess.mirrors, l:ref.pane_id)
+    call remove(l:sess.mirrors, l:ref.pane_id)
+    call vice#rpc#notify('cancel', {'pane_id': l:ref.pane_id})
+  endif
+
+  if empty(l:sess.mirrors)
+    call s:cleanup_session_only(l:ref.src_bufnr)
+  else
+    call vice#view#render_highlights(l:sess)
+  endif
+endfunction
+
+function! s:cleanup_session_only(src_bufnr) abort
+  let l:src_key = string(a:src_bufnr)
+  call s:clear_augroup('ViceSrc_' . a:src_bufnr)
+  if has_key(s:sessions, l:src_key)
+    let l:sess = remove(s:sessions, l:src_key)
+    if l:sess.debounce_timer != -1
+      silent! call timer_stop(l:sess.debounce_timer)
+    endif
+  endif
+  if bufexists(a:src_bufnr)
+    call vice#compat#clear_highlights(a:src_bufnr)
+    call vice#compat#clear_diagnostics(a:src_bufnr)
+  endif
+endfunction
+
+function! vice#core#on_src_closed(src_bufnr) abort
+  let l:src_key = string(a:src_bufnr)
+  let l:sess = get(s:sessions, l:src_key, {})
+  if empty(l:sess)
+    call s:clear_augroup('ViceSrc_' . a:src_bufnr)
+    return
+  endif
+
+  let l:dst_bufs = []
+  for l:pane in values(l:sess.mirrors)
+    call add(l:dst_bufs, l:pane.dst_bufnr)
+    call vice#rpc#notify('cancel', {'pane_id': l:pane.pane_id})
+    if has_key(s:dst_to_pane, string(l:pane.dst_bufnr))
+      call remove(s:dst_to_pane, string(l:pane.dst_bufnr))
+    endif
+  endfor
+
+  call s:cleanup_session_only(a:src_bufnr)
+
+  for l:dbuf in l:dst_bufs
+    call s:clear_augroup('ViceDst_' . l:dbuf)
+    if bufexists(l:dbuf)
+      silent! execute 'bwipeout! ' . l:dbuf
+    endif
+  endfor
+endfunction
+
+function! vice#core#close() abort
+  let l:cur = bufnr('%')
+  if has_key(s:dst_to_pane, string(l:cur))
+    let l:winid = bufwinid(l:cur)
+    if l:winid != -1 && winnr('$') > 1
+      call win_gotoid(l:winid)
+      close
+    else
+      silent! execute 'bwipeout! ' . l:cur
+    endif
+    return
+  endif
+
+  let l:sess = vice#core#get_session(l:cur)
+  if empty(l:sess)
+    return
+  endif
+  call vice#core#on_src_closed(l:sess.src_bufnr)
+endfunction
+
+function! vice#core#shutdown_all() abort
+  for l:src_key in keys(copy(s:sessions))
+    call vice#core#on_src_closed(str2nr(l:src_key))
+  endfor
+  call vice#rpc#stop()
 endfunction
