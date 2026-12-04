@@ -12,9 +12,10 @@ No web APIs, no uploading private code, no embedded `+python3` build headaches, 
 - **Real project & unsaved buffer support**: Pipes unsaved buffer contents via `stdin` with `-iquote <source_dir>` so relative `#include "..."` works while typing, plus trust-gated `compile_commands.json` flag loading.
 - **Cross-platform ABI & debug info**: Parses Linux ELF DWARF v4/v5 (`.file`/`.loc`), Windows Clang COFF/CodeView (`.cv_file`/`.cv_loc`, quoted MSVC labels, SEH), ARM64 (`//` comments, arch-gated `-masm=intel`), and **LLVM IR** (`!dbg`/`!DILocation`).
 - **Batched symbol demangling**: Demangles hundreds of C++ symbols in one call (in-process Windows `dbghelp.dll` for MSVC + `llvm-cxxfilt` / `c++filt`).
-- **Multi-pane comparisons**: Open multiple synchronized mirrors on one buffer (`:ViceCompare clang -O0 vs clang -O3`, or `:ViceCompare clang -O2 vs llvm-ir -O1`) with color-coded source↔output highlighting, bidirectional cursor sync, and dimmed `[STALE]` retention on transient syntax errors.
-- **Extensible by design**: Add any local compiler or cross-compiler declaratively via user-owned `compilers.toml` (`gas`, `llvm-ir`, or `passthrough` parsers).
-- **AI-friendly**: Export selected source lines + exact mapped assembly/IR + flags via `:ViceContext`, or script structured Schema v1 JSON with `vice compile --format json`.
+- **Multi-language & binary disassembly**: Built-in adapters for **C/C++** (GCC, Clang, MSVC `cl.exe`), **LLVM IR** (`llvm-ir`), **Binary Disassembly** (`objdump` / `llvm-objdump`), **Rust** (`rustc`), **Zig** (`zig`), and **Go** (`go` Plan 9 asm).
+- **Multi-pane comparisons with semantic diff cues**: Open synchronized mirrors (`:ViceCompare clang -O0 vs clang -O3`, or `:ViceCompare clang -O2 vs llvm-ir -O1`) with color-coded source↔output highlighting, **label-normalized semantic diff signs** (`+`/`-`/`~`, ignoring synthetic `.LBB0_1` vs `.L3` label differences), bidirectional cursor sync, and dimmed `[STALE]` retention on transient syntax errors.
+- **Extensible by design**: Add any local compiler declaratively via user-owned `compilers.toml` (`gas`, `llvm-ir`, or `passthrough` parsers), or ship third-party Python adapters via the `vice.compilers` entry-point group.
+- **AI-friendly**: Export selected source + exact mapped assembly/IR + flags via `:ViceContext`, script structured Schema v1 JSON with `vice compile --format json`, or connect MCP-compatible AI agents directly via the zero-dependency **`vice mcp`** server (`compile_code`, `compare_compilers`, `list_compilers`).
 
 ---
 
@@ -106,7 +107,25 @@ vice compile path/to/file.cpp --compiler llvm-ir --args "-O1" --format text
 
 # List detected compilers and targets
 vice list-compilers
+
+# Run as an MCP (Model Context Protocol) stdio server for AI coding agents
+vice mcp
 ```
+
+### MCP Server Configuration (Zero Dependencies)
+Point any MCP-compatible AI client (Claude Code, Cursor, Antigravity, etc.) at `vice mcp`:
+```json
+{
+  "mcpServers": {
+    "vice": {
+      "command": "python",
+      "args": ["-m", "vice_core", "mcp"],
+      "env": { "PYTHONPATH": "/path/to/vice/src" }
+    }
+  }
+}
+```
+Exposes `compile_code`, `compare_compilers` (with label-normalized semantic diff), and `list_compilers`.
 
 ---
 
