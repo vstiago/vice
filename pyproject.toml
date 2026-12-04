@@ -1,0 +1,62 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vice-core"
+version = "0.1.0.dev0"
+description = "Local-first Compiler Explorer engine for Vim and Neovim"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.11"
+authors = [
+    { name = "Tiago Vieira da Silva" },
+]
+# Intentionally empty: vice-core MUST remain Python 3.11+ stdlib-only at runtime
+# so Vim and Neovim plugins can launch it directly without pip/venv setup.
+dependencies = []
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.6",
+    "mypy>=1.11",
+]
+
+[project.scripts]
+vice = "vice_core.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/vstiago/vice"
+Repository = "https://github.com/vstiago/vice"
+Issues = "https://github.com/vstiago/vice/issues"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+vice_core = ["py.typed"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = ["-ra", "--strict-markers"]
+markers = [
+    "integration: tests requiring external compiler or editor binaries",
+]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "N", "UP", "B", "SIM", "RUF"]
+ignore = ["E501"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+mypy_path = "src"
+packages = ["vice_core"]
+warn_unused_configs = true

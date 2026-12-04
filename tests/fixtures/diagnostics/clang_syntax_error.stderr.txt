@@ -1,0 +1,7 @@
+tests/fixtures/sources/syntax_error.cpp:2:17: error: expected expression
+    2 |     int y = x + ;
+      |                 ^
+tests/fixtures/sources/syntax_error.cpp:3:16: error: use of undeclared identifier 'undeclared_var'
+    3 |     return y + undeclared_var;
+      |                ^~~~~~~~~~~~~~
+2 errors generated.
