@@ -1,0 +1,60 @@
+" plugin/vice.vim — Entry point for vice (Vim 8.2+/9+ & Neovim 0.10+)
+" Zero +python3 requirement; communicates asynchronously with vice-core over NDJSON stdio.
+
+if exists('g:loaded_vice')
+  finish
+endif
+let g:loaded_vice = 1
+
+" Default configuration (override via g:vice_* in Vim or require('vice').setup() in Neovim)
+let g:vice_default_compiler   = get(g:, 'vice_default_compiler', 'auto')
+let g:vice_syntax             = get(g:, 'vice_syntax', 'intel')
+let g:vice_demangle           = get(g:, 'vice_demangle', 1)
+let g:vice_debounce_ms        = get(g:, 'vice_debounce_ms', 400)
+let g:vice_timeout_ms         = get(g:, 'vice_timeout_ms', 10000)
+let g:vice_highlights_enabled = get(g:, 'vice_highlights_enabled', 1)
+let g:vice_sync_cursor        = get(g:, 'vice_sync_cursor', 1)
+let g:vice_python_cmd         = get(g:, 'vice_python_cmd', '')
+
+function! s:cmd_open(fargs) abort
+  if empty(a:fargs)
+    call vice#core#open('', [])
+    return
+  endif
+  let l:first = a:fargs[0]
+  if l:first =~# '^-'
+    call vice#core#open('', a:fargs)
+  else
+    call vice#core#open(l:first, a:fargs[1:])
+  endif
+endfunction
+
+function! s:complete_open(arglead, cmdline, cursorpos) abort
+  let l:parts = split(strpart(a:cmdline, 0, a:cursorpos))
+  if len(l:parts) <= 1 || (len(l:parts) == 2 && !empty(a:arglead))
+    return filter(['auto', 'clang', 'clang++', 'gcc', 'g++'], 'v:val =~# "^" . a:arglead')
+  endif
+  return filter(['-O0', '-O1', '-O2', '-O3', '-Os', '-std=c++20', '-std=c++23', '-Wall'], 'v:val =~# "^" . a:arglead')
+endfunction
+
+command! -nargs=* -complete=customlist,s:complete_open ViceOpen
+      \ call s:cmd_open([<f-args>])
+command! -nargs=0 ViceClose
+      \ call vice#core#close()
+command! -nargs=* ViceFlags
+      \ call vice#core#set_flags([<f-args>])
+command! -nargs=0 ViceToggleHighlight
+      \ call vice#view#toggle_highlights()
+command! -nargs=0 ViceCompilers
+      \ call vice#core#list_compilers()
+command! -nargs=? -complete=file ViceTrust
+      \ call vice#core#trust_file(<q-args>)
+command! -nargs=0 ViceCheckHealth
+      \ call vice#bootstrap#check_health()
+
+" Non-invasive opt-in <Plug> mappings (no hardcoded leader mappings)
+nnoremap <silent> <Plug>(ViceOpen)            :<C-u>ViceOpen<CR>
+nnoremap <silent> <Plug>(ViceClose)           :<C-u>ViceClose<CR>
+nnoremap <silent> <Plug>(ViceToggleHighlight) :<C-u>ViceToggleHighlight<CR>
+nnoremap <silent> <Plug>(ViceCompilers)       :<C-u>ViceCompilers<CR>
+nnoremap <silent> <Plug>(ViceCheckHealth)     :<C-u>ViceCheckHealth<CR>
