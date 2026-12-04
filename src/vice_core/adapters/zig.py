@@ -1,0 +1,108 @@
+"""Built-in Zig compiler adapter (``zig build-obj -femit-asm``)."""
+
+from __future__ import annotations
+
+import shutil
+from collections.abc import Sequence
+from pathlib import Path
+
+from vice_core.adapters.base import CompilerDescriptor
+from vice_core.demangle import Demangler
+from vice_core.parsers.diagnostics import parse_diagnostics as parse_stderr_diagnostics
+from vice_core.parsers.gas import ParsedAssembly, parse_gas_assembly
+from vice_core.schema import CommandSpec, CompileRequest, CompilerInfo, Diagnostic
+
+
+class ZigAdapter:
+    """Compiles Zig sources via ``zig build-obj -femit-asm={output} -fno-emit-bin``."""
+
+    def __init__(
+        self,
+        *,
+        adapter_id: str = "zig",
+        executable_override: str | None = None,
+        demangler: Demangler | None = None,
+    ) -> None:
+        self._id = adapter_id
+        self._executable_override = executable_override
+        self._demangler = demangler
+
+    @property
+    def id(self) -> str:
+        return self._id
+
+    @property
+    def name(self) -> str:
+        return "Zig (zig build-obj)"
+
+    @property
+    def languages(self) -> tuple[str, ...]:
+        return ("zig",)
+
+    def detect(self) -> CompilerDescriptor:
+        resolved = self._executable_override or shutil.which("zig")
+        return CompilerDescriptor(
+            id=self._id,
+            name=self.name,
+            executable=resolved or "zig",
+            languages=self.languages,
+            available=resolved is not None,
+            version="",
+            target="",
+            source="builtin",
+        )
+
+    def build_command(
+        self,
+        req: CompileRequest,
+        *,
+        project_args: Sequence[str] = (),
+        cwd_override: str | None = None,
+    ) -> CommandSpec:
+        exe = self._executable_override or shutil.which("zig") or "zig"
+        argv = (
+            exe,
+            "build-obj",
+            "-femit-asm={output}",
+            "-fno-emit-bin",
+            *project_args,
+            *req.extra_args,
+            "{input}",
+        )
+        cwd = cwd_override or req.cwd
+        if cwd is None and req.source_path:
+            parent = Path(req.source_path).parent
+            if str(parent) not in ("", "."):
+                cwd = str(parent)
+        return CommandSpec(
+            argv=argv,
+            input_mode="file",
+            output_mode="file",
+            cwd=cwd,
+            temp_suffix=".zig",
+        )
+
+    def parse_assembly(self, raw_text: str, req: CompileRequest) -> ParsedAssembly:
+        return parse_gas_assembly(
+            raw_text,
+            source_path=req.source_path,
+            demangle=req.demangle,
+            demangler=self._demangler,
+            filter_directives=req.filter_directives,
+            filter_comments=req.filter_comments,
+            filter_unused_labels=req.filter_unused_labels,
+            max_lines=req.max_lines,
+        )
+
+    def parse_diagnostics(self, stderr: str, req: CompileRequest) -> tuple[Diagnostic, ...]:
+        _ = req
+        return parse_stderr_diagnostics(stderr)
+
+    def compiler_info(self, spec: CommandSpec) -> CompilerInfo:
+        return CompilerInfo(
+            id=self._id,
+            executable=spec.argv[0],
+            version="",
+            target=spec.target,
+            args=spec.argv[1:],
+        )

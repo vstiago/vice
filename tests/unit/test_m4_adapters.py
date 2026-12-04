@@ -93,3 +93,49 @@ def test_msvc_adapter_and_masm_parser() -> None:
     assert 4 in parsed.mappings.source_to_asm
     assert 8 in parsed.mappings.source_to_asm
     assert 11 in parsed.mappings.source_to_asm
+
+
+def test_go_adapter_and_plan9_parser() -> None:
+    from vice_core.adapters.go import GoAdapter
+
+    adapter = GoAdapter(executable_override="go")
+    req = CompileRequest(
+        source_text="package main\nfunc add(a, b int) int { return a + b }\n",
+        source_path="main.go",
+        filetype="go",
+    )
+    spec = adapter.build_command(req)
+    assert spec.argv[:4] == ("go", "tool", "compile", "-S")
+    assert spec.input_mode == "file"
+
+    raw = (FIXTURES_DIR / "go/math_go.s").read_text(encoding="utf-8")
+    parsed = adapter.parse_assembly(raw, req)
+    assert parsed.lines[0].text == "main.add:"
+    assert any("ADDQ" in line.text for line in parsed.lines)
+    assert not any("FUNCDATA" in line.text for line in parsed.lines)
+    assert 4 in parsed.mappings.source_to_asm
+
+    diags = adapter.parse_diagnostics("main.go:4:12: undefined: missing\n", req)
+    assert len(diags) == 1
+    assert (diags[0].file, diags[0].line, diags[0].col) == ("main.go", 4, 12)
+
+
+def test_zig_adapter_command_and_parsing() -> None:
+    from vice_core.adapters.zig import ZigAdapter
+
+    adapter = ZigAdapter(executable_override="zig")
+    req = CompileRequest(
+        source_text="export fn add(a: i32, b: i32) i32 { return a + b; }\n",
+        source_path="math.zig",
+        filetype="zig",
+        extra_args=("-OReleaseFast",),
+    )
+    spec = adapter.build_command(req)
+    assert "-femit-asm={output}" in spec.argv
+    assert spec.input_mode == "file"
+    assert spec.output_mode == "file"
+
+    raw = (FIXTURES_DIR / "zig/math_zig.s").read_text(encoding="utf-8")
+    parsed = adapter.parse_assembly(raw, req)
+    assert any(line.text == "add:" for line in parsed.lines)
+    assert 2 in parsed.mappings.source_to_asm
