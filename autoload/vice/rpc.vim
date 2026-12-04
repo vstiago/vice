@@ -44,15 +44,15 @@ function! s:handle_ndjson_line(line) abort
     return
   endif
 
-  let l:cb = remove(s:pending, l:key)
-  if type(l:cb) != v:t_func
+  let l:Cb = remove(s:pending, l:key)
+  if type(l:Cb) != v:t_func
     return
   endif
 
   if has_key(l:msg, 'error') && !empty(l:msg['error'])
-    call l:cb(l:msg['error'], v:null)
+    call call(l:Cb, [l:msg['error'], v:null])
   else
-    call l:cb(v:null, get(l:msg, 'result', v:null))
+    call call(l:Cb, [v:null, get(l:msg, 'result', v:null)])
   endif
 endfunction
 
@@ -104,10 +104,10 @@ function! s:fail_all_pending(message) abort
   let l:pending = s:pending
   let s:pending = {}
   let l:err = {'code': -32000, 'message': a:message}
-  for l:cb in values(l:pending)
-    if type(l:cb) == v:t_func
+  for l:Cb in values(l:pending)
+    if type(l:Cb) == v:t_func
       try
-        call l:cb(l:err, v:null)
+        call call(l:Cb, [l:err, v:null])
       catch
       endtry
     endif
