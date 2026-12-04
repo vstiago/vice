@@ -1,0 +1,187 @@
+" autoload/vice/context.vim — AI-friendly :ViceContext export (Markdown & JSON)
+" Exports selected source lines, exact mapped assembly/IR per mirror, compiler
+" metadata/flags, and diagnostics for pasting into AI chats or automated tools.
+
+function! s:collect_mirror_slice(pane, start_line, end_line) abort
+  let l:res = get(a:pane, 'last_result', v:null)
+  if type(l:res) != v:t_dict
+    return {}
+  endif
+
+  let l:comp = get(l:res, 'compiler', {})
+  let l:lines = get(l:res, 'lines', [])
+  let l:s2a = get(get(l:res, 'mappings', {}), 'source_to_asm', {})
+
+  " Gather unique 1-based asm line numbers mapped to [start_line, end_line].
+  let l:selected_set = {}
+  let l:src_ln = a:start_line
+  while l:src_ln <= a:end_line
+    for l:asm_ln in get(l:s2a, string(l:src_ln), [])
+      let l:selected_set[l:asm_ln] = 1
+    endfor
+    let l:src_ln += 1
+  endwhile
+
+  let l:selected_asm_nums = sort(map(keys(l:selected_set), 'str2nr(v:val)'), 'n')
+
+  " Include the enclosing label immediately preceding the first mapped instruction.
+  if !empty(l:selected_asm_nums)
+    let l:first_idx = l:selected_asm_nums[0] - 1
+    let l:scan = l:first_idx - 1
+    while l:scan >= 0
+      if get(l:lines[l:scan], 'kind', '') ==# 'label'
+        let l:selected_set[l:scan + 1] = 1
+        break
+      endif
+      let l:scan -= 1
+    endwhile
+    let l:selected_asm_nums = sort(map(keys(l:selected_set), 'str2nr(v:val)'), 'n')
+  endif
+
+  let l:out_lines = []
+  for l:asm_ln in l:selected_asm_nums
+    if l:asm_ln >= 1 && l:asm_ln <= len(l:lines)
+      call add(l:out_lines, l:lines[l:asm_ln - 1])
+    endif
+  endfor
+
+  return {
+        \ 'pane_id': a:pane.pane_id,
+        \ 'compiler': l:comp,
+        \ 'ok': get(l:res, 'ok', 0) ? v:true : v:false,
+        \ 'stale': get(a:pane, 'stale', 0) ? v:true : v:false,
+        \ 'filetype': getbufvar(a:pane.dst_bufnr, '&filetype', 'asm'),
+        \ 'lines': l:out_lines,
+        \ 'diagnostics': get(l:res, 'diagnostics', []),
+        \ }
+endfunction
+
+function! vice#context#build_dict(src_bufnr, start_line, end_line) abort
+  let l:sess = vice#core#get_session(a:src_bufnr)
+  let l:actual_src = empty(l:sess) ? a:src_bufnr : l:sess.src_bufnr
+  let l:total = len(getbufline(l:actual_src, 1, '$'))
+  let l:s = a:start_line < 1 ? 1 : a:start_line
+  let l:e = (a:end_line < l:s || a:end_line > l:total) ? l:total : a:end_line
+
+  let l:src_lines = getbufline(l:actual_src, l:s, l:e)
+  let l:raw_name = bufname(l:actual_src)
+  let l:file_label = empty(l:raw_name) ? '<unnamed>' : fnamemodify(l:raw_name, ':t')
+
+  let l:mirrors_out = []
+  if !empty(l:sess)
+    for l:pane_id in sort(keys(l:sess.mirrors))
+      let l:slice = s:collect_mirror_slice(l:sess.mirrors[l:pane_id], l:s, l:e)
+      if !empty(l:slice)
+        call add(l:mirrors_out, l:slice)
+      endif
+    endfor
+  endif
+
+  return {
+        \ 'schema_version': 1,
+        \ 'source': {
+        \   'file': l:file_label,
+        \   'filetype': getbufvar(l:actual_src, '&filetype', ''),
+        \   'start_line': l:s,
+        \   'end_line': l:e,
+        \   'lines': l:src_lines,
+        \ },
+        \ 'mirrors': l:mirrors_out,
+        \ }
+endfunction
+
+function! vice#context#format_markdown(bundle) abort
+  let l:src = a:bundle.source
+  let l:out = []
+  call add(l:out, '### Source: `' . l:src.file . '` (lines ' . l:src.start_line . '-' . l:src.end_line . ')')
+  call add(l:out, '```' . l:src.filetype)
+  let l:ln = l:src.start_line
+  for l:text in l:src.lines
+    call add(l:out, printf('%4d | %s', l:ln, l:text))
+    let l:ln += 1
+  endfor
+  call add(l:out, '```')
+
+  for l:m in a:bundle.mirrors
+    let l:comp = get(l:m, 'compiler', {})
+    let l:cid = get(l:comp, 'id', 'compiler')
+    let l:target = get(l:comp, 'target', '')
+    let l:args = join(get(l:comp, 'args', []), ' ')
+    let l:hdr = '### Output: `' . l:cid . '`'
+    if !empty(l:target)
+      let l:hdr .= ' [' . l:target . ']'
+    endif
+    if get(l:m, 'stale', v:false)
+      let l:hdr .= ' (STALE)'
+    endif
+    call add(l:out, '')
+    call add(l:out, l:hdr)
+    if !empty(l:args)
+      call add(l:out, 'Flags: `' . l:args . '`')
+    endif
+    call add(l:out, '```' . get(l:m, 'filetype', 'asm'))
+    if empty(l:m.lines)
+      call add(l:out, '; (no mapped output lines for selected range)')
+    else
+      for l:item in l:m.lines
+        let l:sl = get(l:item, 'source_line', v:null)
+        let l:suffix = type(l:sl) == v:t_number ? ('  ; line ' . l:sl) : ''
+        call add(l:out, get(l:item, 'text', '') . l:suffix)
+      endfor
+    endif
+    call add(l:out, '```')
+
+    let l:diags = get(l:m, 'diagnostics', [])
+    if !empty(l:diags)
+      call add(l:out, 'Diagnostics:')
+      for l:d in l:diags
+        call add(l:out, '- `' . get(l:d, 'severity', 'error') . '` ' . get(l:d, 'file', '') . ':' . string(get(l:d, 'line', 0)) . ': ' . get(l:d, 'message', ''))
+      endfor
+    endif
+  endfor
+
+  return join(l:out, "\n") . "\n"
+endfunction
+
+function! vice#context#export(line1, line2, range_given, bang, format_arg) abort
+  let l:cur = bufnr('%')
+  let l:sess = vice#core#get_session(l:cur)
+  if empty(l:sess)
+    call vice#compat#notify('No active vice session. Run :ViceOpen first.', 'warn')
+    return ''
+  endif
+
+  let l:fmt = empty(a:format_arg) ? 'markdown' : tolower(trim(a:format_arg))
+  if l:fmt !=# 'markdown' && l:fmt !=# 'md' && l:fmt !=# 'json'
+    call vice#compat#notify('Unsupported :ViceContext format: ' . l:fmt . ' (use markdown or json)', 'error')
+    return ''
+  endif
+
+  let l:total = len(getbufline(l:sess.src_bufnr, 1, '$'))
+  let l:s = a:range_given > 0 ? a:line1 : 1
+  let l:e = a:range_given > 0 ? a:line2 : l:total
+
+  let l:bundle = vice#context#build_dict(l:sess.src_bufnr, l:s, l:e)
+  let l:rendered = l:fmt ==# 'json'
+        \ ? json_encode(l:bundle) . "\n"
+        \ : vice#context#format_markdown(l:bundle)
+
+  " Always populate unnamed register; also populate system clipboard if supported.
+  call setreg('"', l:rendered)
+  if has('clipboard')
+    silent! call setreg('+', l:rendered)
+  endif
+
+  if a:bang
+    new
+    setlocal buftype=nofile bufhidden=wipe noswapfile nobuflisted
+    let &l:filetype = l:fmt ==# 'json' ? 'json' : 'markdown'
+    silent! file vice://context
+    call setline(1, split(l:rendered, "\n", 1))
+  else
+    let l:dest = has('clipboard') ? 'clipboard (+) and unnamed register' : 'unnamed register (")'
+    call vice#compat#notify('Copied ' . l:fmt . ' context (lines ' . l:s . '-' . l:e . ') to ' . l:dest . '.', 'info')
+  endif
+
+  return l:rendered
+endfunction

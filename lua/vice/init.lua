@@ -48,6 +48,7 @@ function M.setup(opts)
       toggle_highlight = "<Plug>(ViceToggleHighlight)",
       compilers = "<Plug>(ViceCompilers)",
       check_health = "<Plug>(ViceCheckHealth)",
+      context = "<Plug>(ViceContext)",
     }
     for action, lhs in pairs(opts.keymaps) do
       local rhs = map_targets[action]
@@ -84,6 +85,16 @@ end
 
 function M.list_compilers()
   vim.fn["vice#core#list_compilers"]()
+end
+
+function M.context(opts)
+  opts = opts or {}
+  local start_line = opts.start_line or 1
+  local end_line = opts.end_line or vim.fn.line("$")
+  local range_given = (opts.start_line ~= nil or opts.end_line ~= nil) and 2 or 0
+  local open_buf = opts.open_buffer and 1 or 0
+  local fmt = opts.format or "markdown"
+  return vim.fn["vice#context#export"](start_line, end_line, range_given, open_buf, fmt)
 end
 
 return M
