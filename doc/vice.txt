@@ -1,0 +1,119 @@
+*vice.txt*  Local-first Compiler Explorer for Vim and Neovim
+
+==============================================================================
+CONTENTS                                                       *vice-contents*
+
+    1. Introduction .......................... |vice-intro|
+    2. Commands .............................. |vice-commands|
+    3. Mappings .............................. |vice-mappings|
+    4. Configuration ......................... |vice-options|
+    5. Custom Compilers & Security ........... |vice-security|
+
+==============================================================================
+1. INTRODUCTION                                                   *vice-intro*
+
+`vice` is a fast, local-first live Compiler Explorer for both Vim (8.2+/9+)
+and Neovim (0.10+) on Linux and Windows.
+
+`vice` requires zero embedded `+python3` support in your editor and zero
+third-party Python packages: it launches the bundled Python 3.11+ `vice-core`
+engine asynchronously over binary NDJSON JSON-RPC 2.0.
+
+==============================================================================
+2. COMMANDS                                                    *vice-commands*
+
+:ViceOpen [compiler] [flags...]                                    *:ViceOpen*
+        Open a synchronized scratch assembly pane (`vice://...`) for the
+        current buffer. You may invoke `:ViceOpen` multiple times on the same
+        source buffer with different compilers or flags (e.g., `:ViceOpen
+        clang -O0` and `:ViceOpen clang -O3`) to compare outputs side-by-side.
+
+:ViceClose                                                        *:ViceClose*
+        Close the current `vice` assembly mirror, or close all mirrors
+        attached to the current source buffer and clear highlights.
+
+:ViceFlags [flags...]                                             *:ViceFlags*
+        Replace the compiler flags on the current mirror (or all mirrors of
+        the current source buffer) and recompile immediately.
+
+:ViceToggleHighlight                                    *:ViceToggleHighlight*
+        Toggle source-to-assembly line highlighting for the current session.
+
+:ViceCompilers                                                *:ViceCompilers*
+        List all built-in and user-configured compilers with availability and
+        target triple information.
+
+:ViceTrust [path]                                                 *:ViceTrust*
+        Trust a repository `.vice.toml` or `compile_commands.json` file by
+        recording its canonical path and SHA-256 hash in user state storage.
+        If the file later changes on disk, trust is automatically revoked.
+
+:ViceCheckHealth                                            *:ViceCheckHealth*
+        Run a diagnostic check of the Python 3.11+ engine, detected compilers,
+        and demanglers. Neovim users may also run `:checkhealth vice`.
+
+==============================================================================
+3. MAPPINGS                                                    *vice-mappings*
+
+`vice` does not install hardcoded leader mappings. Map the `<Plug>` targets in
+your `vimrc` or `init.lua`:
+
+    nmap <leader>vo <Plug>(ViceOpen)
+    nmap <leader>vc <Plug>(ViceClose)
+    nmap <leader>vh <Plug>(ViceToggleHighlight)
+    nmap <leader>vl <Plug>(ViceCompilers)
+    nmap <leader>vx <Plug>(ViceCheckHealth)
+
+Available `<Plug>` targets:
+    <Plug>(ViceOpen)
+    <Plug>(ViceClose)
+    <Plug>(ViceToggleHighlight)
+    <Plug>(ViceCompilers)
+    <Plug>(ViceCheckHealth)
+
+==============================================================================
+4. CONFIGURATION                                                *vice-options*
+
+Vim users set global variables; Neovim users may call
+`require('vice').setup({ ... })`:
+
+`g:vice_default_compiler`  (default: `'auto'`)
+        Default compiler ID when `:ViceOpen` is called without a compiler.
+
+`g:vice_syntax`            (default: `'intel'`)
+        Assembly syntax flavor (`'intel'`, `'att'`, `'auto'`). Intel syntax is
+        automatically gated to x86/x86-64 targets only.
+
+`g:vice_demangle`          (default: `1`)
+        Enable batched cross-platform symbol demangling.
+
+`g:vice_debounce_ms`       (default: `400`)
+        Debounce delay (milliseconds) before live recompilation after edits.
+
+`g:vice_timeout_ms`        (default: `10000`)
+        Per-compile timeout in milliseconds.
+
+`g:vice_highlights_enabled` (default: `1`)
+        Enable color-coded source-to-assembly line highlighting by default.
+
+`g:vice_sync_cursor`       (default: `1`)
+        Enable bidirectional cursor synchronization between source and mirrors.
+
+`g:vice_python_cmd`        (default: `''`)
+        Optional explicit Python 3.11+ executable path or argv list.
+
+==============================================================================
+5. CUSTOM COMPILERS & SECURITY                                 *vice-security*
+
+Custom compiler executables and command templates are loaded ONLY from your
+user-owned configuration file:
+
+    Linux/macOS:  ~/.config/vice/compilers.toml
+    Windows:      %APPDATA%\vice\compilers.toml
+
+Project `.vice.toml` files can NEVER define custom compiler executables, and
+both `.vice.toml` flags and `compile_commands.json` require explicit approval
+via `:ViceTrust`.
+
+==============================================================================
+vim:tw=78:ts=8:ft=help:norl:
