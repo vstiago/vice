@@ -49,7 +49,13 @@ def _run_editor_script(editor: str, script_path: Path, out_json: Path) -> dict[s
     else:
         cmd = [exe, "-Nu", "NONE", "-i", "NONE", "--not-a-term", "-S", str(script_path)]
 
-    proc = subprocess.run(cmd, env=env, capture_output=True, timeout=30.0)
+    proc = subprocess.run(
+        cmd,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        timeout=30.0,
+    )
     assert out_json.is_file(), (
         f"{editor} failed to produce result JSON (exit={proc.returncode})\n"
         f"STDOUT:\n{proc.stdout.decode('utf-8', errors='replace')}\n"
@@ -70,6 +76,7 @@ def test_headless_editor_bootstrap_rpc_and_multipane_lifecycle(
     script_path.write_text(
         r"""
 set nocompatible
+set nomore
 let s:repo = $VICE_TEST_REPO
 let &runtimepath = s:repo . ',' . &runtimepath
 let g:vice_python_cmd = $VICE_TEST_PYTHON
