@@ -58,3 +58,12 @@ nnoremap <silent> <Plug>(ViceClose)           :<C-u>ViceClose<CR>
 nnoremap <silent> <Plug>(ViceToggleHighlight) :<C-u>ViceToggleHighlight<CR>
 nnoremap <silent> <Plug>(ViceCompilers)       :<C-u>ViceCompilers<CR>
 nnoremap <silent> <Plug>(ViceCheckHealth)     :<C-u>ViceCheckHealth<CR>
+
+" Refresh default light/dark highlight palettes whenever colorscheme or background changes.
+augroup ViceHighlights
+  autocmd!
+  autocmd ColorScheme * call vice#compat#define_default_highlights()
+  autocmd OptionSet background call vice#compat#define_default_highlights()
+augroup END
+
+call vice#compat#define_default_highlights()
