@@ -1,5 +1,7 @@
 " autoload/vice/view.vim — Compiler-agnostic View renderer, highlights & cursor sync
 
+let s:syncing = 0
+
 function! s:write_scratch_lines(bufnr, lines) abort
   if !bufexists(a:bufnr)
     return
@@ -156,4 +158,67 @@ function! vice#view#on_compile_response(src_bufnr, pane_id, sent_tick, err, res)
       call vice#compat#set_stale_dim(l:pane.dst_bufnr, 1)
     endif
   endif
+endfunction
+
+function! s:safe_move_win_cursor(winid, bufnr, target_line) abort
+  if a:winid <= 0 || !bufexists(a:bufnr) || a:target_line < 1
+    return
+  endif
+  let l:max_line = len(getbufline(a:bufnr, 1, '$'))
+  if l:max_line < 1
+    return
+  endif
+  let l:clamped = a:target_line > l:max_line ? l:max_line : a:target_line
+  silent! call win_execute(a:winid, 'call cursor(' . l:clamped . ', 1)')
+endfunction
+
+function! vice#view#on_cursor_moved(bufnr) abort
+  if s:syncing || !get(g:, 'vice_sync_cursor', 1)
+    return
+  endif
+  if bufnr('%') != a:bufnr
+    return
+  endif
+
+  let l:sess = vice#core#get_session(a:bufnr)
+  if empty(l:sess)
+    return
+  endif
+
+  let l:cur_line = line('.')
+  let s:syncing = 1
+  try
+    if a:bufnr == l:sess.src_bufnr
+      " Source -> sync all open mirror panes.
+      let l:line_key = string(l:cur_line)
+      for l:pane in values(l:sess.mirrors)
+        if type(l:pane.last_result) != v:t_dict || !get(l:pane.last_result, 'ok', 0)
+          continue
+        endif
+        let l:s2a = get(get(l:pane.last_result, 'mappings', {}), 'source_to_asm', {})
+        let l:targets = get(l:s2a, l:line_key, [])
+        if !empty(l:targets)
+          let l:winid = bufwinid(l:pane.dst_bufnr)
+          call s:safe_move_win_cursor(l:winid, l:pane.dst_bufnr, l:targets[0])
+        endif
+      endfor
+    else
+      " Mirror -> sync back to primary source buffer (only when file_id == 0).
+      let l:pane = vice#core#get_pane_for_buf(a:bufnr)
+      if empty(l:pane) || type(l:pane.last_result) != v:t_dict || !get(l:pane.last_result, 'ok', 0)
+        return
+      endif
+      let l:a2s = get(get(l:pane.last_result, 'mappings', {}), 'asm_to_source', {})
+      let l:loc = get(l:a2s, string(l:cur_line), {})
+      if type(l:loc) == v:t_dict && get(l:loc, 'file_id', -1) == 0
+        let l:src_line = get(l:loc, 'line', 0)
+        if l:src_line >= 1
+          let l:src_winid = bufwinid(l:sess.src_bufnr)
+          call s:safe_move_win_cursor(l:src_winid, l:sess.src_bufnr, l:src_line)
+        endif
+      endif
+    endif
+  finally
+    let s:syncing = 0
+  endtry
 endfunction
