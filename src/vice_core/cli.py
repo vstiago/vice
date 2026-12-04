@@ -12,6 +12,7 @@ from typing import cast
 from vice_core import __version__
 from vice_core.compile_db import split_command_line
 from vice_core.config import WorkspaceTrustStore
+from vice_core.mcp_server import McpServer
 from vice_core.registry import CompilerRegistry, compile_source
 from vice_core.rpc import RpcServer
 from vice_core.schema import CompilationResult, CompileRequest, SyntaxFlavor
@@ -129,6 +130,10 @@ def _cmd_serve(_args: argparse.Namespace) -> int:
     return RpcServer().serve_stdio()
 
 
+def _cmd_mcp(_args: argparse.Namespace) -> int:
+    return McpServer().serve_stdio()
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="vice",
@@ -186,6 +191,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_serve = sub.add_parser("serve", help="Run persistent binary NDJSON JSON-RPC 2.0 stdio worker")
     p_serve.set_defaults(handler=_cmd_serve)
+
+    p_mcp = sub.add_parser(
+        "mcp", help="Run Model Context Protocol (MCP) stdio server for AI agents"
+    )
+    p_mcp.set_defaults(handler=_cmd_mcp)
 
     return parser
 
