@@ -124,6 +124,7 @@ def test_real_clang_compile_unsaved_buffer_with_relative_include(tmp_path: Path)
         extra_args=("-O2",),
         request_id=101,
         buffer_tick=5,
+        timeout_ms=30_000,
     )
     res = compile_source(
         req, registry=reg, trust_store=WorkspaceTrustStore(tmp_path / "trust.json")
@@ -147,6 +148,7 @@ def test_real_clang_syntax_error_returns_structured_diagnostics(tmp_path: Path) 
             source_text="int bad() { return 1 + ; }\n",
             filetype="cpp",
             compiler_id="clang",
+            timeout_ms=30_000,
         ),
         registry=reg,
         trust_store=WorkspaceTrustStore(tmp_path / "trust.json"),

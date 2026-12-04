@@ -68,7 +68,7 @@ def _probe_compiler(executable: str) -> tuple[str, str]:
         proc = subprocess.run(
             [executable, "--version"],
             capture_output=True,
-            timeout=3.0,
+            timeout=10.0,
             shell=False,
             creationflags=_creation_flags(),
         )
@@ -89,7 +89,7 @@ def _probe_compiler(executable: str) -> tuple[str, str]:
             dm = subprocess.run(
                 [executable, "-dumpmachine"],
                 capture_output=True,
-                timeout=3.0,
+                timeout=10.0,
                 shell=False,
                 creationflags=_creation_flags(),
             )

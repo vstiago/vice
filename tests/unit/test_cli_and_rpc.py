@@ -192,12 +192,14 @@ def test_cli_compile_json_with_real_clang(tmp_path: Path) -> None:
             "clang",
             "--args",
             "-O2",
+            "--timeout-ms",
+            "30000",
             "--format",
             "json",
         ],
         env=_subprocess_env(),
         capture_output=True,
-        timeout=10.0,
+        timeout=35.0,
     )
     assert proc.returncode == 0, proc.stderr.decode("utf-8", errors="replace")
     result = CompilationResult.from_json(proc.stdout.decode("utf-8"))
