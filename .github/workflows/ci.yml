@@ -20,10 +20,10 @@ jobs:
         python-version: ["3.11", "3.12"]
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
 
@@ -53,10 +53,10 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -80,7 +80,7 @@ jobs:
         os: [ubuntu-latest, windows-latest]
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Vim, Neovim, GCC, Clang & OpenJDK (Ubuntu)
         if: runner.os == 'Linux'
@@ -106,3 +106,28 @@ jobs:
         run: |
           clang --version | Select-Object -First 2
           llvm-cxxfilt --version | Select-Object -First 1
+
+  package-build:
+    name: Build & Verify Wheel/Sdist (ubuntu-latest)
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Build sdist and wheel
+        run: |
+          python -m pip install --upgrade pip build
+          python -m build
+
+      - name: Smoke-test installed wheel in fresh venv (zero third-party deps)
+        run: |
+          python -m venv /tmp/vice-wheel-test
+          /tmp/vice-wheel-test/bin/pip install --no-deps dist/*.whl
+          /tmp/vice-wheel-test/bin/vice --help
+          /tmp/vice-wheel-test/bin/vice list-compilers
+          /tmp/vice-wheel-test/bin/vice compile tests/fixtures/python/math_py.py --compiler auto --format json | head -c 200
