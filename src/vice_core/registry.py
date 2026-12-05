@@ -24,6 +24,7 @@ from vice_core.config import (
     load_user_compilers,
 )
 from vice_core.demangle import Demangler
+from vice_core.plugins import PluginLoadError, discover_plugin_adapters
 from vice_core.runner import run_command_spec
 from vice_core.schema import (
     CompilationResult,
@@ -42,10 +43,12 @@ class CompilerRegistry:
         *,
         user_config_path: Path | None = None,
         load_defaults: bool = True,
+        load_plugins: bool = True,
         demangler: Demangler | None = None,
     ) -> None:
         self._adapters: dict[str, CompilerAdapter] = {}
         self._aliases: dict[str, str] = {}
+        self._plugin_errors: list[PluginLoadError] = []
         if load_defaults:
             self.register(ClangAdapter(adapter_id="clang", demangler=demangler))
             self.register(GccAdapter(adapter_id="gcc", demangler=demangler))
@@ -62,8 +65,17 @@ class CompilerRegistry:
             self._aliases["disasm"] = "objdump"
             self._aliases["rust"] = "rustc"
             self._aliases["cl"] = "msvc"
+            if load_plugins:
+                plugin_adapters, plugin_errors = discover_plugin_adapters()
+                self._plugin_errors.extend(plugin_errors)
+                for plugin_adapter in plugin_adapters:
+                    self.register(plugin_adapter)
             for cfg in load_user_compilers(user_config_path):
                 self.register(CustomAdapter(cfg, demangler=demangler))
+
+    @property
+    def plugin_errors(self) -> tuple[PluginLoadError, ...]:
+        return tuple(self._plugin_errors)
 
     def register(self, adapter: CompilerAdapter) -> None:
         self._adapters[adapter.id] = adapter

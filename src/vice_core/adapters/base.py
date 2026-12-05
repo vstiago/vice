@@ -9,7 +9,7 @@ from typing import Literal, Protocol
 from vice_core.parsers.gas import ParsedAssembly
 from vice_core.schema import CommandSpec, CompileRequest, CompilerInfo, Diagnostic
 
-AdapterSource = Literal["builtin", "user"]
+AdapterSource = Literal["builtin", "user", "plugin"]
 
 
 @dataclass(frozen=True)

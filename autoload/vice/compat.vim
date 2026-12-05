@@ -4,6 +4,7 @@
 let s:hl_count = 16
 let s:nvim_hl_ns = has('nvim') ? nvim_create_namespace('vice_highlights') : 0
 let s:nvim_stale_ns = has('nvim') ? nvim_create_namespace('vice_stale') : 0
+let s:nvim_diff_ns = has('nvim') ? nvim_create_namespace('vice_diff') : 0
 let s:nvim_diag_ns = has('nvim') ? nvim_create_namespace('vice_diagnostics') : 0
 let s:signs_defined = 0
 
@@ -21,6 +22,9 @@ function! vice#compat#ensure_signs_defined() abort
     let l:idx += 1
   endwhile
   call sign_define('ViceStaleSign', {'linehl': 'ViceStale'})
+  call sign_define('ViceDiffAddSign', {'text': '+', 'texthl': 'ViceDiffAdd'})
+  call sign_define('ViceDiffDeleteSign', {'text': '-', 'texthl': 'ViceDiffDelete'})
+  call sign_define('ViceDiffChangeSign', {'text': '~', 'texthl': 'ViceDiffChange'})
   let s:signs_defined = 1
 endfunction
 
@@ -43,6 +47,9 @@ function! vice#compat#define_default_highlights() abort
     highlight default ViceLine15 ctermbg=194 guibg=#e0f2f1
     highlight default ViceLine16 ctermbg=225 guibg=#f3e5f5
     highlight default ViceStale  ctermfg=244 guifg=#8a8a8a
+    highlight default link ViceDiffAdd DiffAdd
+    highlight default link ViceDiffDelete DiffDelete
+    highlight default link ViceDiffChange DiffChange
   else
     highlight default ViceLine1  ctermbg=17  guibg=#1a2639
     highlight default ViceLine2  ctermbg=22  guibg=#1a2e22
@@ -61,6 +68,9 @@ function! vice#compat#define_default_highlights() abort
     highlight default ViceLine15 ctermbg=23  guibg=#17332f
     highlight default ViceLine16 ctermbg=53  guibg=#2e1e36
     highlight default ViceStale  ctermfg=242 guifg=#6e7681
+    highlight default link ViceDiffAdd DiffAdd
+    highlight default link ViceDiffDelete DiffDelete
+    highlight default link ViceDiffChange DiffChange
   endif
   call vice#compat#ensure_signs_defined()
 endfunction
@@ -208,5 +218,53 @@ function! vice#compat#notify(msg, level) abort
     endif
     echom '[vice] ' . a:msg
     echohl None
+  endif
+endfunction
+
+function! vice#compat#clear_diff_cues(bufnr) abort
+  if !bufexists(a:bufnr)
+    return
+  endif
+  if has('nvim')
+    call nvim_buf_clear_namespace(a:bufnr, s:nvim_diff_ns, 0, -1)
+  else
+    call sign_unplace('vice_diff', {'buffer': a:bufnr})
+  endif
+endfunction
+
+function! vice#compat#apply_diff_cues(bufnr, cues) abort
+  if !bufexists(a:bufnr)
+    return
+  endif
+  call vice#compat#clear_diff_cues(a:bufnr)
+  if empty(a:cues)
+    return
+  endif
+
+  if has('nvim')
+    let l:max_ln = nvim_buf_line_count(a:bufnr)
+    for [l:ln_str, l:tag] in items(a:cues)
+      let l:ln = str2nr(l:ln_str)
+      if l:ln < 1 || l:ln > l:max_ln
+        continue
+      endif
+      let l:sign_txt = l:tag ==# 'added' ? '+' : (l:tag ==# 'removed' ? '-' : '~')
+      let l:hl = l:tag ==# 'added' ? 'ViceDiffAdd' : (l:tag ==# 'removed' ? 'ViceDiffDelete' : 'ViceDiffChange')
+      call nvim_buf_set_extmark(a:bufnr, s:nvim_diff_ns, l:ln - 1, 0, {
+            \ 'sign_text': l:sign_txt,
+            \ 'sign_hl_group': l:hl,
+            \ 'priority': 15,
+            \ })
+    endfor
+  else
+    call vice#compat#ensure_signs_defined()
+    for [l:ln_str, l:tag] in items(a:cues)
+      let l:ln = str2nr(l:ln_str)
+      if l:ln < 1
+        continue
+      endif
+      let l:sname = l:tag ==# 'added' ? 'ViceDiffAddSign' : (l:tag ==# 'removed' ? 'ViceDiffDeleteSign' : 'ViceDiffChangeSign')
+      call sign_place(0, 'vice_diff', l:sname, a:bufnr, {'lnum': l:ln, 'priority': 15})
+    endfor
   endif
 endfunction

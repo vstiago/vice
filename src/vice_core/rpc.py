@@ -21,6 +21,7 @@ from typing import Any, BinaryIO
 from vice_core import __version__
 from vice_core.config import WorkspaceTrustStore
 from vice_core.demangle import get_default_demangler
+from vice_core.diff import semantic_diff
 from vice_core.registry import CompilerRegistry, compile_source
 from vice_core.schema import SCHEMA_VERSION, CompileRequest
 
@@ -289,6 +290,25 @@ class RpcServer:
                 self._send_error(out, req_id, ERR_INVALID_PARAMS, str(exc))
                 return True
             self._send_result(out, req_id, {"trusted": True, "path": raw_path, "sha256": digest})
+            return True
+
+        if method == "diff":
+            left = params_raw.get("left_lines")
+            right = params_raw.get("right_lines")
+            if (
+                not isinstance(left, list)
+                or not isinstance(right, list)
+                or not all(isinstance(x, str) for x in left)
+                or not all(isinstance(x, str) for x in right)
+            ):
+                self._send_error(
+                    out,
+                    req_id,
+                    ERR_INVALID_PARAMS,
+                    "diff requires string lists left_lines & right_lines",
+                )
+                return True
+            self._send_result(out, req_id, semantic_diff(left, right).to_dict())
             return True
 
         if method == "shutdown":
