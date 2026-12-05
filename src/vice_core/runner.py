@@ -140,11 +140,11 @@ def run_command_spec(
             input_path = tmp_dir / f"source{suffix}"
             # Close handle immediately before spawning child process (Windows locking safety).
             input_path.write_text(source_text, encoding="utf-8", newline="\n")
-            argv = [str(input_path) if arg == spec.input_placeholder else arg for arg in argv]
+            argv = [arg.replace(spec.input_placeholder, str(input_path)) for arg in argv]
 
         if spec.output_mode == "file":
             output_file = tmp_dir / "output.s"
-            argv = [str(output_file) if arg == spec.output_placeholder else arg for arg in argv]
+            argv = [arg.replace(spec.output_placeholder, str(output_file)) for arg in argv]
 
         env: dict[str, str] | None = None
         if spec.env:

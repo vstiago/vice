@@ -5,7 +5,12 @@ from __future__ import annotations
 from vice_core.adapters.base import CompilerAdapter, CompilerDescriptor
 from vice_core.adapters.c_cpp import ClangAdapter, GccAdapter
 from vice_core.adapters.custom import CustomAdapter
+from vice_core.adapters.go import GoAdapter
 from vice_core.adapters.llvm_ir import LlvmIrAdapter
+from vice_core.adapters.msvc import MsvcAdapter
+from vice_core.adapters.objdump import ObjdumpAdapter
+from vice_core.adapters.rust import RustcAdapter
+from vice_core.adapters.zig import ZigAdapter
 
 __all__ = [
     "ClangAdapter",
@@ -13,5 +18,10 @@ __all__ = [
     "CompilerDescriptor",
     "CustomAdapter",
     "GccAdapter",
+    "GoAdapter",
     "LlvmIrAdapter",
+    "MsvcAdapter",
+    "ObjdumpAdapter",
+    "RustcAdapter",
+    "ZigAdapter",
 ]
