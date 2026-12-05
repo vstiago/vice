@@ -19,6 +19,7 @@ from vice_core.adapters.objdump import ObjdumpAdapter
 from vice_core.adapters.python_ast import PythonAstAdapter
 from vice_core.adapters.python_dis import PythonDisAdapter
 from vice_core.adapters.rust import RustcAdapter
+from vice_core.adapters.wasm import WasmAdapter
 from vice_core.adapters.zig import ZigAdapter
 from vice_core.compile_db import lookup_compile_flags
 from vice_core.config import (
@@ -115,6 +116,7 @@ class CompilerRegistry:
             self.register(LlvmIrAdapter(adapter_id="llvm-ir", demangler=demangler))
             self.register(LlvmMcaAdapter(adapter_id="llvm-mca"))
             self.register(ObjdumpAdapter(adapter_id="objdump", demangler=demangler))
+            self.register(WasmAdapter(adapter_id="wasm", demangler=demangler))
             self.register(RustcAdapter(adapter_id="rustc", demangler=demangler))
             self.register(MsvcAdapter(adapter_id="msvc", demangler=demangler))
             self.register(ZigAdapter(adapter_id="zig", demangler=demangler))
@@ -128,6 +130,7 @@ class CompilerRegistry:
             self._aliases["clang-ir"] = "llvm-ir"
             self._aliases["mca"] = "llvm-mca"
             self._aliases["disasm"] = "objdump"
+            self._aliases["wat"] = "wasm"
             self._aliases["rust"] = "rustc"
             self._aliases["cl"] = "msvc"
             self._aliases["python"] = "python-dis"

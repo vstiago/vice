@@ -1,0 +1,27 @@
+module.wasm.o:	file format wasm
+
+Disassembly of section CODE:
+
+00000000 <CODE>:
+        # 2 functions in section.
+
+00000001 <vice_demo::square(int)>:
+
+; vice_demo::square(int)():
+; math_cpp.cpp:4
+       3: 20 00        	local.get	0
+       5: 20 00        	local.get	0
+       7: 6c           	i32.mul
+       8: 0b           	end
+
+00000009 <vice_demo::compute(int, int)>:
+
+; vice_demo::compute(int, int)():
+; math_cpp.cpp:8
+       b: 20 00        	local.get	0
+       d: 20 00        	local.get	0
+       f: 6c           	i32.mul
+      10: 20 01        	local.get	1
+      12: 6a           	i32.add
+; math_cpp.cpp:12
+      13: 0b           	end
