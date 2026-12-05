@@ -13,6 +13,7 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 SAMPLE_CPP = REPO_ROOT / "tests/fixtures/sources/math_cpp.cpp"
+SAMPLE_PY = REPO_ROOT / "tests/fixtures/python/math_py.py"
 
 
 def _find_editor(name: str) -> str | None:
@@ -33,14 +34,20 @@ def _find_editor(name: str) -> str | None:
     return None
 
 
-def _run_editor_script(editor: str, script_path: Path, out_json: Path) -> dict[str, object]:
+def _run_editor_script(
+    editor: str,
+    script_path: Path,
+    out_json: Path,
+    *,
+    source_file: Path = SAMPLE_CPP,
+) -> dict[str, object]:
     exe = _find_editor(editor)
     if exe is None:
         pytest.skip(f"{editor} is not installed on this machine")
 
     env = dict(os.environ)
     env["VICE_TEST_REPO"] = str(REPO_ROOT)
-    env["VICE_TEST_SRC"] = str(SAMPLE_CPP)
+    env["VICE_TEST_SRC"] = str(source_file)
     env["VICE_TEST_OUT"] = str(out_json)
     env["VICE_TEST_PYTHON"] = sys.executable
 
@@ -310,3 +317,59 @@ qall!
     assert parsed["source"]["end_line"] == 5
     assert len(parsed["mirrors"]) == 1
     assert len(parsed["mirrors"][0]["lines"]) >= 2
+
+
+@pytest.mark.parametrize("editor", ["nvim", "vim"])
+def test_headless_editor_python_bytecode(editor: str, tmp_path: Path) -> None:
+    """Zero-external-compiler Python bytecode works live in both Neovim and Vim."""
+    out_json = tmp_path / f"{editor}_pydis.json"
+    script_path = tmp_path / f"run_pydis_{editor}.vim"
+    script_path.write_text(
+        r"""
+set nocompatible
+set nomore
+let &runtimepath = $VICE_TEST_REPO . ',' . &runtimepath
+let g:vice_python_cmd = $VICE_TEST_PYTHON
+let g:vice_timeout_ms = 15000
+
+runtime plugin/vice.vim
+
+execute 'edit ' . fnameescape($VICE_TEST_SRC)
+let s:src_buf = bufnr('%')
+
+let s:p1 = vice#core#open('python-dis', ['-O0'])
+let s:sess = vice#core#get_session(s:src_buf)
+
+let s:waited = 0
+while s:waited < 10000
+  let s:p = get(s:sess.mirrors, s:p1, {})
+  if type(get(s:p, 'last_result', v:null)) == v:t_dict
+    break
+  endif
+  sleep 50m
+  let s:waited += 50
+endwhile
+
+let s:p = get(s:sess.mirrors, s:p1, {})
+let s:lines = []
+let s:ok = 0
+if type(get(s:p, 'last_result', v:null)) == v:t_dict && get(s:p.last_result, 'ok', 0)
+  let s:ok = 1
+  let s:lines = getbufline(s:p.dst_bufnr, 1, '$')
+endif
+
+call vice#core#shutdown_all()
+call writefile([json_encode({'ok': s:ok, 'lines': s:lines})], $VICE_TEST_OUT)
+qall!
+""",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+    result = _run_editor_script(editor, script_path, out_json, source_file=SAMPLE_PY)
+    assert result["ok"] == 1
+    lines = result["lines"]
+    assert isinstance(lines, list)
+    joined = "\n".join(str(x) for x in lines)
+    assert "<module>:" in joined
+    assert "square:" in joined

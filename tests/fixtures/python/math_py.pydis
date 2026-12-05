@@ -1,0 +1,21 @@
+; file: math_py.py
+; optimize: 0
+<module>:
+  1:1 |    0  RESUME                   0
+  4:1 |    2  LOAD_CONST               1 (<code object square>)
+  4:1 |    4  MAKE_FUNCTION            0
+  4:1 |    6  STORE_NAME               0 (square)
+  4:1 |    8  RETURN_CONST             2 (None)
+
+square: ; @line 4
+  4:1 |    0  RESUME                   0
+  6:12 |   2  LOAD_FAST                0 (x)
+  6:17 |   4  LOAD_CONST               1 (0)
+  6:12 |   6  COMPARE_OP               >=
+  6:5 |    8  POP_JUMP_IF_TRUE         2 (to 14)
+  6:5 |   10  LOAD_ASSERTION_ERROR
+  6:5 |   12  RAISE_VARARGS            1
+  7:12 | >> 14  LOAD_FAST              0 (x)
+  7:16 |  16  LOAD_FAST                0 (x)
+  7:12 |  18  BINARY_OP                5 (*)
+  7:5 |   20  RETURN_VALUE
