@@ -1,11 +1,15 @@
-"""Unit tests for pure javap bytecode parser and javac diagnostics."""
+"""Unit tests for pure javap bytecode parser, javac diagnostics, and JavaAdapter."""
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
+from vice_core.adapters.java import JavaAdapter, detect_java_filename
 from vice_core.parsers.diagnostics import parse_diagnostics
 from vice_core.parsers.javap import parse_javap_bytecode
+from vice_core.registry import CompilerRegistry, compile_source
+from vice_core.schema import CompileRequest
 
 FIXTURES_JAVA = Path(__file__).resolve().parents[1] / "fixtures" / "java"
 
@@ -66,3 +70,61 @@ def test_parse_javac_error_and_warning_diagnostics_fixture() -> None:
     assert "expected" in diags[0].message
     assert diags[1].line == 6
     assert diags[1].severity == "warning"
+
+
+def test_detect_java_filename_rules() -> None:
+    assert detect_java_filename("public class Hello { }") == "Hello.java"
+    assert detect_java_filename("public final record Point(int x, int y) {}") == "Point.java"
+    assert detect_java_filename("// public class Fake {}\npublic interface Api {}") == "Api.java"
+    assert detect_java_filename("class PackagePrivate {}", "Custom.java") == "Custom.java"
+    assert detect_java_filename("class PackagePrivate {}", None) == "ViceSnippet.java"
+
+
+def test_java_adapter_command_registry_and_optional_live_jdk() -> None:
+    reg = CompilerRegistry()
+    assert reg.get("java") is not None
+    assert reg.get("javac") is reg.get("java")
+    assert reg.get("javap") is reg.get("java")
+    assert reg.get("jvm") is reg.get("java")
+
+    adapter = JavaAdapter(javac_override="/fake/javac", javap_override="/fake/javap")
+    src = (FIXTURES_JAVA / "MathDemo.java").read_text(encoding="utf-8")
+    req = CompileRequest(source_text=src, source_path="MathDemo.java", filetype="java")
+    spec = adapter.build_command(req, project_args=("-Xlint:all",))
+    assert spec.argv[0] == "/fake/javac"
+    assert "-g" in spec.argv
+    assert "-Xlint:all" in spec.argv
+    assert spec.stdin_filename == "MathDemo.java"
+
+    # Run live javac + javap only when OpenJDK is installed (e.g. Ubuntu CI).
+    if shutil.which("javac") and shutil.which("javap"):
+        live = compile_source(
+            CompileRequest(
+                source_text=src,
+                source_path=str(FIXTURES_JAVA / "MathDemo.java"),
+                filetype="java",
+                compiler_id="java",
+                timeout_ms=25_000,
+            ),
+            registry=reg,
+        )
+        assert live.ok, live.raw_stderr
+        assert live.compiler.id == "java"
+        assert any("imul" in line.text for line in live.lines)
+        assert 3 in live.mappings.source_to_asm
+        assert 9 in live.mappings.source_to_asm
+
+        bad = compile_source(
+            CompileRequest(
+                source_text="public class Bad { int x = ; }",
+                source_path="Bad.java",
+                filetype="java",
+                compiler_id="java",
+                timeout_ms=25_000,
+            ),
+            registry=reg,
+        )
+        assert not bad.ok
+        assert bad.error_kind == "compile_error"
+        assert len(bad.diagnostics) >= 1
+        assert bad.diagnostics[0].severity == "error"
