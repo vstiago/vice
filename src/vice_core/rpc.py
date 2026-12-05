@@ -22,6 +22,7 @@ from vice_core import __version__
 from vice_core.config import WorkspaceTrustStore
 from vice_core.demangle import get_default_demangler
 from vice_core.diff import semantic_diff
+from vice_core.opcodes import explain_opcode
 from vice_core.registry import CompilerRegistry, compile_source
 from vice_core.schema import SCHEMA_VERSION, CompileRequest
 
@@ -309,6 +310,30 @@ class RpcServer:
                 )
                 return True
             self._send_result(out, req_id, semantic_diff(left, right).to_dict())
+            return True
+
+        if method == "explain_opcode":
+            raw_query = params_raw.get("mnemonic") or params_raw.get("line")
+            if not isinstance(raw_query, str) or not raw_query.strip():
+                self._send_error(
+                    out,
+                    req_id,
+                    ERR_INVALID_PARAMS,
+                    "explain_opcode requires a non-empty 'mnemonic' or 'line' string",
+                )
+                return True
+            arch = str(params_raw.get("arch", "auto"))
+            comp_id_raw = params_raw.get("compiler_id")
+            comp_id = comp_id_raw if isinstance(comp_id_raw, str) else None
+            info = explain_opcode(raw_query, arch=arch, compiler_id=comp_id)
+            if info is None:
+                self._send_result(out, req_id, {"found": False, "query": raw_query})
+            else:
+                self._send_result(
+                    out,
+                    req_id,
+                    {"found": True, **info.to_dict(), "lines": info.format_lines()},
+                )
             return True
 
         if method == "shutdown":
