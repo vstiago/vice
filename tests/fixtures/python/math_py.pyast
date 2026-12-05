@@ -1,0 +1,12 @@
+; file: math_py.py
+- | L | Module:
+4:1 | L | FunctionDef(square):
+4:12 | I |     arg(arg='x')
+6:5 | I |     Assert
+6:12 | I |       Compare
+6:12 | I |         Name(id='x', ctx=Load)
+6:17 | I |         Constant(value=0)
+7:5 | I |     Return
+7:12 | I |       BinOp(op=Mult)
+7:12 | I |         Name(id='x', ctx=Load)
+7:16 | I |         Name(id='x', ctx=Load)
