@@ -6,6 +6,7 @@ import shutil
 from pathlib import Path
 
 from vice_core.adapters.llvm_mca import LlvmMcaAdapter, split_mca_args
+from vice_core.parsers.diagnostics import parse_diagnostics
 from vice_core.parsers.llvm_mca import parse_llvm_mca_report
 from vice_core.registry import CompilerRegistry, compile_source
 from vice_core.schema import CompileRequest
@@ -78,3 +79,34 @@ def test_llvm_mca_adapter_command_and_live_execution() -> None:
         assert res.stats.instruction_count >= 3
         assert any("IPC:" in line.text for line in res.lines)
         assert any(line.text == "Instruction Info:" and line.kind == "label" for line in res.lines)
+
+
+def test_clang_optimization_remarks_fixture_and_live() -> None:
+    raw = (FIXTURES_ROOT / "diagnostics" / "clang_remarks.stderr.txt").read_text(encoding="utf-8")
+    diags = parse_diagnostics(raw)
+    assert len(diags) == 3
+    assert all(d.severity == "note" for d in diags)
+    assert diags[0].line == 5
+    assert diags[0].col == 5
+    assert "vectorized loop" in diags[0].message
+    assert diags[1].line == 12
+    assert "loop-vectorize" in diags[1].message
+
+    has_clang = shutil.which("clang++") or Path(r"C:\Program Files\LLVM\bin\clang++.exe").is_file()
+    if has_clang:
+        loop_src = (
+            "int helper(int x) { return x * 3 + 1; }\n"
+            "int call_helper(int x) { return helper(x) + helper(x + 1); }\n"
+        )
+        res = compile_source(
+            CompileRequest(
+                source_text=loop_src,
+                source_path="inline_demo.cpp",
+                filetype="cpp",
+                compiler_id="clang",
+                extra_args=("-O2", "-Rpass=inline"),
+                timeout_ms=30_000,
+            )
+        )
+        assert res.ok
+        assert any(d.severity == "note" and "inline" in d.message.lower() for d in res.diagnostics)

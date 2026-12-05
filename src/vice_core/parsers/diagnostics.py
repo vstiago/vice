@@ -14,7 +14,7 @@ from vice_core.schema import Diagnostic, Severity
 _GCC_CLANG_RE = re.compile(
     r"^(?P<file>(?:[A-Za-z]:)?[^:\r\n]+?)"
     r"(?::(?P<line>\d+)(?::(?P<col>\d+))?)?"
-    r":\s*(?P<severity>fatal error|error|warning|note):\s*(?P<message>.+?)\s*$"
+    r":\s*(?P<severity>fatal error|error|warning|remark|note):\s*(?P<message>.+?)\s*$"
 )
 
 # Matches MSVC cl.exe diagnostics:
