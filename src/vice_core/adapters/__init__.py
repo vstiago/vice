@@ -6,6 +6,7 @@ from vice_core.adapters.base import CompilerAdapter, CompilerDescriptor
 from vice_core.adapters.c_cpp import ClangAdapter, GccAdapter
 from vice_core.adapters.custom import CustomAdapter
 from vice_core.adapters.go import GoAdapter
+from vice_core.adapters.java import JavaAdapter
 from vice_core.adapters.llvm_ir import LlvmIrAdapter
 from vice_core.adapters.msvc import MsvcAdapter
 from vice_core.adapters.objdump import ObjdumpAdapter
@@ -20,6 +21,7 @@ __all__ = [
     "CustomAdapter",
     "GccAdapter",
     "GoAdapter",
+    "JavaAdapter",
     "LlvmIrAdapter",
     "MsvcAdapter",
     "ObjdumpAdapter",

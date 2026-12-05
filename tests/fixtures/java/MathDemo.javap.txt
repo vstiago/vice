@@ -1,0 +1,49 @@
+Compiled from "MathDemo.java"
+public class MathDemo {
+  public MathDemo();
+    Code:
+       0: aload_0
+       1: invokespecial #1                  // Method java/lang/Object."<init>":()V
+       4: return
+    LineNumberTable:
+      line 1: 0
+    LocalVariableTable:
+      Start  Length  Slot  Name   Signature
+          0       5     0  this   LMathDemo;
+
+  public static int square(int);
+    Code:
+       0: iload_0
+       1: iload_0
+       2: imul
+       3: ireturn
+    LineNumberTable:
+      line 3: 0
+    LocalVariableTable:
+      Start  Length  Slot  Name   Signature
+          0       4     0     x   I
+
+  public static int sumLoop(int);
+    Code:
+       0: iconst_0
+       1: istore_1
+       2: iconst_0
+       3: istore_2
+       4: iload_2
+       5: iload_0
+       6: if_icmpge     19
+       9: iload_1
+      10: iload_2
+      11: iadd
+      12: istore_1
+      13: iinc          2, 1
+      16: goto          4
+      19: iload_1
+      20: ireturn
+    LineNumberTable:
+      line 7: 0
+      line 8: 2
+      line 9: 9
+      line 8: 13
+      line 11: 19
+}

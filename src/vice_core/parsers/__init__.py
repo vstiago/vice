@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from vice_core.parsers.diagnostics import parse_diagnostics
 from vice_core.parsers.gas import ParsedAssembly, parse_gas_assembly
+from vice_core.parsers.javap import parse_javap_bytecode
 from vice_core.parsers.llvm_ir import parse_llvm_ir
 from vice_core.parsers.masm import parse_masm_assembly
 from vice_core.parsers.objdump import parse_objdump_disassembly
@@ -15,6 +16,7 @@ __all__ = [
     "disassemble_python_to_text",
     "parse_diagnostics",
     "parse_gas_assembly",
+    "parse_javap_bytecode",
     "parse_llvm_ir",
     "parse_masm_assembly",
     "parse_objdump_disassembly",
