@@ -114,6 +114,10 @@ Vim users set global variables; Neovim users may call
 `g:vice_highlights_enabled` (default: `1`)
         Enable color-coded source-to-assembly line highlighting by default.
 
+`g:vice_diff_cues`         (default: `1`)
+        Enable label-normalized semantic diff gutter signs (`+`, `-`, `~`)
+        when two synchronized mirrors are open (e.g., via `:ViceCompare`).
+
 `g:vice_sync_cursor`       (default: `1`)
         Enable bidirectional cursor synchronization between source and mirrors.
 
