@@ -15,6 +15,7 @@ let g:vice_timeout_ms         = get(g:, 'vice_timeout_ms', 10000)
 let g:vice_highlights_enabled = get(g:, 'vice_highlights_enabled', 1)
 let g:vice_diff_cues          = get(g:, 'vice_diff_cues', 1)
 let g:vice_folding            = get(g:, 'vice_folding', 1)
+let g:vice_show_metrics       = get(g:, 'vice_show_metrics', 0)
 let g:vice_sync_cursor        = get(g:, 'vice_sync_cursor', 1)
 let g:vice_python_cmd         = get(g:, 'vice_python_cmd', '')
 
@@ -53,6 +54,12 @@ command! -nargs=? ViceExplain
       \ call vice#view#explain_opcode(<q-args>)
 command! -nargs=0 ViceToggleHighlight
       \ call vice#view#toggle_highlights()
+command! -nargs=0 ViceToggleSyntax
+      \ call vice#core#toggle_syntax()
+command! -nargs=0 ViceToggleDemangle
+      \ call vice#core#toggle_demangle()
+command! -nargs=0 ViceToggleMetrics
+      \ call vice#view#toggle_metrics()
 command! -nargs=0 ViceCompilers
       \ call vice#core#list_compilers()
 command! -nargs=? -complete=file ViceTrust
@@ -67,6 +74,9 @@ nnoremap <silent> <Plug>(ViceOpen)            :<C-u>ViceOpen<CR>
 nnoremap <silent> <Plug>(ViceCompare)         :<C-u>ViceCompare<CR>
 nnoremap <silent> <Plug>(ViceClose)           :<C-u>ViceClose<CR>
 nnoremap <silent> <Plug>(ViceToggleHighlight) :<C-u>ViceToggleHighlight<CR>
+nnoremap <silent> <Plug>(ViceToggleSyntax)    :<C-u>ViceToggleSyntax<CR>
+nnoremap <silent> <Plug>(ViceToggleDemangle)  :<C-u>ViceToggleDemangle<CR>
+nnoremap <silent> <Plug>(ViceToggleMetrics)   :<C-u>ViceToggleMetrics<CR>
 nnoremap <silent> <Plug>(ViceRemarks)         :<C-u>ViceRemarks<CR>
 nnoremap <silent> <Plug>(ViceExplain)         :<C-u>ViceExplain<CR>
 nnoremap <silent> <Plug>(ViceCompilers)       :<C-u>ViceCompilers<CR>

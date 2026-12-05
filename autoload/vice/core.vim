@@ -105,6 +105,7 @@ function! vice#core#open(compiler_id, extra_args) abort
           \ 'src_bufnr': l:cur_buf,
           \ 'mirrors': {},
           \ 'highlights_enabled': get(g:, 'vice_highlights_enabled', 1),
+          \ 'show_metrics': get(g:, 'vice_show_metrics', 0),
           \ 'debounce_timer': -1,
           \ }
   endif
@@ -340,6 +341,56 @@ function! vice#core#toggle_remarks(pattern) abort
   call vice#compat#notify('Optimization remarks ' . (l:enabled ? 'enabled' : 'disabled'), 'info')
   call vice#core#compile_all_mirrors(l:sess.src_bufnr)
   return l:enabled
+endfunction
+
+function! vice#core#toggle_syntax() abort
+  let l:cur = bufnr('%')
+  let l:pane = vice#core#get_pane_for_buf(l:cur)
+  if !empty(l:pane)
+    let l:pane.syntax = l:pane.syntax ==# 'intel' ? 'att' : 'intel'
+    call vice#compat#notify('Syntax flavor: ' . l:pane.syntax, 'info')
+    call vice#core#compile_pane(l:pane.src_bufnr, l:pane.pane_id)
+    return l:pane.syntax
+  endif
+
+  let l:sess = vice#core#get_session(l:cur)
+  if empty(l:sess)
+    call vice#compat#notify('No active vice pane for current buffer.', 'warn')
+    return ''
+  endif
+  let l:next = ''
+  for l:p in values(l:sess.mirrors)
+    let l:p.syntax = l:p.syntax ==# 'intel' ? 'att' : 'intel'
+    let l:next = l:p.syntax
+  endfor
+  call vice#compat#notify('Syntax flavor: ' . l:next, 'info')
+  call vice#core#compile_all_mirrors(l:sess.src_bufnr)
+  return l:next
+endfunction
+
+function! vice#core#toggle_demangle() abort
+  let l:cur = bufnr('%')
+  let l:pane = vice#core#get_pane_for_buf(l:cur)
+  if !empty(l:pane)
+    let l:pane.demangle = l:pane.demangle ? 0 : 1
+    call vice#compat#notify('Demangling ' . (l:pane.demangle ? 'enabled' : 'disabled'), 'info')
+    call vice#core#compile_pane(l:pane.src_bufnr, l:pane.pane_id)
+    return l:pane.demangle
+  endif
+
+  let l:sess = vice#core#get_session(l:cur)
+  if empty(l:sess)
+    call vice#compat#notify('No active vice pane for current buffer.', 'warn')
+    return 0
+  endif
+  let l:next = 0
+  for l:p in values(l:sess.mirrors)
+    let l:p.demangle = l:p.demangle ? 0 : 1
+    let l:next = l:p.demangle
+  endfor
+  call vice#compat#notify('Demangling ' . (l:next ? 'enabled' : 'disabled'), 'info')
+  call vice#core#compile_all_mirrors(l:sess.src_bufnr)
+  return l:next
 endfunction
 
 function! vice#core#trust_file(path) abort
