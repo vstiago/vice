@@ -1,0 +1,59 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Verify, Build & Publish Release Assets
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install dev & build dependencies
+        run: python -m pip install --upgrade pip build && pip install -e ".[dev]"
+
+      - name: Verify lint, types & unit tests
+        run: |
+          ruff check src tests
+          ruff format --check src tests
+          mypy src
+          pytest -v tests/unit
+
+      - name: Build sdist and wheel
+        run: python -m build
+
+      - name: Smoke-test wheel in isolated venv (zero third-party deps)
+        run: |
+          python -m venv /tmp/vice-release-check
+          /tmp/vice-release-check/bin/pip install --no-deps dist/*.whl
+          /tmp/vice-release-check/bin/vice --version
+          /tmp/vice-release-check/bin/vice explain imul --format json
+
+      - name: Generate SHA-256 checksums
+        run: |
+          cd dist
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --title "vice $TAG" --generate-notes
+          fi
