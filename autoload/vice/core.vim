@@ -70,6 +70,16 @@ function! s:create_scratch_pane(src_winid, compiler_id, extra_args) abort
   let b:vice_status = l:label . l:flags_str
   let &l:statusline = ' [vice: %{get(b:, "vice_status", "")}]%=%l/%L '
 
+  if get(g:, 'vice_folding', 1)
+    setlocal foldmethod=expr
+    setlocal foldexpr=vice#view#foldexpr(v:lnum)
+    setlocal foldlevel=99
+  endif
+
+  nnoremap <buffer> <silent> K    :<C-u>call vice#view#explain_opcode('')<CR>
+  nnoremap <buffer> <silent> gd   :<C-u>call vice#view#jump_to_label()<CR>
+  nnoremap <buffer> <silent> <CR> :<C-u>call vice#view#jump_to_label()<CR>
+
   call win_gotoid(a:src_winid)
   return {'pane_id': l:pane_id, 'dst_bufnr': l:dst_bufnr, 'dst_winid': l:dst_winid}
 endfunction

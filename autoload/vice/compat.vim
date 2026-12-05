@@ -241,6 +241,10 @@ function! vice#compat#apply_diff_cues(bufnr, cues) abort
     return
   endif
 
+  call vice#compat#apply_diff_cues_inner(a:bufnr, a:cues)
+endfunction
+
+function! vice#compat#apply_diff_cues_inner(bufnr, cues) abort
   if has('nvim')
     let l:max_ln = nvim_buf_line_count(a:bufnr)
     for [l:ln_str, l:tag] in items(a:cues)
@@ -267,4 +271,78 @@ function! vice#compat#apply_diff_cues(bufnr, cues) abort
       call sign_place(0, 'vice_diff', l:sname, a:bufnr, {'lnum': l:ln, 'priority': 15})
     endfor
   endif
+endfunction
+
+let s:hover_winid = -1
+
+function! vice#compat#close_hover() abort
+  if s:hover_winid != -1
+    if has('nvim')
+      if nvim_win_is_valid(s:hover_winid)
+        silent! call nvim_win_close(s:hover_winid, v:true)
+      endif
+    elseif exists('*popup_close')
+      silent! call popup_close(s:hover_winid)
+    endif
+    let s:hover_winid = -1
+  endif
+endfunction
+
+function! vice#compat#show_hover(lines) abort
+  let g:vice_last_hover_lines = copy(a:lines)
+  if empty(a:lines)
+    return
+  endif
+  call vice#compat#close_hover()
+
+  if has('nvim') && exists('*nvim_open_win') && !empty(nvim_list_uis())
+    let l:buf = nvim_create_buf(v:false, v:true)
+    call nvim_buf_set_lines(l:buf, 0, -1, v:false, a:lines)
+    call setbufvar(l:buf, '&modifiable', 0)
+    call setbufvar(l:buf, '&bufhidden', 'wipe')
+    let l:width = 20
+    for l:ln in a:lines
+      if strdisplaywidth(l:ln) > l:width
+        let l:width = strdisplaywidth(l:ln)
+      endif
+    endfor
+    let l:max_w = max([20, &columns - 6])
+    let l:width = min([l:width + 2, l:max_w])
+    let l:height = min([len(a:lines), max([1, &lines - 6])])
+    let s:hover_winid = nvim_open_win(l:buf, v:false, {
+          \ 'relative': 'cursor',
+          \ 'row': 1,
+          \ 'col': 0,
+          \ 'width': l:width,
+          \ 'height': l:height,
+          \ 'style': 'minimal',
+          \ 'border': 'rounded',
+          \ 'focusable': v:false,
+          \ })
+    augroup ViceHoverClose
+      autocmd!
+      autocmd CursorMoved,CursorMovedI,InsertEnter,BufLeave * ++once call vice#compat#close_hover()
+    augroup END
+    return
+  endif
+
+  if !has('nvim') && exists('*popup_atcursor') && has('popupwin')
+    try
+      let s:hover_winid = popup_atcursor(a:lines, {
+            \ 'border': [1, 1, 1, 1],
+            \ 'padding': [0, 1, 0, 1],
+            \ 'moved': 'any',
+            \ })
+      return
+    catch
+      " Fallback to echom in headless / --not-a-term sessions
+    endtry
+  endif
+
+  echohl Title
+  echom a:lines[0]
+  echohl None
+  for l:extra in a:lines[1:]
+    echom '  ' . l:extra
+  endfor
 endfunction
