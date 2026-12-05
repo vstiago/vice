@@ -5,8 +5,10 @@ let s:hl_count = 16
 let s:nvim_hl_ns = has('nvim') ? nvim_create_namespace('vice_highlights') : 0
 let s:nvim_stale_ns = has('nvim') ? nvim_create_namespace('vice_stale') : 0
 let s:nvim_diff_ns = has('nvim') ? nvim_create_namespace('vice_diff') : 0
+let s:nvim_metrics_ns = has('nvim') ? nvim_create_namespace('vice_metrics') : 0
 let s:nvim_diag_ns = has('nvim') ? nvim_create_namespace('vice_diagnostics') : 0
 let s:signs_defined = 0
+let s:metric_prop_defined = 0
 
 function! vice#compat#hl_count() abort
   return s:hl_count
@@ -50,6 +52,7 @@ function! vice#compat#define_default_highlights() abort
     highlight default link ViceDiffAdd DiffAdd
     highlight default link ViceDiffDelete DiffDelete
     highlight default link ViceDiffChange DiffChange
+    highlight default link ViceMetric Comment
   else
     highlight default ViceLine1  ctermbg=17  guibg=#1a2639
     highlight default ViceLine2  ctermbg=22  guibg=#1a2e22
@@ -71,6 +74,7 @@ function! vice#compat#define_default_highlights() abort
     highlight default link ViceDiffAdd DiffAdd
     highlight default link ViceDiffDelete DiffDelete
     highlight default link ViceDiffChange DiffChange
+    highlight default link ViceMetric Comment
   endif
   call vice#compat#ensure_signs_defined()
 endfunction
@@ -345,4 +349,67 @@ function! vice#compat#show_hover(lines) abort
   for l:extra in a:lines[1:]
     echom '  ' . l:extra
   endfor
+endfunction
+
+function! vice#compat#clear_metrics(bufnr) abort
+  if !bufexists(a:bufnr)
+    return
+  endif
+  if has('nvim')
+    call nvim_buf_clear_namespace(a:bufnr, s:nvim_metrics_ns, 0, -1)
+  elseif has('textprop') && exists('*prop_remove') && s:metric_prop_defined
+    silent! call prop_remove({'type': 'ViceMetricProp', 'bufnr': a:bufnr, 'all': 1})
+  endif
+endfunction
+
+function! vice#compat#set_metrics(bufnr, counts) abort
+  if !bufexists(a:bufnr)
+    return
+  endif
+  call vice#compat#clear_metrics(a:bufnr)
+  if empty(a:counts)
+    return
+  endif
+
+  if has('nvim')
+    let l:max_ln = nvim_buf_line_count(a:bufnr)
+    for [l:ln_str, l:cnt] in items(a:counts)
+      let l:ln = str2nr(l:ln_str)
+      if l:ln < 1 || l:ln > l:max_ln || l:cnt < 1
+        continue
+      endif
+      let l:label = '  [' . l:cnt . (l:cnt == 1 ? ' insn]' : ' insns]')
+      call nvim_buf_set_extmark(a:bufnr, s:nvim_metrics_ns, l:ln - 1, 0, {
+            \ 'virt_text': [[l:label, 'ViceMetric']],
+            \ 'virt_text_pos': 'eol',
+            \ 'priority': 20,
+            \ })
+    endfor
+  elseif has('textprop') && exists('*prop_add') && exists('*prop_type_add')
+    if !s:metric_prop_defined
+      if empty(prop_type_get('ViceMetricProp'))
+        silent! call prop_type_add('ViceMetricProp', {'highlight': 'ViceMetric'})
+      endif
+      let s:metric_prop_defined = 1
+    endif
+    let l:max_ln = len(getbufline(a:bufnr, 1, '$'))
+    for [l:ln_str, l:cnt] in items(a:counts)
+      let l:ln = str2nr(l:ln_str)
+      if l:ln < 1 || l:ln > l:max_ln || l:cnt < 1
+        continue
+      endif
+      let l:label = '  [' . l:cnt . (l:cnt == 1 ? ' insn]' : ' insns]')
+      try
+        call prop_add(l:ln, 0, {
+              \ 'bufnr': a:bufnr,
+              \ 'type': 'ViceMetricProp',
+              \ 'text': l:label,
+              \ 'text_align': 'after',
+              \ })
+      catch
+        " Older Vim 8.2 without virtual text props: skip silently
+        break
+      endtry
+    endfor
+  endif
 endfunction

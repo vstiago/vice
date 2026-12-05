@@ -494,6 +494,7 @@ function! vice#core#on_dst_closed(dst_bufnr) abort
     call s:cleanup_session_only(l:ref.src_bufnr)
   else
     call vice#view#render_highlights(l:sess)
+    call vice#view#render_metrics(l:sess)
   endif
 endfunction
 
@@ -508,6 +509,7 @@ function! s:cleanup_session_only(src_bufnr) abort
   endif
   if bufexists(a:src_bufnr)
     call vice#compat#clear_highlights(a:src_bufnr)
+    call vice#compat#clear_metrics(a:src_bufnr)
     call vice#compat#clear_diagnostics(a:src_bufnr)
   endif
 endfunction

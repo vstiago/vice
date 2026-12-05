@@ -373,3 +373,99 @@ qall!
     joined = "\n".join(str(x) for x in lines)
     assert "<module>:" in joined
     assert "square:" in joined
+
+
+@pytest.mark.parametrize("editor", ["nvim", "vim"])
+def test_headless_editor_m6_ux_explain_jump_toggles_and_metrics(
+    editor: str,
+    tmp_path: Path,
+) -> None:
+    """Verify M6 interactive UX: :ViceExplain, jump_to_label, toggles & inline metrics."""
+    out_json = tmp_path / f"{editor}_m6_ux.json"
+    script_path = tmp_path / f"run_m6_ux_{editor}.vim"
+    script_path.write_text(
+        r"""
+set nocompatible
+set nomore
+let &runtimepath = $VICE_TEST_REPO . ',' . &runtimepath
+let g:vice_python_cmd = $VICE_TEST_PYTHON
+let g:vice_timeout_ms = 15000
+
+runtime plugin/vice.vim
+
+execute 'edit ' . fnameescape($VICE_TEST_SRC)
+let s:src_buf = bufnr('%')
+let s:p1 = vice#core#open('auto', ['-O0'])
+let s:sess = vice#core#get_session(s:src_buf)
+
+let s:waited = 0
+while s:waited < 10000
+  let s:p = get(s:sess.mirrors, s:p1, {})
+  if type(get(s:p, 'last_result', v:null)) == v:t_dict
+    break
+  endif
+  sleep 50m
+  let s:waited += 50
+endwhile
+
+" 1. Exercise :ViceExplain asynchronously via RPC
+let g:vice_last_hover_lines = []
+ViceExplain imul
+let s:waited = 0
+while empty(g:vice_last_hover_lines) && s:waited < 5000
+  sleep 25m
+  let s:waited += 25
+endwhile
+let s:hover = copy(g:vice_last_hover_lines)
+
+" 2. Exercise quick toggles
+let s:next_syntax = vice#core#toggle_syntax()
+let s:next_demangle = vice#core#toggle_demangle()
+let s:metrics_on = vice#view#toggle_metrics()
+let s:counts = vice#view#render_metrics(s:sess)
+
+" 3. Exercise jump_to_label inside scratch mirror pane
+let s:p = get(s:sess.mirrors, s:p1, {})
+let s:winid = bufwinid(s:p.dst_bufnr)
+let s:jumped_line = 0
+if s:winid != -1
+  call win_gotoid(s:winid)
+  " Line 2 references `<code object square>` -> jump_to_label should land on `square:`
+  call cursor(1, 1)
+  let s:lines_all = getbufline('%', 1, '$')
+  let s:i = 1
+  while s:i <= len(s:lines_all)
+    if s:lines_all[s:i - 1] =~# 'STORE_NAME.*square'
+      call cursor(s:i, stridx(s:lines_all[s:i - 1], 'square') + 1)
+      let s:jumped_line = vice#view#jump_to_label()
+      break
+    endif
+    let s:i += 1
+  endwhile
+endif
+
+call vice#core#shutdown_all()
+call writefile([json_encode({
+      \ 'hover': s:hover,
+      \ 'next_syntax': s:next_syntax,
+      \ 'next_demangle': s:next_demangle,
+      \ 'metrics_on': s:metrics_on,
+      \ 'counts': s:counts,
+      \ 'jumped_line': s:jumped_line,
+      \ })], $VICE_TEST_OUT)
+qall!
+""",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+    result = _run_editor_script(editor, script_path, out_json, source_file=SAMPLE_PY)
+    hover = result["hover"]
+    assert isinstance(hover, list) and len(hover) >= 3
+    assert "imul" in str(hover[0]).lower()
+    assert result["next_syntax"] == "att"
+    assert result["next_demangle"] == 0
+    assert result["metrics_on"] == 1
+    counts = result["counts"]
+    assert isinstance(counts, dict) and len(counts) >= 2
+    assert int(str(result["jumped_line"])) > 1
