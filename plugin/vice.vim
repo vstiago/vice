@@ -46,6 +46,8 @@ command! -nargs=0 ViceClose
       \ call vice#core#close()
 command! -nargs=* ViceFlags
       \ call vice#core#set_flags([<f-args>])
+command! -nargs=? ViceRemarks
+      \ call vice#core#toggle_remarks(<q-args>)
 command! -nargs=0 ViceToggleHighlight
       \ call vice#view#toggle_highlights()
 command! -nargs=0 ViceCompilers
@@ -62,6 +64,7 @@ nnoremap <silent> <Plug>(ViceOpen)            :<C-u>ViceOpen<CR>
 nnoremap <silent> <Plug>(ViceCompare)         :<C-u>ViceCompare<CR>
 nnoremap <silent> <Plug>(ViceClose)           :<C-u>ViceClose<CR>
 nnoremap <silent> <Plug>(ViceToggleHighlight) :<C-u>ViceToggleHighlight<CR>
+nnoremap <silent> <Plug>(ViceRemarks)         :<C-u>ViceRemarks<CR>
 nnoremap <silent> <Plug>(ViceCompilers)       :<C-u>ViceCompilers<CR>
 nnoremap <silent> <Plug>(ViceCheckHealth)     :<C-u>ViceCheckHealth<CR>
 nnoremap <silent> <Plug>(ViceContext)         :<C-u>ViceContext<CR>

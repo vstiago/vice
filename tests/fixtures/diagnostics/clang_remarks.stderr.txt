@@ -1,0 +1,3 @@
+loop_demo.cpp:5:5: remark: vectorized loop (vectorization width: 4, interleaved count: 2) [-Rpass=loop-vectorize]
+loop_demo.cpp:12:5: remark: loop not vectorized: call instruction cannot be vectorized [-Rpass-missed=loop-vectorize]
+loop_demo.cpp:12:5: remark: loop not vectorized: could not determine number of loop iterations [-Rpass-analysis=loop-vectorize]

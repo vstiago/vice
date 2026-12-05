@@ -288,6 +288,50 @@ function! vice#core#set_flags(extra_args) abort
   call vice#core#compile_all_mirrors(l:sess.src_bufnr)
 endfunction
 
+function! s:toggle_remarks_on_pane(pane, pattern) abort
+  let l:has_remarks = !empty(filter(copy(a:pane.extra_args), 'v:val =~# "^-Rpass"'))
+  let l:cleaned = filter(copy(a:pane.extra_args), 'v:val !~# "^-Rpass"')
+  if l:has_remarks && empty(a:pattern)
+    let a:pane.extra_args = l:cleaned
+    let l:enabled = 0
+  else
+    let l:pat = empty(a:pattern) ? '.*' : a:pattern
+    let a:pane.extra_args = l:cleaned + [
+          \ '-Rpass=' . l:pat,
+          \ '-Rpass-missed=' . l:pat,
+          \ '-Rpass-analysis=' . l:pat,
+          \ ]
+    let l:enabled = 1
+  endif
+  let l:flags_str = empty(a:pane.extra_args) ? '' : (' ' . join(a:pane.extra_args, ' '))
+  call setbufvar(a:pane.dst_bufnr, 'vice_status', a:pane.compiler_id . l:flags_str)
+  return l:enabled
+endfunction
+
+function! vice#core#toggle_remarks(pattern) abort
+  let l:cur = bufnr('%')
+  let l:pane = vice#core#get_pane_for_buf(l:cur)
+  if !empty(l:pane)
+    let l:enabled = s:toggle_remarks_on_pane(l:pane, a:pattern)
+    call vice#compat#notify('Optimization remarks ' . (l:enabled ? 'enabled' : 'disabled'), 'info')
+    call vice#core#compile_pane(l:pane.src_bufnr, l:pane.pane_id)
+    return l:enabled
+  endif
+
+  let l:sess = vice#core#get_session(l:cur)
+  if empty(l:sess)
+    call vice#compat#notify('No active vice pane for current buffer.', 'warn')
+    return 0
+  endif
+  let l:enabled = 0
+  for l:p in values(l:sess.mirrors)
+    let l:enabled = s:toggle_remarks_on_pane(l:p, a:pattern)
+  endfor
+  call vice#compat#notify('Optimization remarks ' . (l:enabled ? 'enabled' : 'disabled'), 'info')
+  call vice#core#compile_all_mirrors(l:sess.src_bufnr)
+  return l:enabled
+endfunction
+
 function! vice#core#trust_file(path) abort
   let l:target = empty(a:path) ? expand('%:p:h') . '/.vice.toml' : fnamemodify(a:path, ':p')
   if !filereadable(l:target)
