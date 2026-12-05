@@ -14,7 +14,7 @@ from vice_core.adapters.c_cpp import (
     is_x86_target,
 )
 from vice_core.config import WorkspaceTrustStore
-from vice_core.registry import CompilerRegistry, compile_source
+from vice_core.registry import CompilerRegistry, compile_source, infer_source_language
 from vice_core.schema import CompileRequest
 
 
@@ -158,3 +158,24 @@ def test_real_clang_syntax_error_returns_structured_diagnostics(tmp_path: Path) 
     assert len(res.diagnostics) >= 1
     assert res.diagnostics[0].severity == "error"
     assert res.diagnostics[0].line == 1
+
+
+def test_multi_language_auto_routing(tmp_path: Path) -> None:
+    assert infer_source_language(filetype="python") == "python"
+    assert infer_source_language(source_path="script.py") == "python"
+    assert infer_source_language(source_path="MathDemo.java") == "java"
+    assert infer_source_language(source_path="lib.rs") == "rust"
+    assert infer_source_language(source_path="main.go") == "go"
+    assert infer_source_language(source_path="app.zig") == "zig"
+    assert infer_source_language(source_path="kernel.c") == "c"
+    assert infer_source_language(source_path="math.cpp") == "cpp"
+
+    reg = CompilerRegistry(user_config_path=tmp_path / "missing.toml")
+    py_adapter = reg.resolve("auto", filetype="python", source_path="demo.py")
+    assert py_adapter is not None
+    assert py_adapter.id == "python-dis"
+
+    # C++ auto routing must select a primary compiler (not llvm-ir/llvm-mca/objdump).
+    cpp_adapter = reg.resolve("auto", filetype="cpp", source_path="demo.cpp")
+    if cpp_adapter is not None:
+        assert cpp_adapter.id not in {"llvm-ir", "llvm-mca", "objdump"}

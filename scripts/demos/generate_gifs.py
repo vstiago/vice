@@ -1,0 +1,884 @@
+"""Generate crisp, reproducible README usage GIFs from LIVE vice-core output.
+
+Zero third-party dependencies (Python 3.11+ stdlib only):
+- Runs real ``vice_core.registry.compile_source`` & ``vice_core.diff.compute_semantic_diff``
+- Renders authentic TokyoNight Vim/Neovim split panes with bidirectional line highlights
+  and ``+``/``-``/``~`` semantic diff gutter cues using a crisp 5x7->10x14 pixel font
+- Encodes compact, infinite-loop GIF89a animations under ``docs/assets/``
+
+Usage:
+    python scripts/demos/generate_gifs.py
+"""
+
+from __future__ import annotations
+
+import struct
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+SRC_DIR = REPO_ROOT / "src"
+if str(SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(SRC_DIR))
+
+from vice_core.diff import semantic_diff  # noqa: E402
+from vice_core.registry import CompilerRegistry, compile_source  # noqa: E402
+from vice_core.schema import CompilationResult, CompileRequest  # noqa: E402
+
+ASSETS_DIR = REPO_ROOT / "docs" / "assets"
+
+# ---------------------------------------------------------------------------
+# 16-color TokyoNight Dark Palette (4-bit GIF color table -> ultra-compact!)
+# ---------------------------------------------------------------------------
+PALETTE: list[tuple[int, int, int]] = [
+    (26, 27, 38),  # 0: BG (#1a1b26)
+    (36, 40, 59),  # 1: BAR_BG (#24283b) - titlebar / statusline
+    (47, 53, 73),  # 2: HL_A (#2f3549) - mapped highlight band A (blue-gray)
+    (52, 69, 98),  # 3: HL_CUR (#344562) - active cursor / sync highlight
+    (46, 61, 56),  # 4: HL_B (#2e3d38) - mapped highlight band B (green-tint)
+    (61, 53, 79),  # 5: HL_C (#3d354f) - mapped highlight band C (purple-tint)
+    (192, 202, 245),  # 6: FG (#c0caf5) - primary text
+    (86, 95, 137),  # 7: DIM (#565f89) - line numbers / borders / comments
+    (122, 162, 247),  # 8: BLUE (#7aa2f7) - labels / functions / status accent
+    (187, 154, 247),  # 9: PURPLE (#bb9af7) - keywords / opcodes
+    (158, 206, 106),  # 10: GREEN (#9ece6a) - diff '+' / strings / dot
+    (247, 118, 142),  # 11: RED (#f7768e) - diff '-' / dot
+    (224, 175, 104),  # 12: YELLOW (#e0af68) - diff '~' / numbers / dot
+    (125, 207, 255),  # 13: CYAN (#7dcfff) - registers / types
+    (65, 72, 104),  # 14: BORDER (#414868) - split divider
+    (255, 255, 255),  # 15: WHITE (#ffffff) - command cursor / bright accent
+]
+
+BG = 0
+BAR_BG = 1
+HL_A = 2
+HL_CUR = 3
+HL_B = 4
+HL_C = 5
+FG = 6
+DIM = 7
+BLUE = 8
+PURPLE = 9
+GREEN = 10
+RED = 11
+YELLOW = 12
+CYAN = 13
+BORDER = 14
+WHITE = 15
+
+# ---------------------------------------------------------------------------
+# Crisp 5x7 Pixel Monospace Font (ASCII 32..126), each glyph = 7 rows of 5 bits
+# ---------------------------------------------------------------------------
+FONT_5X7: dict[str, tuple[int, ...]] = {
+    " ": (0, 0, 0, 0, 0, 0, 0),
+    "!": (0x04, 0x04, 0x04, 0x04, 0x04, 0x00, 0x04),
+    '"': (0x0A, 0x0A, 0x0A, 0x00, 0x00, 0x00, 0x00),
+    "#": (0x0A, 0x0A, 0x1F, 0x0A, 0x1F, 0x0A, 0x0A),
+    "$": (0x04, 0x0F, 0x14, 0x0E, 0x05, 0x1E, 0x04),
+    "%": (0x18, 0x19, 0x02, 0x04, 0x08, 0x13, 0x03),
+    "&": (0x0C, 0x12, 0x14, 0x08, 0x15, 0x12, 0x0D),
+    "'": (0x04, 0x04, 0x08, 0x00, 0x00, 0x00, 0x00),
+    "(": (0x02, 0x04, 0x08, 0x08, 0x08, 0x04, 0x02),
+    ")": (0x08, 0x04, 0x02, 0x02, 0x02, 0x04, 0x08),
+    "*": (0x00, 0x04, 0x15, 0x0E, 0x15, 0x04, 0x00),
+    "+": (0x00, 0x04, 0x04, 0x1F, 0x04, 0x04, 0x00),
+    ",": (0x00, 0x00, 0x00, 0x00, 0x04, 0x04, 0x08),
+    "-": (0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00),
+    ".": (0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C),
+    "/": (0x01, 0x02, 0x02, 0x04, 0x08, 0x08, 0x10),
+    "0": (0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E),
+    "1": (0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E),
+    "2": (0x0E, 0x11, 0x01, 0x06, 0x08, 0x10, 0x1F),
+    "3": (0x1F, 0x02, 0x04, 0x06, 0x01, 0x11, 0x0E),
+    "4": (0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02),
+    "5": (0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E),
+    "6": (0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E),
+    "7": (0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08),
+    "8": (0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E),
+    "9": (0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C),
+    ":": (0x00, 0x0C, 0x0C, 0x00, 0x0C, 0x0C, 0x00),
+    ";": (0x00, 0x0C, 0x0C, 0x00, 0x0C, 0x04, 0x08),
+    "<": (0x02, 0x04, 0x08, 0x10, 0x08, 0x04, 0x02),
+    "=": (0x00, 0x00, 0x1F, 0x00, 0x1F, 0x00, 0x00),
+    ">": (0x08, 0x04, 0x02, 0x01, 0x02, 0x04, 0x08),
+    "?": (0x0E, 0x11, 0x01, 0x06, 0x04, 0x00, 0x04),
+    "@": (0x0E, 0x11, 0x17, 0x15, 0x17, 0x10, 0x0E),
+    "A": (0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11),
+    "B": (0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E),
+    "C": (0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E),
+    "D": (0x1C, 0x12, 0x11, 0x11, 0x11, 0x12, 0x1C),
+    "E": (0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F),
+    "F": (0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10),
+    "G": (0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F),
+    "H": (0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11),
+    "I": (0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E),
+    "J": (0x07, 0x02, 0x02, 0x02, 0x02, 0x12, 0x0C),
+    "K": (0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11),
+    "L": (0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F),
+    "M": (0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11),
+    "N": (0x11, 0x11, 0x19, 0x15, 0x13, 0x11, 0x11),
+    "O": (0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E),
+    "P": (0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10),
+    "Q": (0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D),
+    "R": (0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11),
+    "S": (0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E),
+    "T": (0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04),
+    "U": (0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E),
+    "V": (0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04),
+    "W": (0x11, 0x11, 0x11, 0x15, 0x15, 0x1B, 0x11),
+    "X": (0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11),
+    "Y": (0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04),
+    "Z": (0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F),
+    "[": (0x0E, 0x08, 0x08, 0x08, 0x08, 0x08, 0x0E),
+    "\\": (0x10, 0x08, 0x08, 0x04, 0x02, 0x02, 0x01),
+    "]": (0x0E, 0x02, 0x02, 0x02, 0x02, 0x02, 0x0E),
+    "^": (0x04, 0x0A, 0x11, 0x00, 0x00, 0x00, 0x00),
+    "_": (0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1F),
+    "`": (0x08, 0x04, 0x02, 0x00, 0x00, 0x00, 0x00),
+    "a": (0x00, 0x00, 0x0E, 0x01, 0x0F, 0x11, 0x0F),
+    "b": (0x10, 0x10, 0x16, 0x19, 0x11, 0x11, 0x1E),
+    "c": (0x00, 0x00, 0x0E, 0x10, 0x10, 0x11, 0x0E),
+    "d": (0x01, 0x01, 0x0D, 0x13, 0x11, 0x11, 0x0F),
+    "e": (0x00, 0x00, 0x0E, 0x11, 0x1F, 0x10, 0x0E),
+    "f": (0x06, 0x09, 0x08, 0x1C, 0x08, 0x08, 0x08),
+    "g": (0x00, 0x00, 0x0F, 0x11, 0x0F, 0x01, 0x0E),
+    "h": (0x10, 0x10, 0x16, 0x19, 0x11, 0x11, 0x11),
+    "i": (0x04, 0x00, 0x0C, 0x04, 0x04, 0x04, 0x0E),
+    "j": (0x02, 0x00, 0x06, 0x02, 0x02, 0x12, 0x0C),
+    "k": (0x10, 0x10, 0x12, 0x14, 0x18, 0x14, 0x12),
+    "l": (0x0C, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E),
+    "m": (0x00, 0x00, 0x1A, 0x15, 0x15, 0x11, 0x11),
+    "n": (0x00, 0x00, 0x16, 0x19, 0x11, 0x11, 0x11),
+    "o": (0x00, 0x00, 0x0E, 0x11, 0x11, 0x11, 0x0E),
+    "p": (0x00, 0x00, 0x1E, 0x11, 0x1E, 0x10, 0x10),
+    "q": (0x00, 0x00, 0x0F, 0x11, 0x0F, 0x01, 0x01),
+    "r": (0x00, 0x00, 0x16, 0x19, 0x10, 0x10, 0x10),
+    "s": (0x00, 0x00, 0x0F, 0x10, 0x0E, 0x01, 0x1E),
+    "t": (0x08, 0x08, 0x1C, 0x08, 0x08, 0x09, 0x06),
+    "u": (0x00, 0x00, 0x11, 0x11, 0x11, 0x13, 0x0D),
+    "v": (0x00, 0x00, 0x11, 0x11, 0x11, 0x0A, 0x04),
+    "w": (0x00, 0x00, 0x11, 0x11, 0x15, 0x15, 0x0A),
+    "x": (0x00, 0x00, 0x11, 0x0A, 0x04, 0x0A, 0x11),
+    "y": (0x00, 0x00, 0x11, 0x11, 0x0F, 0x01, 0x0E),
+    "z": (0x00, 0x00, 0x1F, 0x02, 0x04, 0x08, 0x1F),
+    "{": (0x02, 0x04, 0x04, 0x08, 0x04, 0x04, 0x02),
+    "|": (0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04),
+    "}": (0x08, 0x04, 0x04, 0x02, 0x04, 0x04, 0x08),
+    "~": (0x00, 0x00, 0x08, 0x15, 0x02, 0x00, 0x00),
+    "—": (0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00),
+}
+
+
+# ---------------------------------------------------------------------------
+# Pure-Python GIF89a LZW Encoder (4-bit palette, infinite loop)
+# ---------------------------------------------------------------------------
+def _lzw_encode(indices: bytes, min_code_size: int = 4) -> bytes:
+    clear_code = 1 << min_code_size
+    eoi_code = clear_code + 1
+    code_size = min_code_size + 1
+    next_code = eoi_code + 1
+    dictionary: dict[tuple[int, ...], int] = {(i,): i for i in range(clear_code)}
+
+    out = bytearray()
+    bit_buf = 0
+    bit_count = 0
+
+    def emit(code: int) -> None:
+        nonlocal bit_buf, bit_count
+        bit_buf |= code << bit_count
+        bit_count += code_size
+        while bit_count >= 8:
+            out.append(bit_buf & 0xFF)
+            bit_buf >>= 8
+            bit_count -= 8
+
+    emit(clear_code)
+    if indices:
+        prefix: tuple[int, ...] = (indices[0],)
+        for px in indices[1:]:
+            cand = (*prefix, px)
+            if cand in dictionary:
+                prefix = cand
+            else:
+                emit(dictionary[prefix])
+                if next_code < 4096:
+                    dictionary[cand] = next_code
+                    next_code += 1
+                    if next_code > (1 << code_size) and code_size < 12:
+                        code_size += 1
+                else:
+                    emit(clear_code)
+                    dictionary = {(i,): i for i in range(clear_code)}
+                    code_size = min_code_size + 1
+                    next_code = eoi_code + 1
+                prefix = (px,)
+        emit(dictionary[prefix])
+    emit(eoi_code)
+    if bit_count > 0:
+        out.append(bit_buf & 0xFF)
+    return bytes(out)
+
+
+def _sub_blocks(data: bytes) -> bytes:
+    chunks = bytearray()
+    for i in range(0, len(data), 255):
+        block = data[i : i + 255]
+        chunks.append(len(block))
+        chunks.extend(block)
+    chunks.append(0)
+    return bytes(chunks)
+
+
+def write_gif(
+    path: Path,
+    width: int,
+    height: int,
+    frames: list[tuple[bytes, int]],
+) -> None:
+    """Write an animated GIF89a (frames = [(pixel_indices, delay_cs), ...])."""
+    buf = bytearray()
+    buf.extend(b"GIF89a")
+    # Global color table: 16 colors -> packed 0xF3 (GCT=1, color_res=7, sort=0, size=3 -> 2^(3+1)=16)
+    buf.extend(struct.pack("<HHBBB", width, height, 0xF3, 0, 0))
+    for r, g, b in PALETTE:
+        buf.extend((r, g, b))
+    # NETSCAPE2.0 infinite loop extension
+    buf.extend(b"\x21\xff\x0bNETSCAPE2.0\x03\x01\x00\x00\x00")
+
+    for pixels, delay_cs in frames:
+        # Graphic Control Extension (disposal=1 keep, no transparency)
+        buf.extend(struct.pack("<BBBBHBB", 0x21, 0xF9, 4, 0x04, delay_cs, 0, 0))
+        # Image Descriptor
+        buf.extend(struct.pack("<BHHHHB", 0x2C, 0, 0, width, height, 0))
+        # LZW Minimum Code Size = 4
+        buf.append(4)
+        buf.extend(_sub_blocks(_lzw_encode(pixels, min_code_size=4)))
+
+    buf.append(0x3B)  # Trailer
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(bytes(buf))
+
+
+# ---------------------------------------------------------------------------
+# Crisp Terminal Canvas Renderer
+# ---------------------------------------------------------------------------
+SCALE = 2
+CHAR_W = 6 * SCALE  # 12 px per character
+CHAR_H = 10 * SCALE  # 20 px per line
+PAD_X = 14
+TITLE_H = 34
+
+
+class Canvas:
+    def __init__(self, cols: int, rows: int) -> None:
+        self.cols = cols
+        self.rows = rows
+        self.width = PAD_X * 2 + cols * CHAR_W
+        self.height = TITLE_H + rows * CHAR_H + 10
+        self.pixels = bytearray(self.width * self.height)
+
+    def fill_rect(self, x: int, y: int, w: int, h: int, color: int) -> None:
+        x0 = max(0, x)
+        y0 = max(0, y)
+        x1 = min(self.width, x + w)
+        y1 = min(self.height, y + h)
+        row_bytes = bytes([color]) * max(0, x1 - x0)
+        for yy in range(y0, y1):
+            base = yy * self.width
+            self.pixels[base + x0 : base + x1] = row_bytes
+
+    def draw_titlebar(self, title: str) -> None:
+        self.fill_rect(0, 0, self.width, TITLE_H, BAR_BG)
+        self.fill_rect(0, TITLE_H - 1, self.width, 1, BORDER)
+        # Window dots
+        for idx, col in enumerate((RED, YELLOW, GREEN)):
+            self.fill_rect(14 + idx * 18, 11, 10, 10, col)
+        self._draw_text_px(80, 10, title, FG)
+
+    def _draw_char_px(self, x: int, y: int, ch: str, color: int) -> None:
+        glyph = FONT_5X7.get(ch)
+        if glyph is None:
+            glyph = FONT_5X7.get("?", (0,) * 7)
+        for ry, bits in enumerate(glyph):
+            if not bits:
+                continue
+            py = y + ry * SCALE
+            for rx in range(5):
+                if bits & (1 << (4 - rx)):
+                    px = x + rx * SCALE
+                    for dy in range(SCALE):
+                        base = (py + dy) * self.width + px
+                        for dx in range(SCALE):
+                            if 0 <= px + dx < self.width and 0 <= py + dy < self.height:
+                                self.pixels[base + dx] = color
+
+    def _draw_text_px(self, x: int, y: int, text: str, color: int) -> None:
+        cx = x
+        for ch in text:
+            if cx + CHAR_W > self.width - 4:
+                break
+            self._draw_char_px(cx, y, ch, color)
+            cx += CHAR_W
+
+    def draw_cell_row(
+        self,
+        row: int,
+        col_start: int,
+        col_width: int,
+        text: str,
+        *,
+        fg: int = FG,
+        bg: int = BG,
+        segments: list[tuple[str, int]] | None = None,
+    ) -> None:
+        x0 = PAD_X + col_start * CHAR_W
+        y0 = TITLE_H + 4 + row * CHAR_H
+        self.fill_rect(x0, y0, col_width * CHAR_W, CHAR_H, bg)
+        if segments is not None:
+            col = col_start
+            max_col = col_start + col_width
+            for seg_text, seg_fg in segments:
+                for ch in seg_text:
+                    if col >= max_col:
+                        break
+                    self._draw_char_px(PAD_X + col * CHAR_W, y0 + 3, ch, seg_fg)
+                    col += 1
+        else:
+            trimmed = text[:col_width]
+            self._draw_text_px(x0, y0 + 3, trimmed, fg)
+
+    def draw_vsplit(self, col: int, top_row: int, bottom_row: int) -> None:
+        x = PAD_X + col * CHAR_W + (CHAR_W // 2)
+        y0 = TITLE_H + 4 + top_row * CHAR_H
+        y1 = TITLE_H + 4 + bottom_row * CHAR_H
+        self.fill_rect(x, y0, 2, y1 - y0, BORDER)
+
+    def to_bytes(self) -> bytes:
+        return bytes(self.pixels)
+
+
+@dataclass
+class PaneSpec:
+    title: str
+    lines: list[tuple[str, int | None]]  # (text, source_line)
+    kind_by_row: list[str]
+    diff_cues: dict[int, str] | None = None
+    is_source: bool = False
+
+
+def _colorize_code_line(text: str, *, is_python: bool = False) -> list[tuple[str, int]]:
+    kw_set = (
+        {"def", "return", "assert", "class", "for", "in", "if", "else", "import"}
+        if is_python
+        else {"int", "return", "if", "else", "for", "const", "void", "struct", "auto"}
+    )
+    out: list[tuple[str, int]] = []
+    token = ""
+    for ch in text:
+        if ch.isalnum() or ch == "_":
+            token += ch
+        else:
+            if token:
+                if token in kw_set:
+                    out.append((token, PURPLE))
+                elif token.isdigit():
+                    out.append((token, YELLOW))
+                else:
+                    out.append((token, FG))
+                token = ""
+            if ch in "\"'":
+                out.append((ch, GREEN))
+            elif ch in "(){}[];,:":
+                out.append((ch, DIM))
+            elif ch in "+-*/=<>!":
+                out.append((ch, CYAN))
+            else:
+                out.append((ch, FG))
+    if token:
+        out.append((token, PURPLE if token in kw_set else (YELLOW if token.isdigit() else FG)))
+    return out
+
+
+def _colorize_asm_line(text: str, kind: str) -> list[tuple[str, int]]:
+    if kind == "label":
+        return [(text, BLUE)]
+    stripped = text.lstrip()
+    indent = text[: len(text) - len(stripped)]
+    parts = stripped.split(None, 1)
+    if not parts:
+        return [(text, FG)]
+    # Python bytecode starts with optional '>>' + offset + OPCODE
+    if parts[0].isdigit() or parts[0] == ">>":
+        tokens = stripped.split()
+        segs: list[tuple[str, int]] = [(indent, FG)]
+        pos = len(indent)
+        for idx, tok in enumerate(tokens):
+            found = text.find(tok, pos)
+            if found > pos:
+                segs.append((text[pos:found], FG))
+            if tok == ">>":
+                color = YELLOW
+            elif tok.isdigit() and idx <= 1:
+                color = DIM
+            elif (tok.isupper() and "_" in tok) or tok in {"RESUME", "NOP", "POP_TOP", "CALL"}:
+                color = PURPLE
+            else:
+                color = CYAN if tok.startswith("(") else FG
+            segs.append((tok, color))
+            pos = found + len(tok)
+        if pos < len(text):
+            segs.append((text[pos:], FG))
+        return segs
+
+    opcode = parts[0]
+    rest = stripped[len(opcode) :]
+    return [(indent, FG), (opcode, PURPLE), (rest, CYAN)]
+
+
+def render_editor_frame(
+    cols: int,
+    rows: int,
+    window_title: str,
+    panes: list[PaneSpec],
+    *,
+    active_src_line: int | None,
+    cmdline: str = "",
+    is_python: bool = False,
+) -> bytes:
+    canvas = Canvas(cols, rows)
+    canvas.draw_titlebar(window_title)
+
+    content_rows = rows - 2  # reserve statusline + cmdline
+    n_panes = len(panes)
+    # Compute column widths cleanly
+    usable = cols - (n_panes - 1)
+    if n_panes == 1:
+        widths = [usable]
+    elif n_panes == 2:
+        w0 = int(usable * 0.43)
+        widths = [w0, usable - w0]
+    else:
+        w0 = int(usable * 0.30)
+        w_rem = usable - w0
+        w1 = w_rem // 2
+        widths = [w0, w1, w_rem - w1]
+
+    # Build a deterministic band color map for visible mapped source lines
+    band_colors = [HL_A, HL_B, HL_C]
+    mapped_lines: list[int] = []
+    for p in panes:
+        if not p.is_source:
+            for _, sl in p.lines:
+                if sl is not None and sl not in mapped_lines:
+                    mapped_lines.append(sl)
+    line_to_band = {sl: band_colors[i % len(band_colors)] for i, sl in enumerate(mapped_lines)}
+
+    col_offset = 0
+    for p_idx, (pane, pw) in enumerate(zip(panes, widths, strict=True)):
+        if p_idx > 0:
+            canvas.draw_vsplit(col_offset - 1, 0, content_rows + 1)
+
+        for r in range(content_rows):
+            if r < len(pane.lines):
+                text, sline = pane.lines[r]
+                kind = pane.kind_by_row[r] if r < len(pane.kind_by_row) else "instruction"
+                row_bg = BG
+                if active_src_line is not None and sline == active_src_line:
+                    row_bg = HL_CUR
+                elif sline is not None and sline in line_to_band:
+                    row_bg = line_to_band[sline]
+
+                segs: list[tuple[str, int]] = []
+                if pane.is_source:
+                    lnum = f"{r + 1:2d} "
+                    segs.append((lnum, YELLOW if sline == active_src_line else DIM))
+                    segs.extend(_colorize_code_line(text, is_python=is_python))
+                else:
+                    cue = (pane.diff_cues or {}).get(r + 1, " ")
+                    cue_color = GREEN if cue == "+" else (RED if cue == "-" else YELLOW)
+                    segs.append((f"{cue} ", cue_color if cue != " " else DIM))
+                    segs.extend(_colorize_asm_line(text, kind))
+
+                canvas.draw_cell_row(r, col_offset, pw, "", bg=row_bg, segments=segs)
+            else:
+                canvas.draw_cell_row(r, col_offset, pw, "~", fg=DIM, bg=BG)
+
+        # Statusline per pane
+        mode_tag = " NORMAL " if p_idx == 0 else " VICE "
+        mode_color = BLUE if p_idx == 0 else GREEN
+        st_segs: list[tuple[str, int]] = [
+            (mode_tag, mode_color),
+            (f" {pane.title}", FG),
+        ]
+        canvas.draw_cell_row(content_rows, col_offset, pw, "", bg=BAR_BG, segments=st_segs)
+        col_offset += pw + 1
+
+    # Bottom command line
+    if cmdline:
+        cmd_segs = [(cmdline, WHITE), ("_", BLUE)]
+        canvas.draw_cell_row(rows - 1, 0, cols, "", bg=BG, segments=cmd_segs)
+    else:
+        hint = " vice - local-first Compiler Explorer (Vim & Neovim)"
+        canvas.draw_cell_row(rows - 1, 0, cols, hint, fg=DIM, bg=BG)
+
+    return canvas.to_bytes()
+
+
+def _asm_pane_from_result(
+    title: str,
+    res: CompilationResult,
+    *,
+    diff_cues: dict[int, str] | None = None,
+    max_rows: int = 18,
+) -> PaneSpec:
+    lines: list[tuple[str, int | None]] = []
+    kinds: list[str] = []
+    for ln in res.lines[:max_rows]:
+        clean = ln.text.replace("\t", " ")
+        lines.append((clean, ln.source_line))
+        kinds.append(ln.kind)
+    return PaneSpec(title=title, lines=lines, kind_by_row=kinds, diff_cues=diff_cues)
+
+
+def _source_pane(title: str, src: str) -> PaneSpec:
+    src_lines = src.splitlines()
+    return PaneSpec(
+        title=title,
+        lines=[(ln, idx) for idx, ln in enumerate(src_lines, start=1)],
+        kind_by_row=["code"] * len(src_lines),
+        is_source=True,
+    )
+
+
+def generate_live_sync_gif(reg: CompilerRegistry) -> None:
+    src_v1 = (
+        "int square(int x) {\n"
+        "    return x * x;\n"
+        "}\n"
+        "\n"
+        "int choose(int a, int b) {\n"
+        "    if (a > b) {\n"
+        "        return a * a + b;\n"
+        "    }\n"
+        "    return b * b - a;\n"
+        "}\n"
+    )
+    src_v2 = src_v1.replace("return x * x;", "return x * x * x;")
+
+    res_v1 = compile_source(
+        CompileRequest(
+            source_text=src_v1,
+            source_path="math_cpp.cpp",
+            filetype="cpp",
+            compiler_id="clang",
+            extra_args=("-O2",),
+            timeout_ms=25_000,
+        ),
+        registry=reg,
+    )
+    res_v2 = compile_source(
+        CompileRequest(
+            source_text=src_v2,
+            source_path="math_cpp.cpp",
+            filetype="cpp",
+            compiler_id="clang",
+            extra_args=("-O2",),
+            timeout_ms=25_000,
+        ),
+        registry=reg,
+    )
+    assert res_v1.ok and res_v2.ok, f"Clang compile failed: {res_v1.raw_stderr} {res_v2.raw_stderr}"
+
+    cols, rows = 84, 20
+    frames: list[tuple[bytes, int]] = []
+    src_pane_1 = _source_pane("math_cpp.cpp", src_v1)
+    asm_pane_1 = _asm_pane_from_result("vice://clang -O2", res_v1, max_rows=rows - 2)
+
+    # 1. Start with source buffer, type :ViceOpen clang -O2
+    cmd = ":ViceOpen clang -O2"
+    frames.append(
+        (render_editor_frame(cols, rows, "nvim math_cpp.cpp", [src_pane_1], active_src_line=2), 90)
+    )
+    for end in (5, 9, 15, len(cmd)):
+        frames.append(
+            (
+                render_editor_frame(
+                    cols,
+                    rows,
+                    "nvim math_cpp.cpp",
+                    [src_pane_1],
+                    active_src_line=2,
+                    cmdline=cmd[:end],
+                ),
+                18,
+            )
+        )
+
+    # 2. Assembly pane opens with live bidirectional highlight sync
+    for active_ln, delay in ((2, 130), (6, 110), (7, 110), (9, 110)):
+        frames.append(
+            (
+                render_editor_frame(
+                    cols,
+                    rows,
+                    "nvim math_cpp.cpp — vice live sync",
+                    [src_pane_1, asm_pane_1],
+                    active_src_line=active_ln,
+                ),
+                delay,
+            )
+        )
+
+    # 3. Live edit: x * x -> x * x * x triggers debounced recompile!
+    src_pane_2 = _source_pane("math_cpp.cpp [+]", src_v2)
+    asm_pane_2 = _asm_pane_from_result("vice://clang -O2 (updated)", res_v2, max_rows=rows - 2)
+    frames.append(
+        (
+            render_editor_frame(
+                cols,
+                rows,
+                "nvim math_cpp.cpp — live edit (recompiling...)",
+                [src_pane_2, asm_pane_1],
+                active_src_line=2,
+            ),
+            45,
+        )
+    )
+    frames.append(
+        (
+            render_editor_frame(
+                cols,
+                rows,
+                "nvim math_cpp.cpp — vice live sync",
+                [src_pane_2, asm_pane_2],
+                active_src_line=2,
+            ),
+            180,
+        )
+    )
+
+    c_probe = Canvas(cols, rows)
+    write_gif(ASSETS_DIR / "demo-live-sync.gif", c_probe.width, c_probe.height, frames)
+
+
+def generate_compare_gif(reg: CompilerRegistry) -> None:
+    src = (
+        "int square(int x) {\n"
+        "    return x * x;\n"
+        "}\n"
+        "\n"
+        "int choose(int a, int b) {\n"
+        "    if (a > b)\n"
+        "        return a * a + b;\n"
+        "    return b * b - a;\n"
+        "}\n"
+    )
+    res_o0 = compile_source(
+        CompileRequest(
+            source_text=src,
+            source_path="math_cpp.cpp",
+            filetype="cpp",
+            compiler_id="clang",
+            extra_args=("-O0",),
+            timeout_ms=25_000,
+        ),
+        registry=reg,
+    )
+    res_o2 = compile_source(
+        CompileRequest(
+            source_text=src,
+            source_path="math_cpp.cpp",
+            filetype="cpp",
+            compiler_id="clang",
+            extra_args=("-O2",),
+            timeout_ms=25_000,
+        ),
+        registry=reg,
+    )
+    assert res_o0.ok and res_o2.ok
+    diff = semantic_diff([ln.text for ln in res_o0.lines], [ln.text for ln in res_o2.lines])
+    sign_map = {"added": "+", "removed": "-", "changed": "~"}
+    cues_left = {ln: sign_map[k] for ln, k in diff.left_cues.items()}
+    cues_right = {ln: sign_map[k] for ln, k in diff.right_cues.items()}
+
+    cols, rows = 106, 20
+    src_pane = _source_pane("math_cpp.cpp", src)
+    pane_o0 = _asm_pane_from_result(
+        "vice://clang -O0", res_o0, diff_cues=cues_left, max_rows=rows - 2
+    )
+    pane_o2 = _asm_pane_from_result(
+        "vice://clang -O2", res_o2, diff_cues=cues_right, max_rows=rows - 2
+    )
+
+    frames: list[tuple[bytes, int]] = []
+    cmd = ":ViceCompare clang -O0 vs clang -O2"
+    for end in (12, 23, len(cmd)):
+        frames.append(
+            (
+                render_editor_frame(
+                    cols,
+                    rows,
+                    "nvim math_cpp.cpp",
+                    [src_pane],
+                    active_src_line=2,
+                    cmdline=cmd[:end],
+                ),
+                22,
+            )
+        )
+
+    for active_ln, delay in ((2, 140), (6, 130), (7, 130), (8, 150)):
+        frames.append(
+            (
+                render_editor_frame(
+                    cols,
+                    rows,
+                    "nvim math_cpp.cpp — :ViceCompare (+/-/~ semantic diff)",
+                    [src_pane, pane_o0, pane_o2],
+                    active_src_line=active_ln,
+                ),
+                delay,
+            )
+        )
+
+    c_probe = Canvas(cols, rows)
+    write_gif(ASSETS_DIR / "demo-compare.gif", c_probe.width, c_probe.height, frames)
+
+
+def generate_bytecode_gif(reg: CompilerRegistry) -> None:
+    src = (
+        "def square(x: int) -> int:\n"
+        '    """Return x squared."""\n'
+        "    assert x >= 0\n"
+        "    return x * x\n"
+    )
+    res_o0 = compile_source(
+        CompileRequest(
+            source_text=src,
+            source_path="math_py.py",
+            filetype="python",
+            compiler_id="auto",
+            extra_args=("-O0",),
+        ),
+        registry=reg,
+    )
+    res_o1 = compile_source(
+        CompileRequest(
+            source_text=src,
+            source_path="math_py.py",
+            filetype="python",
+            compiler_id="auto",
+            extra_args=("-O1",),
+        ),
+        registry=reg,
+    )
+    assert res_o0.ok and res_o1.ok
+    # Filter to show the 'square:' function section cleanly
+    sq_idx_0 = next(i for i, ln in enumerate(res_o0.lines) if ln.text == "square:")
+    sq_idx_1 = next(i for i, ln in enumerate(res_o1.lines) if ln.text == "square:")
+    sq_lines_0 = res_o0.lines[sq_idx_0:]
+    sq_lines_1 = res_o1.lines[sq_idx_1:]
+    diff = semantic_diff([ln.text for ln in sq_lines_0], [ln.text for ln in sq_lines_1])
+    sign_map = {"added": "+", "removed": "-", "changed": "~"}
+    cues_0 = {ln: sign_map[k] for ln, k in diff.left_cues.items()}
+    cues_1 = {ln: sign_map[k] for ln, k in diff.right_cues.items()}
+
+    cols, rows = 102, 18
+    src_pane = _source_pane("math_py.py", src)
+    pane_o0 = PaneSpec(
+        title="vice://python-dis -O0",
+        lines=[(ln.text, ln.source_line) for ln in sq_lines_0[: rows - 2]],
+        kind_by_row=[ln.kind for ln in sq_lines_0[: rows - 2]],
+        diff_cues=None,
+    )
+    pane_o0_diff = PaneSpec(
+        title="vice://python-dis -O0",
+        lines=pane_o0.lines,
+        kind_by_row=pane_o0.kind_by_row,
+        diff_cues=cues_0,
+    )
+    pane_o1_diff = PaneSpec(
+        title="vice://python-dis -O1",
+        lines=[(ln.text, ln.source_line) for ln in sq_lines_1[: rows - 2]],
+        kind_by_row=[ln.kind for ln in sq_lines_1[: rows - 2]],
+        diff_cues=cues_1,
+    )
+
+    frames: list[tuple[bytes, int]] = []
+    for cmd_slice in (":Vice", ":ViceOpen"):
+        frames.append(
+            (
+                render_editor_frame(
+                    cols,
+                    rows,
+                    "nvim math_py.py",
+                    [src_pane],
+                    active_src_line=3,
+                    cmdline=cmd_slice,
+                    is_python=True,
+                ),
+                28,
+            )
+        )
+
+    for active_ln, delay in ((3, 130), (4, 130)):
+        frames.append(
+            (
+                render_editor_frame(
+                    cols,
+                    rows,
+                    "nvim math_py.py — auto-routed to python-dis (zero installs!)",
+                    [src_pane, pane_o0],
+                    active_src_line=active_ln,
+                    is_python=True,
+                ),
+                delay,
+            )
+        )
+
+    frames.append(
+        (
+            render_editor_frame(
+                cols,
+                rows,
+                "nvim math_py.py — :ViceCompare python-dis -O0 vs python-dis -O1",
+                [src_pane, pane_o0],
+                active_src_line=3,
+                cmdline=":ViceCompare python-dis -O0 vs python-dis -O1",
+                is_python=True,
+            ),
+            55,
+        )
+    )
+    for active_ln, delay in ((3, 160), (4, 150)):
+        frames.append(
+            (
+                render_editor_frame(
+                    cols,
+                    rows,
+                    "nvim math_py.py — -O1 strips assert bytecode (-)",
+                    [src_pane, pane_o0_diff, pane_o1_diff],
+                    active_src_line=active_ln,
+                    is_python=True,
+                ),
+                delay,
+            )
+        )
+
+    c_probe = Canvas(cols, rows)
+    write_gif(ASSETS_DIR / "demo-bytecode.gif", c_probe.width, c_probe.height, frames)
+
+
+def main() -> None:
+    reg = CompilerRegistry()
+    generate_live_sync_gif(reg)
+    generate_compare_gif(reg)
+    generate_bytecode_gif(reg)
+    for name in ("demo-live-sync.gif", "demo-compare.gif", "demo-bytecode.gif"):
+        p = ASSETS_DIR / name
+        print(f"Generated {p.relative_to(REPO_ROOT)} ({p.stat().st_size / 1024:.1f} KB)")
+
+
+if __name__ == "__main__":
+    main()

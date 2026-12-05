@@ -23,10 +23,13 @@ engine asynchronously over binary NDJSON JSON-RPC 2.0.
 2. COMMANDS                                                    *vice-commands*
 
 :ViceOpen [compiler] [flags...]                                    *:ViceOpen*
-        Open a synchronized scratch assembly pane (`vice://...`) for the
-        current buffer. You may invoke `:ViceOpen` multiple times on the same
-        source buffer with different compilers or flags (e.g., `:ViceOpen
-        clang -O0` and `:ViceOpen clang -O3`) to compare outputs side-by-side.
+        Open a synchronized scratch output pane (`vice://...`) for the
+        current buffer. With no compiler (or `auto`), routes automatically by
+        filetype/extension across C/C++ (`clang`/`gcc`/`msvc`), Python
+        (`python-dis`), Java (`java`), Rust (`rustc`), Go (`go`), and Zig
+        (`zig`). You may invoke `:ViceOpen` multiple times on the same buffer
+        (e.g., `:ViceOpen clang -O2`, `:ViceOpen llvm-mca`, or `:ViceOpen
+        python-dis -O1`) to inspect or compare outputs side-by-side.
 
 :ViceCompare [specA] vs [specB]                                 *:ViceCompare*
         Convenience command opening two synchronized mirrors side-by-side for
@@ -44,6 +47,12 @@ engine asynchronously over binary NDJSON JSON-RPC 2.0.
 :ViceFlags [flags...]                                             *:ViceFlags*
         Replace the compiler flags on the current mirror (or all mirrors of
         the current source buffer) and recompile immediately.
+
+:ViceRemarks [pattern]                                          *:ViceRemarks*
+        Toggle Clang optimization remarks (`-Rpass`, `-Rpass-missed`,
+        `-Rpass-analysis`) on the active mirror(s) and recompile immediately.
+        Remarks appear as `note` diagnostics right on the corresponding source
+        lines. Pass an optional pass regex (e.g., `:ViceRemarks loop-vectorize`).
 
 :ViceToggleHighlight                                    *:ViceToggleHighlight*
         Toggle source-to-assembly line highlighting for the current session.
@@ -85,6 +94,7 @@ Available `<Plug>` targets:
     <Plug>(ViceCompare)
     <Plug>(ViceClose)
     <Plug>(ViceToggleHighlight)
+    <Plug>(ViceRemarks)
     <Plug>(ViceCompilers)
     <Plug>(ViceCheckHealth)
     <Plug>(ViceContext)
