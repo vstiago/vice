@@ -1,0 +1,8 @@
+MathDemo.java:3: error: ';' expected
+        return x * x
+                    ^
+MathDemo.java:6: warning: [cast] redundant cast to int
+        int y = (int) 42;
+                ^
+1 error
+1 warning

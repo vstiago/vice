@@ -11,6 +11,7 @@ from vice_core.adapters.base import CompilerAdapter, CompilerDescriptor
 from vice_core.adapters.c_cpp import ClangAdapter, GccAdapter, infer_c_cpp_language
 from vice_core.adapters.custom import CustomAdapter
 from vice_core.adapters.go import GoAdapter
+from vice_core.adapters.java import JavaAdapter
 from vice_core.adapters.llvm_ir import LlvmIrAdapter
 from vice_core.adapters.msvc import MsvcAdapter
 from vice_core.adapters.objdump import ObjdumpAdapter
@@ -60,6 +61,7 @@ class CompilerRegistry:
             self.register(ZigAdapter(adapter_id="zig", demangler=demangler))
             self.register(GoAdapter(adapter_id="go"))
             self.register(PythonDisAdapter(adapter_id="python-dis"))
+            self.register(JavaAdapter(adapter_id="java"))
             self._aliases["clang++"] = "clang"
             self._aliases["g++"] = "gcc"
             self._aliases["ir"] = "llvm-ir"
@@ -70,6 +72,9 @@ class CompilerRegistry:
             self._aliases["python"] = "python-dis"
             self._aliases["py"] = "python-dis"
             self._aliases["dis"] = "python-dis"
+            self._aliases["javac"] = "java"
+            self._aliases["javap"] = "java"
+            self._aliases["jvm"] = "java"
             if load_plugins:
                 plugin_adapters, plugin_errors = discover_plugin_adapters()
                 self._plugin_errors.extend(plugin_errors)
