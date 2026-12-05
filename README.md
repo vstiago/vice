@@ -6,13 +6,35 @@ No web APIs, no uploading private code, no embedded `+python3` build headaches, 
 
 ---
 
+## See It in Action
+
+### Live Compilation & Bidirectional Source↔Assembly Sync
+Type in your buffer and watch demangled assembly update asynchronously with color-coded line mappings (`:ViceOpen clang -O2`):
+
+![Live C++ compilation and bidirectional highlight sync in vice](docs/assets/demo-live-sync.gif)
+
+### Side-by-Side Optimization Comparison with Semantic Diff Cues
+Compare flags or compilers side-by-side (`:ViceCompare clang -O0 vs clang -O2`) with label-normalized `+`/`-`/`~` gutter diff cues:
+
+![Side-by-side clang -O0 vs -O2 comparison with semantic diff cues](docs/assets/demo-compare.gif)
+
+### Zero-Install Python Bytecode (`auto` Routing)
+Open any `.py` file and run `:ViceOpen` with zero external compiler installs — or compare `-O0` vs `-O1` to watch `assert` bytecode disappear:
+
+![Python bytecode disassembly and -O0 vs -O1 comparison](docs/assets/demo-bytecode.gif)
+
+> *All demos above are reproducibly generated from live `vice-core` output via [`scripts/demos/generate_gifs.py`](scripts/demos/generate_gifs.py).*
+
+---
+
 ## Highlights
 
 - **Works in both Vim and Neovim (Windows & Linux)**: Async binary NDJSON JSON-RPC 2.0 stdio worker (`vice-core`, Python 3.11+ stdlib-only)—never freezes your editor and needs zero `pip install`.
 - **Real project & unsaved buffer support**: Pipes unsaved buffer contents via `stdin` with `-iquote <source_dir>` so relative `#include "..."` works while typing, plus trust-gated `compile_commands.json` flag loading.
 - **Cross-platform ABI & debug info**: Parses Linux ELF DWARF v4/v5 (`.file`/`.loc`), Windows Clang COFF/CodeView (`.cv_file`/`.cv_loc`, quoted MSVC labels, SEH), ARM64 (`//` comments, arch-gated `-masm=intel`), and **LLVM IR** (`!dbg`/`!DILocation`).
 - **Batched symbol demangling**: Demangles hundreds of C++ symbols in one call (in-process Windows `dbghelp.dll` for MSVC + `llvm-cxxfilt` / `c++filt`).
-- **Multi-language & binary disassembly**: Built-in adapters for **C/C++** (GCC, Clang, MSVC `cl.exe`), **LLVM IR** (`llvm-ir`), **Binary Disassembly** (`objdump` / `llvm-objdump`), **Rust** (`rustc`), **Zig** (`zig`), and **Go** (`go` Plan 9 asm).
+- **Multi-language, bytecode & performance analysis**: Built-in adapters for **C/C++** (GCC, Clang, MSVC `cl.exe`), **LLVM IR** (`llvm-ir`), **LLVM-MCA** (`llvm-mca` cycle/IPC/resource-pressure reports), **Binary Disassembly** (`objdump` / `llvm-objdump`), **Python Bytecode** (`python-dis`, zero external tools, never executes user code), **Java Bytecode** (`java`, `javac -g` + `javap -c -p -l` with `LineNumberTable`), **Rust** (`rustc`), **Zig** (`zig`), and **Go** (`go` Plan 9 asm). `:ViceOpen` automatically routes by filetype/extension.
+- **Optimization remarks**: Toggle Clang `-Rpass`/`-Rpass-missed`/`-Rpass-analysis` remarks directly on your source lines with `:ViceRemarks`.
 - **Multi-pane comparisons with semantic diff cues**: Open synchronized mirrors (`:ViceCompare clang -O0 vs clang -O3`, or `:ViceCompare clang -O2 vs llvm-ir -O1`) with color-coded source↔output highlighting, **label-normalized semantic diff signs** (`+`/`-`/`~`, ignoring synthetic `.LBB0_1` vs `.L3` label differences), bidirectional cursor sync, and dimmed `[STALE]` retention on transient syntax errors.
 - **Extensible by design**: Add any local compiler declaratively via user-owned `compilers.toml` (`gas`, `llvm-ir`, or `passthrough` parsers), or ship third-party Python adapters via the `vice.compilers` entry-point group.
 - **AI-friendly**: Export selected source + exact mapped assembly/IR + flags via `:ViceContext`, script structured Schema v1 JSON with `vice compile --format json`, or connect MCP-compatible AI agents directly via the zero-dependency **`vice mcp`** server (`compile_code`, `compare_compilers`, `list_compilers`).
@@ -81,9 +103,10 @@ git clone https://github.com/vstiago/vice.git ~/.vim/pack/plugins/start/vice
 
 | Command | Description |
 |---|---|
-| `:ViceOpen [compiler] [flags...]` | Open a synchronized assembly/IR pane (e.g. `:ViceOpen clang -O2`, `:ViceOpen llvm-ir -O1`). |
-| `:ViceCompare [A] vs [B]` | Open two synchronized mirrors side-by-side (defaults to `-O0 vs -O3`; try `:ViceCompare clang -O2 vs llvm-ir -O1`). |
+| `:ViceOpen [compiler] [flags...]` | Open a synchronized output pane (auto-routes C/C++, Python, Java, Rust, Go, Zig; e.g. `:ViceOpen clang -O2`, `:ViceOpen llvm-mca`, `:ViceOpen python-dis -O1`). |
+| `:ViceCompare [A] vs [B]` | Open two synchronized mirrors side-by-side (defaults to `-O0 vs -O3`; try `:ViceCompare clang -O2 vs llvm-ir -O1` or `:ViceCompare python-dis -O0 vs python-dis -O1`). |
 | `:ViceFlags [flags...]` | Update compiler flags on the current pane/session and recompile immediately. |
+| `:ViceRemarks [pattern]` | Toggle Clang optimization remarks (`-Rpass*`) as inline `note` diagnostics. |
 | `:ViceToggleHighlight` | Toggle color-coded source↔output line highlights (light & dark theme aware). |
 | `:[range]ViceContext[!] [markdown\|json]` | Copy selected source + exact mapped assembly/IR + flags to clipboard (`+`) and unnamed register (`"`); add `!` to open in a `vice://context` buffer. |
 | `:ViceCompilers` | List detected built-in and user-configured compilers. |
