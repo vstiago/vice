@@ -37,6 +37,60 @@ from vice_core.schema import (
     Diagnostic,
 )
 
+_AUXILIARY_ANALYSIS_IDS: frozenset[str] = frozenset({"llvm-ir", "llvm-mca", "objdump"})
+
+_FILETYPE_TO_LANG: dict[str, str] = {
+    "c": "c",
+    "cpp": "cpp",
+    "c++": "cpp",
+    "cxx": "cpp",
+    "cc": "cpp",
+    "python": "python",
+    "py": "python",
+    "java": "java",
+    "rust": "rust",
+    "rs": "rust",
+    "go": "go",
+    "golang": "go",
+    "zig": "zig",
+}
+
+_EXT_TO_LANG: dict[str, str] = {
+    ".c": "c",
+    ".cpp": "cpp",
+    ".cc": "cpp",
+    ".cxx": "cpp",
+    ".hpp": "cpp",
+    ".hh": "cpp",
+    ".hxx": "cpp",
+    ".h": "cpp",
+    ".py": "python",
+    ".pyi": "python",
+    ".java": "java",
+    ".rs": "rust",
+    ".go": "go",
+    ".zig": "zig",
+}
+
+
+def infer_source_language(
+    *,
+    filetype: str | None = None,
+    source_path: str | None = None,
+) -> str:
+    """Infer canonical vice language tag from editor filetype or source extension."""
+    if filetype:
+        mapped = _FILETYPE_TO_LANG.get(filetype.strip().lower())
+        if mapped:
+            return mapped
+    if source_path:
+        ext = Path(source_path).suffix.lower()
+        mapped = _EXT_TO_LANG.get(ext)
+        if mapped:
+            return mapped
+    lang = infer_c_cpp_language(filetype=filetype, source_path=source_path, default_lang="cpp")
+    return "cpp" if lang == "c++" else lang
+
 
 class CompilerRegistry:
     """Registry combining built-in adapters with user-owned ``compilers.toml`` adapters."""
@@ -110,10 +164,17 @@ class CompilerRegistry:
         if compiler_id and compiler_id != "auto":
             return self.get(compiler_id)
 
-        # Auto-select the first available compiler matching inferred language.
-        lang = infer_c_cpp_language(filetype=filetype, source_path=source_path, default_lang="cpp")
-        target_lang = "cpp" if lang == "c++" else lang
+        # Auto-select the first available primary compiler matching inferred language.
+        target_lang = infer_source_language(filetype=filetype, source_path=source_path)
 
+        for adapter in self._adapters.values():
+            if adapter.id in _AUXILIARY_ANALYSIS_IDS:
+                continue
+            desc = adapter.detect()
+            if desc.available and (not desc.languages or target_lang in desc.languages):
+                return adapter
+
+        # Secondary pass: allow auxiliary views matching the language if no primary matched.
         for adapter in self._adapters.values():
             desc = adapter.detect()
             if desc.available and (not desc.languages or target_lang in desc.languages):

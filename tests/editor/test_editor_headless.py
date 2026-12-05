@@ -337,7 +337,7 @@ runtime plugin/vice.vim
 execute 'edit ' . fnameescape($VICE_TEST_SRC)
 let s:src_buf = bufnr('%')
 
-let s:p1 = vice#core#open('python-dis', ['-O0'])
+let s:p1 = vice#core#open('auto', ['-O0'])
 let s:sess = vice#core#get_session(s:src_buf)
 
 let s:waited = 0
