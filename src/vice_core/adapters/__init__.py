@@ -8,6 +8,7 @@ from vice_core.adapters.custom import CustomAdapter
 from vice_core.adapters.go import GoAdapter
 from vice_core.adapters.java import JavaAdapter
 from vice_core.adapters.llvm_ir import LlvmIrAdapter
+from vice_core.adapters.llvm_mca import LlvmMcaAdapter
 from vice_core.adapters.msvc import MsvcAdapter
 from vice_core.adapters.objdump import ObjdumpAdapter
 from vice_core.adapters.python_dis import PythonDisAdapter
@@ -23,6 +24,7 @@ __all__ = [
     "GoAdapter",
     "JavaAdapter",
     "LlvmIrAdapter",
+    "LlvmMcaAdapter",
     "MsvcAdapter",
     "ObjdumpAdapter",
     "PythonDisAdapter",

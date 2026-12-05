@@ -13,6 +13,7 @@ from vice_core.adapters.custom import CustomAdapter
 from vice_core.adapters.go import GoAdapter
 from vice_core.adapters.java import JavaAdapter
 from vice_core.adapters.llvm_ir import LlvmIrAdapter
+from vice_core.adapters.llvm_mca import LlvmMcaAdapter
 from vice_core.adapters.msvc import MsvcAdapter
 from vice_core.adapters.objdump import ObjdumpAdapter
 from vice_core.adapters.python_dis import PythonDisAdapter
@@ -55,6 +56,7 @@ class CompilerRegistry:
             self.register(ClangAdapter(adapter_id="clang", demangler=demangler))
             self.register(GccAdapter(adapter_id="gcc", demangler=demangler))
             self.register(LlvmIrAdapter(adapter_id="llvm-ir", demangler=demangler))
+            self.register(LlvmMcaAdapter(adapter_id="llvm-mca"))
             self.register(ObjdumpAdapter(adapter_id="objdump", demangler=demangler))
             self.register(RustcAdapter(adapter_id="rustc", demangler=demangler))
             self.register(MsvcAdapter(adapter_id="msvc", demangler=demangler))
@@ -66,6 +68,7 @@ class CompilerRegistry:
             self._aliases["g++"] = "gcc"
             self._aliases["ir"] = "llvm-ir"
             self._aliases["clang-ir"] = "llvm-ir"
+            self._aliases["mca"] = "llvm-mca"
             self._aliases["disasm"] = "objdump"
             self._aliases["rust"] = "rustc"
             self._aliases["cl"] = "msvc"
