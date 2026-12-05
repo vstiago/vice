@@ -8,13 +8,16 @@ from vice_core.parsers.llvm_ir import parse_llvm_ir
 from vice_core.parsers.masm import parse_masm_assembly
 from vice_core.parsers.objdump import parse_objdump_disassembly
 from vice_core.parsers.plan9 import parse_plan9_assembly
+from vice_core.parsers.python_dis import disassemble_python_to_text, parse_python_bytecode
 
 __all__ = [
     "ParsedAssembly",
+    "disassemble_python_to_text",
     "parse_diagnostics",
     "parse_gas_assembly",
     "parse_llvm_ir",
     "parse_masm_assembly",
     "parse_objdump_disassembly",
     "parse_plan9_assembly",
+    "parse_python_bytecode",
 ]

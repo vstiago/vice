@@ -14,6 +14,7 @@ from vice_core.adapters.go import GoAdapter
 from vice_core.adapters.llvm_ir import LlvmIrAdapter
 from vice_core.adapters.msvc import MsvcAdapter
 from vice_core.adapters.objdump import ObjdumpAdapter
+from vice_core.adapters.python_dis import PythonDisAdapter
 from vice_core.adapters.rust import RustcAdapter
 from vice_core.adapters.zig import ZigAdapter
 from vice_core.compile_db import lookup_compile_flags
@@ -58,6 +59,7 @@ class CompilerRegistry:
             self.register(MsvcAdapter(adapter_id="msvc", demangler=demangler))
             self.register(ZigAdapter(adapter_id="zig", demangler=demangler))
             self.register(GoAdapter(adapter_id="go"))
+            self.register(PythonDisAdapter(adapter_id="python-dis"))
             self._aliases["clang++"] = "clang"
             self._aliases["g++"] = "gcc"
             self._aliases["ir"] = "llvm-ir"
@@ -65,6 +67,9 @@ class CompilerRegistry:
             self._aliases["disasm"] = "objdump"
             self._aliases["rust"] = "rustc"
             self._aliases["cl"] = "msvc"
+            self._aliases["python"] = "python-dis"
+            self._aliases["py"] = "python-dis"
+            self._aliases["dis"] = "python-dis"
             if load_plugins:
                 plugin_adapters, plugin_errors = discover_plugin_adapters()
                 self._plugin_errors.extend(plugin_errors)
