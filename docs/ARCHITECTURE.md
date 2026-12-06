@@ -1,6 +1,8 @@
 # `vice` Architecture
 
 > **Goal:** A fast, local-first, live Compiler Explorer that works identically in **Vim (8.2+/9+)** and **Neovim (0.10+)** on **Windows** and **Linux**, requires **zero manual Python package installation** (`+python3` not needed), supports **extensible multi-language compilers**, uses a **compiler-agnostic View**, and produces structured outputs for **AI workflows**.
+>
+> **See also:** [DESIGN_DECISIONS.md](DESIGN_DECISIONS.md) (ADRs & system diagram) · [USE_CASES.md](USE_CASES.md) (practical workflows & examples) · [AGENTS.md](../AGENTS.md) (contributor & AI-agent guide)
 
 ---
 
