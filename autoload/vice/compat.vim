@@ -32,7 +32,7 @@ endfunction
 
 function! vice#compat#define_default_highlights(...) abort
   let l:force = a:0 > 0 && a:1 ? 1 : 0
-  let l:hi = l:force ? 'highlight!' : 'highlight default'
+  let l:hi = l:force ? 'highlight' : 'highlight default'
   let l:hilink = l:force ? 'highlight! link' : 'highlight default link'
   if &background ==# 'light'
     execute l:hi . ' ViceLine1  ctermbg=195 guibg=#e6f2ff'
@@ -315,7 +315,12 @@ function! vice#compat#show_hover(lines) abort
     endfor
     let l:max_w = max([20, &columns - 6])
     let l:width = min([l:width + 2, l:max_w])
-    let l:height = min([len(a:lines), max([1, &lines - 6])])
+    let l:wrapped_h = 0
+    for l:ln in a:lines
+      let l:dw = max([1, strdisplaywidth(l:ln)])
+      let l:wrapped_h += (l:dw + l:width - 1) / l:width
+    endfor
+    let l:height = min([max([len(a:lines), l:wrapped_h]), max([1, &lines - 6])])
     let s:hover_winid = nvim_open_win(l:buf, v:false, {
           \ 'relative': 'cursor',
           \ 'row': 1,

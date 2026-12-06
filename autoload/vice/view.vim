@@ -406,7 +406,11 @@ endfunction
 
 function! vice#view#foldexpr(lnum) abort
   let l:line = getline(a:lnum)
-  if l:line =~# '^[^ \t].*:\s*$'
+  " Fold top-level functions/classes/LLVM-IR definitions, not inner basic blocks (.L*, LBB*, $L*).
+  if l:line =~# '^define\s'
+    return '>1'
+  endif
+  if l:line =~# '^[^ \t].*:\s*$' && l:line !~# '^\(\.L\|LBB\|\$L\|\$LN\)'
     return '>1'
   endif
   return '='
@@ -419,10 +423,14 @@ function! vice#view#explain_opcode(query) abort
   let l:cur_buf = bufnr('%')
   let l:pane = vice#core#get_pane_for_buf(l:cur_buf)
   let l:comp_id = empty(l:pane) ? '' : get(l:pane, 'compiler_id', '')
+  let l:target = ''
   if !empty(l:pane) && type(l:pane.last_result) == v:t_dict
     let l:comp_info = get(l:pane.last_result, 'compiler', {})
-    if type(l:comp_info) == v:t_dict && !empty(get(l:comp_info, 'id', ''))
-      let l:comp_id = l:comp_info.id
+    if type(l:comp_info) == v:t_dict
+      if !empty(get(l:comp_info, 'id', ''))
+        let l:comp_id = l:comp_info.id
+      endif
+      let l:target = get(l:comp_info, 'target', '')
     endif
   endif
 
@@ -435,6 +443,9 @@ function! vice#view#explain_opcode(query) abort
   let l:params = {'line': l:text}
   if !empty(l:comp_id)
     let l:params.compiler_id = l:comp_id
+  endif
+  if !empty(l:target)
+    let l:params.target = l:target
   endif
   return vice#rpc#request('explain_opcode', l:params, function('s:on_explain_response'))
 endfunction
@@ -455,21 +466,34 @@ function! s:on_explain_response(err, res) abort
 endfunction
 
 function! s:extract_jump_target(line_text, cword) abort
-  " Prefer explicit local/synthetic labels on the line (.LBB0_1, .L3, $LN4@foo)
-  let l:m = matchstr(a:line_text, '\(\.L[A-Za-z0-9_.$]\+\|\$LN\d\+@[A-Za-z0-9_?@]\+\)')
+  " 1. Explicit local/synthetic labels on the line (.LBB0_1, .L3, LBB0_1, $LN4@foo)
+  let l:m = matchstr(a:line_text, '\(\.L[A-Za-z0-9_.$]\+\|LBB\d\+_\d\+\|\$LN\d\+@[A-Za-z0-9_?@]\+\)')
   if !empty(l:m)
-    return l:m
+    return {'kind': 'label', 'target': l:m}
   endif
-  " Check word under cursor if non-empty
-  if !empty(a:cword) && a:cword !~# '^\d\+$'
-    return a:cword
+  " 2. Python bytecode jump target `(to 44)` or JVM `goto 24` / `if_icmpge 19`
+  let l:py_off = matchlist(a:line_text, '(to \(\d\+\))')
+  if len(l:py_off) > 1 && !empty(l:py_off[1])
+    return {'kind': 'offset', 'target': l:py_off[1]}
   endif
-  " Fallback: last operand token on branch/call lines (e.g. `call square`, `jmp L1`)
-  let l:tokens = split(a:line_text)
-  if len(l:tokens) >= 2
-    return substitute(l:tokens[-1], '[,;:()<>]\+$', '', '')
+  let l:jvm_off = matchlist(a:line_text, '\<\(goto\|if[a-z_]*\)\s\+\(\d\+\)\s*$')
+  if len(l:jvm_off) > 2 && !empty(l:jvm_off[2])
+    return {'kind': 'offset', 'target': l:jvm_off[2]}
   endif
-  return ''
+  " 3. Branch/call target operand (works even when cursor is at col 1 on the mnemonic!)
+  let l:call_m = matchlist(a:line_text, '^\s*\(call\|jmp\|j[a-z]\{1,3\}\|b\|bl\|b\.[a-z]\+\)\s\+\(.\+\)$')
+  if len(l:call_m) > 2 && !empty(l:call_m[2])
+    let l:raw_tgt = trim(l:call_m[2])
+    let l:raw_tgt = substitute(l:raw_tgt, '@PLT$', '', '')
+    let l:raw_tgt = substitute(l:raw_tgt, '^%', '', '')
+    return {'kind': 'label', 'target': l:raw_tgt}
+  endif
+  " 4. Word under cursor (stripped of punctuation / LLVM % / @PLT)
+  let l:clean = substitute(a:cword, '^%\|@PLT$', '', 'g')
+  if !empty(l:clean) && l:clean !~# '^\d\+$'
+    return {'kind': 'label', 'target': l:clean}
+  endif
+  return {'kind': '', 'target': ''}
 endfunction
 
 function! vice#view#jump_to_label() abort
@@ -477,7 +501,8 @@ function! vice#view#jump_to_label() abort
   let l:line_text = getline('.')
   let l:cword = expand('<cWORD>')
   let l:cword = substitute(l:cword, '^[,;:(<"]\+\|[,;:)>"]\+$', '', 'g')
-  let l:target = s:extract_jump_target(l:line_text, l:cword)
+  let l:info = s:extract_jump_target(l:line_text, l:cword)
+  let l:target = l:info.target
   if empty(l:target)
     call vice#compat#notify('No jump target under cursor.', 'info')
     return 0
@@ -487,14 +512,20 @@ function! vice#view#jump_to_label() abort
   let l:exact_lnum = 0
   let l:fuzzy_lnum = 0
   let l:cur_lnum = line('.')
+  let l:esc = escape(l:target, '\.^$*~[]')
   let l:idx = 1
   while l:idx <= len(l:all_lines)
     if l:idx != l:cur_lnum
       let l:ln = l:all_lines[l:idx - 1]
-      if l:ln =~# '^' . escape(l:target, '\.^$*~[]') . ':\s*$'
+      if l:info.kind ==# 'offset'
+        if l:ln =~# '^\s*\(>>\s*\)\?' . l:esc . '\(:\|\s\)'
+          let l:exact_lnum = l:idx
+          break
+        endif
+      elseif l:ln =~# '^' . l:esc . ':\s*$'
         let l:exact_lnum = l:idx
         break
-      elseif l:fuzzy_lnum == 0 && l:ln =~# '^[^ \t].*' . escape(l:target, '\.^$*~[]') . '.*:\s*$'
+      elseif l:fuzzy_lnum == 0 && l:ln =~# '^[^ \t].*' . l:esc . '.*:\s*$'
         let l:fuzzy_lnum = l:idx
       endif
     endif
@@ -508,6 +539,6 @@ function! vice#view#jump_to_label() abort
   endif
   normal! m'
   call cursor(l:dest, 1)
-  normal! zz
+  silent! normal! zvzz
   return l:dest
 endfunction

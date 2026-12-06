@@ -25,24 +25,45 @@ function! s:cmd_open(fargs) abort
     return
   endif
   let l:first = a:fargs[0]
-  if l:first =~# '^-'
+  if l:first =~# '^[-/]'
     call vice#core#open('', a:fargs)
   else
     call vice#core#open(l:first, a:fargs[1:])
   endif
 endfunction
 
+let s:comp_choices = ['auto', 'clang', 'clang++', 'gcc', 'g++', 'llvm-ir', 'ir', 'llvm-mca', 'mca', 'objdump', 'wasm', 'wat', 'python-dis', 'python', 'python-ast', 'ast', 'java', 'rustc', 'rust', 'msvc', 'cl', 'zig', 'go']
+let s:flag_choices = ['-O0', '-O1', '-O2', '-O3', '-Os', '-std=c++20', '-std=c++23', '-Wall', '/Od', '/O2']
+
+function! s:filter_prefix(items, arglead) abort
+  let l:pat = '^' . escape(a:arglead, '\.^$*~[]')
+  return filter(copy(a:items), 'v:val =~# l:pat')
+endfunction
+
 function! s:complete_open(arglead, cmdline, cursorpos) abort
   let l:parts = split(strpart(a:cmdline, 0, a:cursorpos))
   if len(l:parts) <= 1 || (len(l:parts) == 2 && !empty(a:arglead))
-    return filter(['auto', 'clang', 'clang++', 'gcc', 'g++', 'llvm-ir', 'ir', 'llvm-mca', 'mca', 'objdump', 'wasm', 'wat', 'python-dis', 'python', 'python-ast', 'ast', 'java', 'rustc', 'msvc', 'zig', 'go'], 'v:val =~# "^" . a:arglead')
+    return s:filter_prefix(s:comp_choices, a:arglead)
   endif
-  return filter(['-O0', '-O1', '-O2', '-O3', '-Os', '-std=c++20', '-std=c++23', '-Wall'], 'v:val =~# "^" . a:arglead')
+  return s:filter_prefix(s:flag_choices, a:arglead)
+endfunction
+
+function! s:complete_compare(arglead, cmdline, cursorpos) abort
+  let l:before = strpart(a:cmdline, 0, a:cursorpos)
+  let l:parts = split(l:before)
+  if len(l:parts) <= 1 || (len(l:parts) == 2 && !empty(a:arglead))
+    return s:filter_prefix(s:comp_choices, a:arglead)
+  endif
+  let l:prev = empty(a:arglead) ? l:parts[-1] : (len(l:parts) >= 2 ? l:parts[-2] : '')
+  if l:prev ==? 'vs' || l:prev ==# '::'
+    return s:filter_prefix(s:comp_choices, a:arglead)
+  endif
+  return s:filter_prefix(['vs'] + s:flag_choices, a:arglead)
 endfunction
 
 command! -nargs=* -complete=customlist,s:complete_open ViceOpen
       \ call s:cmd_open([<f-args>])
-command! -nargs=* -complete=customlist,s:complete_open ViceCompare
+command! -nargs=* -complete=customlist,s:complete_compare ViceCompare
       \ call vice#core#compare([<f-args>])
 command! -nargs=0 ViceClose
       \ call vice#core#close()

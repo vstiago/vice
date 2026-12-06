@@ -9,16 +9,17 @@
 `vice` separates into three decoupled layers:
 
 1. **`vice-core` (`src/vice_core/`, Python 3.11+ stdlib-only)**
-   - Standalone engine runnable as a one-shot CLI (`vice compile`, `vice list-compilers`) or a persistent async stdio worker (`vice serve`).
-   - **Zero third-party runtime dependencies** (uses stdlib `tomllib`, `json`, `subprocess`, `threading`, `dataclasses`) so Vim and Neovim plugins can launch it directly via `PYTHONPATH=<plugin_root>/src <python> -m vice_core serve`.
+   - Standalone engine runnable as a one-shot CLI (`vice compile`, `vice list-compilers`, `vice trust`, `vice explain`), persistent async stdio worker (`vice serve`), or MCP stdio server (`vice mcp`).
+   - **Zero third-party runtime dependencies** (uses stdlib `tomllib`, `json`, `subprocess`, `threading`, `dataclasses`, `ast`, `dis`, `difflib`, `ctypes`, `importlib.metadata`) so Vim and Neovim plugins can launch it directly via `PYTHONPATH=<plugin_root>/src <python> -m vice_core serve`.
+   - Includes 13 built-in adapters (`clang`, `gcc`, `llvm-ir`, `llvm-mca`, `objdump`, `wasm`, `rustc`, `msvc`, `zig`, `go`, `python-dis`, `python-ast`, `java`), declarative user `compilers.toml`, and `vice.compilers` entry-point plugins.
 2. **Thin Abstract Editor View (`plugin/`, `autoload/vice/`, `lua/vice/`)**
-   - Shared portable Vimscript core (`autoload/vice/*.vim`) handles multi-pane sessions, debounced updates, bidirectional cursor sync, and `:Vice*` commands.
-   - Tiny Vim/Neovim compatibility shim abstracts jobs (`job_start` vs `jobstart`), full-line highlights (`sign_place` by `bufnr` vs `nvim_buf_set_extmark`), and diagnostics (quickfix/popup vs `vim.diagnostic`).
+   - Shared portable Vimscript core (`autoload/vice/*.vim`) handles multi-pane sessions, debounced updates, bidirectional cursor sync, label-normalized semantic diff cues, offline opcode hover (`K`/`:ViceExplain`), jump-to-label (`gd`/`<CR>`), function folding, inline instruction-count metrics, and `:Vice*` commands.
+   - Tiny Vim/Neovim compatibility shim abstracts jobs (`job_start` vs `jobstart`), full-line highlights (`sign_place` by `bufnr` vs `nvim_buf_set_extmark`), inline virtual text (`prop_add` vs extmark `virt_text`), hover (`popup_atcursor` vs `nvim_open_win`), and diagnostics (`setloclist` vs `vim.diagnostic`).
    - Thin `lua/vice/` wrapper provides idiomatic `require('vice').setup({...})` and `:checkhealth vice` for Neovim.
 3. **Structured AI & External Consumers**
    - `vice compile --format json` exposes the versioned `CompilationResult` v1 schema for scripts, CI, and AI coding agents.
    - `:ViceContext` exports selected source lines with exact mapped assembly/IR, compiler flags, and diagnostics.
-   - Optional `vice[mcp]` server (post-`v0.1.0`, M4).
+   - Built-in zero-dependency `vice mcp` stdio server (`compile_code`, `compare_compilers`, `list_compilers`) with strict flag validation.
 
 ---
 
@@ -27,11 +28,10 @@
 ### 2.1 Zero-Install Engine Discovery
 Editor startup resolves the engine in this order:
 1. User override (`g:vice_python_cmd`)
-2. Global `vice` executable on `PATH`
-3. Python 3.11+ interpreter (`py -3` on Windows → `python` → `python3`), **explicitly detecting and skipping the Windows Microsoft Store `python3.exe` alias stub**
-4. Launches bundled `src/vice_core` via `PYTHONPATH=<plugin_root>/src`
+2. When `g:vice_prefer_bundled_core` is enabled (default `1`): Python 3.11+ interpreter (`py -3` on Windows → `python` → `python3`, skipping Windows Microsoft Store stubs) launching bundled `src/vice_core` via `PYTHONPATH=<plugin_root>/src`
+3. Global `vice` executable on `PATH` (checked before bundled Python when `g:vice_prefer_bundled_core = 0`)
 
-`:ViceCheckHealth` (Vim) and `:checkhealth vice` (Neovim) report resolved Python, compilers, and demanglers.
+`:ViceCheckHealth` (Vim) and `:checkhealth vice` (Neovim) report resolved Python, compilers, demanglers, and any `compilers.toml` or plugin load warnings.
 
 ### 2.2 Async Transport: Binary NDJSON JSON-RPC 2.0
 - Framing is **newline-delimited JSON-RPC 2.0 (`\n`-terminated UTF-8)** over binary `sys.stdin.buffer` / `sys.stdout.buffer` (immune to Windows CRLF/cp1252 translation and `Content-Length` byte-counting bugs).
@@ -70,7 +70,8 @@ Every compiler adapter outputs one editor-agnostic JSON schema:
       "text": "\tlea eax, [rcx + rdx]",
       "kind": "instruction",
       "source_file_id": 0,
-      "source_line": 2
+      "source_line": 2,
+      "source_col": null
     }
   ],
   "mappings": {
@@ -87,15 +88,16 @@ Every compiler adapter outputs one editor-agnostic JSON schema:
     }
   ],
   "raw_stderr": "",
-  "stats": { "compile_ms": 38, "instruction_count": 2 }
+  "stats": { "compile_ms": 38, "instruction_count": 2, "raw_bytes": 1240 }
 }
 ```
 
 Key schema invariants:
 - `request_id` + `buffer_tick` (`b:changedtick`) allow the View to drop stale async responses.
 - `files[]` deduplicates source paths (`0` is the primary buffer).
-- `source_file_id` and `source_line` are `null` when unmapped (never magic `0`).
+- `source_file_id`, `source_line`, and `source_col` are `null` when unmapped (never magic `0`).
 - `kind` is one of `"label" | "instruction" | "directive" | "data" | "comment"`.
+- `severity` is one of `"error" | "warning" | "note"` (Clang optimization remarks map to `"note"`).
 - `error_kind` is `null` when `ok: true`, or `"compile_error" | "compiler_not_found" | "timeout" | "internal_error"`.
 
 ### 2.4 Compilation, Cross-Platform Parsing & Batched Demangling
@@ -104,13 +106,13 @@ Key schema invariants:
   - GAS parser supports DWARF4 (`.file 1 "path"` + 3-field `.loc`), DWARF5 (`.file 0 "dir" "file"`), and Windows Clang CodeView (`.cv_file` + 4-field `.cv_loc`, quoted MSVC labels like `"?add@@YAHHH@Z":`, SEH directives `.seh_*`, `.pdata`/`.xdata`).
   - Gate `-masm=intel` to x86/x86-64 targets only (never pass on ARM64).
   - Select driver (`gcc`/`g++`, `clang`/`clang++`) from filetype + extension (supporting unnamed buffers and `.h`/`.hpp` headers).
-- **Batched Demangling**: Collect all unique mangled symbols per compile and demangle in one batched subprocess call with an in-memory cache (`llvm-cxxfilt` → `c++filt` → `undname` → identity), keyed by ABI (`itanium | msvc | rust | auto`).
-- **Adapter separation**: `CompilerAdapter` separates `build_command(req) -> CommandSpec` from pure `parse_assembly(raw_text, req)` and `parse_diagnostics(stderr, req)` so adapters are deterministically unit-testable on golden fixtures.
+- **Batched Demangling**: Collect all unique mangled symbols per compile and demangle in one batched call with a thread-safe bounded cache (in-process Windows `dbghelp.dll` `UnDecorateSymbolName` → `llvm-undname` → `undname` for MSVC; `llvm-cxxfilt` → `c++filt` → identity for Itanium/Rust), keyed by ABI (`itanium | msvc | rust | auto`).
+- **Adapter separation**: `CompilerAdapter` separates `build_command(req) -> CommandSpec` (plus optional two-step/in-process `execute()` hook) from pure `parse_assembly(raw_text, req)` and `parse_diagnostics(stderr, req)` so adapters are deterministically unit-testable on golden fixtures.
 
 ### 2.5 Security & Workspace Trust Model
 - **Hard trust boundary**: Custom compiler definitions (executables and command templates) are **only** loaded from user-owned config (`~/.config/vice/compilers.toml` on Linux, `%APPDATA%\vice\compilers.toml` on Windows)—**never** from project `.vice.toml`.
-- **Workspace trust allow-list**: Project `.vice.toml` flags and `compile_commands.json` require explicit user trust (prompt-and-remember `:ViceTrust`, stored in user state dir keyed by canonical repo path + config hash).
-- **Execution safety**: Always execute `argv` lists (`shell=False`), never use POSIX `shlex.split(..., posix=True)` on Windows paths, and strip build-only flags (`-c`, `-o`, `-MF/-MD/-MMD/-MT/-MQ/-MP`, `-flto`, `-Werror`, `-g0`, `-save-temps`) from `compile_commands.json` (cached by `(path, mtime)`).
+- **Workspace trust allow-list (TOCTOU-free)**: Project `.vice.toml` flags, `compile_commands.json`, and any referenced `@file.rsp` response files require explicit user trust (`:ViceTrust`, stored atomically in `trust.json` keyed by canonical path + SHA-256 hash; files are read once and verified in-memory before parsing, and `.rsp` paths are constrained inside project/build roots).
+- **Execution safety**: Always execute `argv` lists (`shell=False`), never use POSIX `shlex.split(..., posix=True)` on Windows paths, strip build-only flags from `compile_commands.json`, never `exec()`/`eval()` user Python buffers (`compile()`/`ast.parse()` only with recursion/size guards), and enforce line caps & flag allowlists on `vice mcp`.
 
 ### 2.6 Editor View UX
 - Assembly panes use scratch `buftype=nofile` buffers (`vice://...`), never backing temp files.

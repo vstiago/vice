@@ -201,6 +201,9 @@ function! vice#bootstrap#collect_health() abort
         \ 'plugin_root': vice#bootstrap#plugin_root(),
         \ 'engine': l:engine,
         \ 'compilers': [],
+        \ 'demanglers': {},
+        \ 'plugin_errors': [],
+        \ 'config_errors': [],
         \ 'cli_error': '',
         \ }
 
@@ -218,6 +221,9 @@ function! vice#bootstrap#collect_health() abort
     if v:shell_error == 0
       let l:parsed = json_decode(l:out)
       let l:report.compilers = get(l:parsed, 'compilers', [])
+      let l:report.demanglers = get(l:parsed, 'demanglers', {})
+      let l:report.plugin_errors = get(l:parsed, 'plugin_errors', [])
+      let l:report.config_errors = get(l:parsed, 'config_errors', [])
     else
       let l:report.cli_error = trim(l:out)
     endif
@@ -271,4 +277,23 @@ function! vice#bootstrap#check_health() abort
       echo '  ' . l:status . ' ' . l:c.id . l:target . ' -> ' . get(l:c, 'executable', '')
     endfor
   endif
+
+  if !empty(l:r.demanglers)
+    echo 'Demanglers:'
+    for [l:dname, l:dpath] in items(l:r.demanglers)
+      let l:dstatus = empty(l:dpath) ? 'MISSING' : ('OK      -> ' . l:dpath)
+      echo '  ' . l:dname . ': ' . l:dstatus
+    endfor
+  endif
+
+  for l:cerr in get(l:r, 'config_errors', [])
+    echohl WarningMsg
+    echo 'Config warning: ' . l:cerr
+    echohl None
+  endfor
+  for l:perr in get(l:r, 'plugin_errors', [])
+    echohl WarningMsg
+    echo 'Plugin warning: ' . get(l:perr, 'plugin', '') . ': ' . get(l:perr, 'error', '')
+    echohl None
+  endfor
 endfunction
