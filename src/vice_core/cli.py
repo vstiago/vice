@@ -10,6 +10,11 @@ from pathlib import Path
 from typing import cast
 
 from vice_core import __version__
+from vice_core.codegen_diff import (
+    compare_code_versions,
+    format_markdown_report,
+    format_text_report,
+)
 from vice_core.compile_db import split_command_line
 from vice_core.config import WorkspaceTrustStore
 from vice_core.demangle import get_default_demangler
@@ -208,6 +213,56 @@ def _cmd_passes(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_diff(args: argparse.Namespace) -> int:
+    left_path = Path(args.left)
+    right_path = Path(args.right)
+    if not left_path.is_file():
+        print(f"vice diff: baseline file not found: {left_path}", file=sys.stderr)
+        return 2
+    if not right_path.is_file():
+        print(f"vice diff: candidate file not found: {right_path}", file=sys.stderr)
+        return 2
+
+    extra_args: list[str] = []
+    for raw_arg_group in args.args or []:
+        extra_args.extend(split_command_line(raw_arg_group))
+
+    mca_args: list[str] = []
+    if args.mcpu:
+        mca_args.append(f"-mcpu={args.mcpu}")
+
+    result = compare_code_versions(
+        left_code=left_path.read_text(encoding="utf-8"),
+        right_code=right_path.read_text(encoding="utf-8"),
+        left_label=left_path.name,
+        right_label=right_path.name,
+        left_source_path=str(left_path),
+        right_source_path=str(right_path),
+        compiler_id=args.compiler,
+        extra_args=extra_args,
+        filetype=args.filetype,
+        syntax=cast(SyntaxFlavor, args.syntax),
+        demangle=not args.no_demangle,
+        include_mca=bool(args.mca),
+        mca_args=mca_args,
+        fail_on_regression_pct=args.fail_on_regression,
+        timeout_ms=args.timeout_ms,
+    )
+
+    if args.format == "json":
+        indent = 2 if args.pretty else None
+        sys.stdout.write(json.dumps(result.to_dict(), ensure_ascii=False, indent=indent) + "\n")
+    elif args.format == "markdown":
+        sys.stdout.write(format_markdown_report(result))
+    else:
+        stream = sys.stdout if result.ok else sys.stderr
+        stream.write(format_text_report(result))
+
+    if not result.ok or result.regressed:
+        return 1
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="vice",
@@ -311,6 +366,50 @@ def build_parser() -> argparse.ArgumentParser:
     p_passes.add_argument("--format", choices=("text", "json"), default="text")
     p_passes.add_argument("--pretty", action="store_true")
     p_passes.set_defaults(handler=_cmd_passes)
+
+    p_diff = sub.add_parser(
+        "diff", help="Compare compiled codegen of two files (CI regression guard)"
+    )
+    p_diff.add_argument("left", help="Baseline source file path")
+    p_diff.add_argument("right", help="Candidate source file path")
+    p_diff.add_argument("--compiler", default="auto", help="Compiler ID (default: auto)")
+    p_diff.add_argument(
+        "--args",
+        action="append",
+        help="Extra compiler flags (e.g. --args='-O2')",
+    )
+    p_diff.add_argument("--filetype", default=None, help="Override filetype (e.g. c, cpp, py)")
+    p_diff.add_argument(
+        "--syntax",
+        choices=("intel", "att", "auto"),
+        default="intel",
+        help="Assembly syntax flavor on x86/x86-64 (default: intel)",
+    )
+    p_diff.add_argument("--no-demangle", action="store_true", help="Disable symbol demangling")
+    p_diff.add_argument(
+        "--mca",
+        action="store_true",
+        help="Also run llvm-mca on both versions to compare Block RThroughput & IPC",
+    )
+    p_diff.add_argument("--mcpu", default=None, help="Optional target CPU for --mca (e.g. skylake)")
+    p_diff.add_argument(
+        "--fail-on-regression",
+        nargs="?",
+        const=0.0,
+        default=None,
+        type=float,
+        metavar="PCT",
+        help="Exit non-zero if instruction count or MCA RThroughput grows by more than PCT%% (default: 0%%)",
+    )
+    p_diff.add_argument(
+        "--format",
+        choices=("text", "markdown", "json"),
+        default="text",
+        help="Output format (default: text)",
+    )
+    p_diff.add_argument("--pretty", action="store_true")
+    p_diff.add_argument("--timeout-ms", type=int, default=15_000, help="Timeout in ms")
+    p_diff.set_defaults(handler=_cmd_diff)
 
     return parser
 
