@@ -2,6 +2,201 @@
 
 let s:syncing = 0
 let s:diff_seq = 0
+let s:reg_families = {}
+
+function! s:init_reg_families() abort
+  if !empty(s:reg_families)
+    return
+  endif
+  let l:groups = [
+        \ ['rax', 'eax', 'ax', 'al', 'ah'],
+        \ ['rbx', 'ebx', 'bx', 'bl', 'bh'],
+        \ ['rcx', 'ecx', 'cx', 'cl', 'ch'],
+        \ ['rdx', 'edx', 'dx', 'dl', 'dh'],
+        \ ['rsi', 'esi', 'si', 'sil'],
+        \ ['rdi', 'edi', 'di', 'dil'],
+        \ ['rbp', 'ebp', 'bp', 'bpl'],
+        \ ['rsp', 'esp', 'sp', 'spl'],
+        \ ['xzr', 'wzr'],
+        \ ['lr'],
+        \ ['fp'],
+        \ ]
+  for l:n in range(8, 15)
+    call add(l:groups, ['r' . l:n, 'r' . l:n . 'd', 'r' . l:n . 'w', 'r' . l:n . 'b'])
+  endfor
+  for l:n in range(0, 31)
+    call add(l:groups, ['xmm' . l:n, 'ymm' . l:n, 'zmm' . l:n])
+  endfor
+  for l:n in range(0, 30)
+    call add(l:groups, ['x' . l:n, 'w' . l:n])
+  endfor
+  for l:n in range(0, 31)
+    call add(l:groups, ['v' . l:n, 'q' . l:n, 'd' . l:n, 's' . l:n, 'h' . l:n, 'b' . l:n])
+  endfor
+  for l:grp in l:groups
+    for l:reg in l:grp
+      let s:reg_families[l:reg] = l:grp
+    endfor
+  endfor
+endfunction
+
+function! s:is_func_boundary(line) abort
+  if a:line =~# '^define\s'
+    return 1
+  endif
+  if a:line =~# '^[^ \t].*:\s*$' && a:line !~# '^\(\.L\|LBB\|\$L\|\$LN\)'
+    return 1
+  endif
+  return 0
+endfunction
+
+function! s:extract_reg_or_ssa_token(line, col1, ft) abort
+  call s:init_reg_families()
+  if empty(a:line) || a:col1 < 1
+    return {}
+  endif
+  let l:idx = a:col1 - 1
+  if l:idx >= len(a:line)
+    let l:idx = len(a:line) - 1
+  endif
+
+  " 1. Check for %token (LLVM SSA %var/%0 OR AT&T x86 register %eax/%rax)
+  if a:line[l:idx] =~# '[%A-Za-z0-9_.$]'
+    let l:s = l:idx
+    while l:s > 0 && a:line[l:s - 1] =~# '[A-Za-z0-9_.$]'
+      let l:s -= 1
+    endwhile
+    if l:s > 0 && a:line[l:s - 1] ==# '%'
+      let l:s -= 1
+    endif
+    let l:e = l:idx
+    while l:e + 1 < len(a:line) && a:line[l:e + 1] =~# '[A-Za-z0-9_.$]'
+      let l:e += 1
+    endwhile
+    let l:tok = strpart(a:line, l:s, l:e - l:s + 1)
+    if l:tok =~# '^%[A-Za-z0-9_.$]\+$'
+      let l:bare = tolower(strpart(l:tok, 1))
+      if a:ft !=# 'llvm' && has_key(s:reg_families, l:bare)
+        return {'kind': 'reg', 'members': s:reg_families[l:bare]}
+      endif
+      return {'kind': 'ssa', 'token': l:tok}
+    endif
+  endif
+
+  " 2. Check for plain register name (Intel x86-64 or ARM64)
+  if a:line[l:idx] !~# '[A-Za-z0-9_]'
+    return {}
+  endif
+  let l:s = l:idx
+  while l:s > 0 && a:line[l:s - 1] =~# '[A-Za-z0-9_]'
+    let l:s -= 1
+  endwhile
+  let l:e = l:idx
+  while l:e + 1 < len(a:line) && a:line[l:e + 1] =~# '[A-Za-z0-9_]'
+    let l:e += 1
+  endwhile
+  if l:s > 0 && a:line[l:s - 1] =~# '[.@$]'
+    return {}
+  endif
+  let l:word = tolower(strpart(a:line, l:s, l:e - l:s + 1))
+  if has_key(s:reg_families, l:word)
+    return {'kind': 'reg', 'members': s:reg_families[l:word]}
+  endif
+  return {}
+endfunction
+
+function! vice#view#highlight_reg_under_cursor(bufnr) abort
+  if !bufexists(a:bufnr) || bufnr('%') != a:bufnr
+    return 0
+  endif
+  if !get(g:, 'vice_reg_highlight', 1)
+    call vice#compat#clear_reg_highlights(a:bufnr)
+    return 0
+  endif
+
+  let l:line = getline('.')
+  let l:col1 = col('.')
+  let l:ft = getbufvar(a:bufnr, '&filetype', '')
+  let l:tok = s:extract_reg_or_ssa_token(l:line, l:col1, l:ft)
+  if empty(l:tok)
+    call vice#compat#clear_reg_highlights(a:bufnr)
+    return 0
+  endif
+
+  let l:cur_lnum = line('.')
+  let l:total = line('$')
+  let l:min_ln = max([1, l:cur_lnum - 400])
+  let l:max_ln = min([l:total, l:cur_lnum + 400])
+
+  let l:start_ln = l:cur_lnum
+  while l:start_ln > l:min_ln && !s:is_func_boundary(getline(l:start_ln))
+    let l:start_ln -= 1
+  endwhile
+  let l:end_ln = l:cur_lnum
+  while l:end_ln < l:max_ln
+    if l:end_ln + 1 <= l:max_ln && s:is_func_boundary(getline(l:end_ln + 1))
+      break
+    endif
+    let l:end_ln += 1
+  endwhile
+
+  if l:tok.kind ==# 'ssa'
+    let l:esc = escape(l:tok.token, '\.^$*~[]')
+    let l:pat = '\C' . l:esc . '\ze\([^A-Za-z0-9_.$]\|$\)'
+  else
+    let l:alt = join(l:tok.members, '\|')
+    let l:pat = '\c\(%\|^\|\A\)\zs\(' . l:alt . '\)\>\ze'
+  endif
+
+  let l:spans = []
+  let l:ln = l:start_ln
+  while l:ln <= l:end_ln
+    let l:text = getline(l:ln)
+    let l:pos = 0
+    while l:pos < len(l:text)
+      let l:m = matchstrpos(l:text, l:pat, l:pos)
+      let l:mstart = l:m[1]
+      let l:mend = l:m[2]
+      if l:mstart < 0 || l:mend <= l:mstart
+        break
+      endif
+      if l:tok.kind ==# 'reg'
+        " Skip tokens preceded by '.', '@', '$' (directives/labels) or identifier/digit chars (e.g. 0x1a).
+        if l:mstart > 0 && l:text[l:mstart - 1] =~# '[.@$0-9A-Za-z_]'
+          let l:pos = l:mend
+          continue
+        endif
+      elseif l:mstart > 0 && l:text[l:mstart - 1] =~# '[A-Za-z0-9_.$%]'
+        let l:pos = l:mend
+        continue
+      endif
+      call add(l:spans, [l:ln, l:mstart + 1, l:mend - l:mstart])
+      let l:pos = l:mend
+    endwhile
+    let l:ln += 1
+  endwhile
+
+  return vice#compat#set_reg_highlights(a:bufnr, l:spans)
+endfunction
+
+function! vice#view#toggle_reg_highlight() abort
+  let g:vice_reg_highlight = get(g:, 'vice_reg_highlight', 1) ? 0 : 1
+  let l:cur = bufnr('%')
+  if g:vice_reg_highlight
+    if !empty(vice#core#get_pane_for_buf(l:cur)) || bufname(l:cur) =~# '^vice://'
+      call vice#view#highlight_reg_under_cursor(l:cur)
+    endif
+  else
+    for l:sess in values(vice#core#all_sessions())
+      for l:p in values(l:sess.mirrors)
+        call vice#compat#clear_reg_highlights(l:p.dst_bufnr)
+      endfor
+    endfor
+    call vice#compat#clear_reg_highlights(l:cur)
+  endif
+  call vice#compat#notify('Register/SSA highlighting ' . (g:vice_reg_highlight ? 'enabled' : 'disabled'), 'info')
+  return g:vice_reg_highlight
+endfunction
 
 function! s:buf_line_count(bufnr) abort
   if !bufexists(a:bufnr)
@@ -302,6 +497,7 @@ function! vice#view#on_compile_response(src_bufnr, pane_id, sent_tick, err, res)
   if get(a:res, 'ok', 0)
     let l:text_lines = map(copy(get(a:res, 'lines', [])), 'get(v:val, "text", "")')
     call s:write_scratch_lines(l:pane.dst_bufnr, l:text_lines)
+    call vice#compat#clear_reg_highlights(l:pane.dst_bufnr)
     let l:pane.last_result = a:res
     let l:pane.stale = 0
     call vice#compat#set_stale_dim(l:pane.dst_bufnr, 0)
@@ -347,15 +543,16 @@ function! s:safe_move_win_cursor(winid, bufnr, target_line) abort
 endfunction
 
 function! vice#view#on_cursor_moved(bufnr) abort
-  if s:syncing || !get(g:, 'vice_sync_cursor', 1)
-    return
-  endif
   if bufnr('%') != a:bufnr
     return
   endif
 
   let l:sess = vice#core#get_session(a:bufnr)
-  if empty(l:sess)
+  if !empty(l:sess) && a:bufnr != l:sess.src_bufnr
+    call vice#view#highlight_reg_under_cursor(a:bufnr)
+  endif
+
+  if s:syncing || !get(g:, 'vice_sync_cursor', 1) || empty(l:sess)
     return
   endif
 
@@ -503,15 +700,7 @@ function! s:on_diff_response(seq, src_bufnr, left_bufnr, right_bufnr, err, res) 
 endfunction
 
 function! vice#view#foldexpr(lnum) abort
-  let l:line = getline(a:lnum)
-  " Fold top-level functions/classes/LLVM-IR definitions, not inner basic blocks (.L*, LBB*, $L*).
-  if l:line =~# '^define\s'
-    return '>1'
-  endif
-  if l:line =~# '^[^ \t].*:\s*$' && l:line !~# '^\(\.L\|LBB\|\$L\|\$LN\)'
-    return '>1'
-  endif
-  return '='
+  return s:is_func_boundary(getline(a:lnum)) ? '>1' : '='
 endfunction
 
 function! vice#view#explain_opcode(query) abort
