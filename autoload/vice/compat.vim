@@ -32,7 +32,7 @@ endfunction
 
 function! vice#compat#define_default_highlights(...) abort
   let l:force = a:0 > 0 && a:1 ? 1 : 0
-  let l:hi = l:force ? 'highlight!' : 'highlight default'
+  let l:hi = l:force ? 'highlight' : 'highlight default'
   let l:hilink = l:force ? 'highlight! link' : 'highlight default link'
   if &background ==# 'light'
     execute l:hi . ' ViceLine1  ctermbg=195 guibg=#e6f2ff'

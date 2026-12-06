@@ -27,8 +27,17 @@ def test_golden_fixtures_exist_and_contain_expected_markers() -> None:
         path = FIXTURES_DIR / rel_path
         assert path.is_file(), f"Missing fixture: {rel_path}"
         content = path.read_text(encoding="utf-8")
-        assert "C:\\Users\\" not in content, f"Personal path leaked into {rel_path}"
-        assert "C:\\\\Users\\\\" not in content, f"Escaped personal path leaked into {rel_path}"
-        assert "C:/Users/" not in content, f"POSIX personal path leaked into {rel_path}"
         for marker in markers:
             assert marker in content, f"Expected marker {marker!r} missing from {rel_path}"
+
+
+def test_no_personal_paths_leaked_in_any_fixture() -> None:
+    """Scan EVERY fixture file under tests/fixtures/ for personal user paths."""
+    all_files = sorted(p for p in FIXTURES_DIR.rglob("*") if p.is_file())
+    assert len(all_files) >= 20
+    for path in all_files:
+        rel = path.relative_to(FIXTURES_DIR)
+        content = path.read_text(encoding="utf-8", errors="replace")
+        assert "C:\\Users\\" not in content, f"Personal path leaked into {rel}"
+        assert "C:\\\\Users\\\\" not in content, f"Escaped personal path leaked into {rel}"
+        assert "C:/Users/" not in content, f"POSIX personal path leaked into {rel}"
