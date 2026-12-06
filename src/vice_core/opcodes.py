@@ -1239,6 +1239,7 @@ def explain_opcode(
     *,
     arch: str = "auto",
     compiler_id: str | None = None,
+    target: str | None = None,
 ) -> OpcodeInfo | None:
     """Look up an offline explanation for an instruction mnemonic or full assembly line."""
     token = mnemonic_or_line.strip()
@@ -1249,6 +1250,16 @@ def explain_opcode(
         token = extracted
 
     effective_arch = arch.strip().lower()
+    if effective_arch == "auto" and target:
+        tgt = target.strip().lower()
+        if tgt.startswith(("aarch64", "arm64")):
+            effective_arch = "arm64"
+        elif tgt.startswith("wasm"):
+            effective_arch = "wasm"
+        elif tgt.startswith("cpython"):
+            effective_arch = "python"
+        elif tgt == "jvm":
+            effective_arch = "jvm"
     if effective_arch == "auto" and compiler_id:
         cid = compiler_id.strip().lower()
         if cid in ("python-dis", "python", "py", "dis"):

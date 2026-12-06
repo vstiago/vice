@@ -258,6 +258,8 @@ class RpcServer:
                     "platform": sys.platform,
                     "compilers": [c.to_dict() for c in self._registry.list_compilers()],
                     "demanglers": get_default_demangler().available_tools,
+                    "plugin_errors": [e.to_dict() for e in self._registry.plugin_errors],
+                    "config_errors": list(self._registry.config_errors),
                 },
             )
             return True
@@ -329,7 +331,9 @@ class RpcServer:
             arch = str(params_raw.get("arch", "auto"))
             comp_id_raw = params_raw.get("compiler_id")
             comp_id = comp_id_raw if isinstance(comp_id_raw, str) else None
-            info = explain_opcode(raw_query, arch=arch, compiler_id=comp_id)
+            target_raw = params_raw.get("target")
+            target = target_raw if isinstance(target_raw, str) else None
+            info = explain_opcode(raw_query, arch=arch, compiler_id=comp_id, target=target)
             if info is None:
                 self._send_result(out, req_id, {"found": False, "query": raw_query})
             else:

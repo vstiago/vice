@@ -12,6 +12,7 @@ from typing import cast
 from vice_core import __version__
 from vice_core.compile_db import split_command_line
 from vice_core.config import WorkspaceTrustStore
+from vice_core.demangle import get_default_demangler
 from vice_core.mcp_server import McpServer
 from vice_core.opcodes import explain_opcode
 from vice_core.registry import CompilerRegistry, compile_source
@@ -83,7 +84,12 @@ def _cmd_list_compilers(args: argparse.Namespace) -> int:
     reg = CompilerRegistry()
     compilers = reg.list_compilers()
     if args.format == "json":
-        payload = {"compilers": [c.to_dict() for c in compilers]}
+        payload = {
+            "compilers": [c.to_dict() for c in compilers],
+            "demanglers": get_default_demangler().available_tools,
+            "plugin_errors": [e.to_dict() for e in reg.plugin_errors],
+            "config_errors": list(reg.config_errors),
+        }
         indent = 2 if args.pretty else None
         sys.stdout.write(json.dumps(payload, ensure_ascii=False, indent=indent) + "\n")
         return 0

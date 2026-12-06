@@ -469,3 +469,75 @@ qall!
     counts = result["counts"]
     assert isinstance(counts, dict) and len(counts) >= 2
     assert int(str(result["jumped_line"])) > 1
+
+
+@pytest.mark.parametrize("editor", ["nvim", "vim"])
+def test_headless_editor_m7_stability_and_polish(
+    editor: str,
+    tmp_path: Path,
+) -> None:
+    """Verify M7 fixes: numeric pane sort, function-only folding, background refresh, health demanglers & Visual context map."""
+    out_json = tmp_path / f"{editor}_m7.json"
+    script_path = tmp_path / f"run_m7_{editor}.vim"
+    script_path.write_text(
+        r"""
+set nocompatible
+set nomore
+let &runtimepath = $VICE_TEST_REPO . ',' . &runtimepath
+let g:vice_python_cmd = $VICE_TEST_PYTHON
+
+runtime plugin/vice.vim
+
+" 1. Numeric pane sort (pane_10 must come AFTER pane_9)
+let s:sorted = vice#view#sorted_pane_ids({'pane_10': {}, 'pane_9': {}, 'pane_2': {}})
+
+" 2. Function-only foldexpr (ignores .LBB0_1:, folds top-level functions & LLVM IR define)
+enew!
+call setline(1, ['square(int):', '  mov eax, ecx', '.LBB0_1:', '  ret', 'define i32 @f() {'])
+let s:folds = [
+      \ vice#view#foldexpr(1),
+      \ vice#view#foldexpr(2),
+      \ vice#view#foldexpr(3),
+      \ vice#view#foldexpr(4),
+      \ vice#view#foldexpr(5),
+      \ ]
+
+" 3. OptionSet background actually updates ViceLine1 highlight (doautocmd simulates post-VimEnter)
+set background=dark
+doautocmd OptionSet background
+let s:dark_bg = synIDattr(hlID('ViceLine1'), 'bg#', 'gui')
+set background=light
+doautocmd OptionSet background
+let s:light_bg = synIDattr(hlID('ViceLine1'), 'bg#', 'gui')
+
+" 4. Health check includes demanglers dict
+let s:health = vice#bootstrap#collect_health()
+let s:has_demanglers = type(get(s:health, 'demanglers', v:null)) == v:t_dict ? 1 : 0
+
+" 5. Neovim setup({ keymaps = { context = ... } }) maps both Normal and Visual modes
+let s:xmap_ok = 1
+if has('nvim')
+  lua require('vice').setup({ keymaps = { context = '<leader>vx' } })
+  let s:xmap_ok = !empty(maparg('<leader>vx', 'x')) && !empty(maparg('<leader>vx', 'n')) ? 1 : 0
+endif
+
+call writefile([json_encode({
+      \ 'sorted': s:sorted,
+      \ 'folds': s:folds,
+      \ 'dark_bg': s:dark_bg,
+      \ 'light_bg': s:light_bg,
+      \ 'has_demanglers': s:has_demanglers,
+      \ 'xmap_ok': s:xmap_ok,
+      \ })], $VICE_TEST_OUT)
+qall!
+""",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+    result = _run_editor_script(editor, script_path, out_json, source_file=SAMPLE_PY)
+    assert result["sorted"] == ["pane_2", "pane_9", "pane_10"]
+    assert result["folds"] == [">1", "=", "=", "=", ">1"]
+    assert result["dark_bg"] != result["light_bg"]
+    assert result["has_demanglers"] == 1
+    assert result["xmap_ok"] == 1

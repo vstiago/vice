@@ -67,9 +67,10 @@ TOOLS_SPEC: tuple[dict[str, Any], ...] = (
     {
         "name": "compile_code",
         "description": (
-            "Compile source code locally with vice-core (C, C++, LLVM IR, Rust, MSVC, Zig, Go, "
-            "objdump, or user-configured compilers) and return normalized Schema v1 assembly/IR, "
-            "source-to-assembly line mappings, and structured diagnostics."
+            "Compile source code locally with vice-core (C, C++, LLVM IR, LLVM-MCA, WebAssembly, "
+            "Python bytecode/AST, Java bytecode, Rust, MSVC, Zig, Go, objdump, or user-configured "
+            "compilers) and return normalized Schema v1 output, source-to-output line mappings, "
+            "and structured diagnostics."
         ),
         "inputSchema": {
             "type": "object",
@@ -81,12 +82,15 @@ TOOLS_SPEC: tuple[dict[str, Any], ...] = (
                 },
                 "filetype": {
                     "type": "string",
-                    "description": "Optional language/filetype hint (e.g. c, cpp, rust, go, zig)",
+                    "description": "Optional language/filetype hint (e.g. c, cpp, python, java, rust, go, zig)",
                 },
                 "compiler_id": {
                     "type": "string",
                     "default": "auto",
-                    "description": "Compiler ID (e.g. auto, clang, gcc, llvm-ir, objdump, rustc, msvc, zig, go)",
+                    "description": (
+                        "Compiler ID (e.g. auto, clang, gcc, llvm-ir, llvm-mca, objdump, wasm, "
+                        "python-dis, python-ast, java, rustc, msvc, zig, go)"
+                    ),
                 },
                 "extra_args": {
                     "type": "array",

@@ -104,7 +104,8 @@ your `vimrc` or `init.lua`:
     nmap <leader>vc <Plug>(ViceClose)
     nmap <leader>vh <Plug>(ViceToggleHighlight)
     nmap <leader>vl <Plug>(ViceCompilers)
-    nmap <leader>vx <Plug>(ViceCheckHealth)
+    nmap <leader>vx <Plug>(ViceContext)
+    xmap <leader>vx <Plug>(ViceContext)
 
 Available `<Plug>` targets:
     <Plug>(ViceOpen)
