@@ -13,6 +13,7 @@ from vice_core import __version__
 from vice_core.compile_db import split_command_line
 from vice_core.config import WorkspaceTrustStore
 from vice_core.mcp_server import McpServer
+from vice_core.opcodes import explain_opcode
 from vice_core.registry import CompilerRegistry, compile_source
 from vice_core.rpc import RpcServer
 from vice_core.schema import CompilationResult, CompileRequest, SyntaxFlavor
@@ -134,6 +135,23 @@ def _cmd_mcp(_args: argparse.Namespace) -> int:
     return McpServer().serve_stdio()
 
 
+def _cmd_explain(args: argparse.Namespace) -> int:
+    info = explain_opcode(args.mnemonic, arch=args.arch, compiler_id=args.compiler)
+    if info is None:
+        if args.format == "json":
+            sys.stdout.write(json.dumps({"found": False, "query": args.mnemonic}) + "\n")
+        else:
+            print(f"vice explain: unknown opcode: {args.mnemonic!r}", file=sys.stderr)
+        return 1
+    if args.format == "json":
+        indent = 2 if args.pretty else None
+        payload = {"found": True, **info.to_dict(), "lines": info.format_lines()}
+        sys.stdout.write(json.dumps(payload, ensure_ascii=False, indent=indent) + "\n")
+    else:
+        sys.stdout.write("\n".join(info.format_lines()) + "\n")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="vice",
@@ -196,6 +214,21 @@ def build_parser() -> argparse.ArgumentParser:
         "mcp", help="Run Model Context Protocol (MCP) stdio server for AI agents"
     )
     p_mcp.set_defaults(handler=_cmd_mcp)
+
+    p_explain = sub.add_parser(
+        "explain", help="Explain an x86-64, ARM64, Python, JVM, or WebAssembly opcode offline"
+    )
+    p_explain.add_argument("mnemonic", help="Opcode mnemonic or full assembly line")
+    p_explain.add_argument(
+        "--arch",
+        default="auto",
+        choices=("auto", "x86-64", "arm64", "python", "jvm", "wasm"),
+        help="Target ISA/runtime hint (default: auto)",
+    )
+    p_explain.add_argument("--compiler", default=None, help="Optional vice compiler ID hint")
+    p_explain.add_argument("--format", choices=("text", "json"), default="text")
+    p_explain.add_argument("--pretty", action="store_true")
+    p_explain.set_defaults(handler=_cmd_explain)
 
     return parser
 

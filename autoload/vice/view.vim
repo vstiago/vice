@@ -261,3 +261,111 @@ function! s:on_diff_response(left_bufnr, right_bufnr, err, res) abort
   call vice#compat#apply_diff_cues(a:left_bufnr, get(a:res, 'left_cues', {}))
   call vice#compat#apply_diff_cues(a:right_bufnr, get(a:res, 'right_cues', {}))
 endfunction
+
+function! vice#view#foldexpr(lnum) abort
+  let l:line = getline(a:lnum)
+  if l:line =~# '^[^ \t].*:\s*$'
+    return '>1'
+  endif
+  return '='
+endfunction
+
+function! vice#view#explain_opcode(query) abort
+  if !vice#rpc#ensure_started()
+    return 0
+  endif
+  let l:cur_buf = bufnr('%')
+  let l:pane = vice#core#get_pane_for_buf(l:cur_buf)
+  let l:comp_id = empty(l:pane) ? '' : get(l:pane, 'compiler_id', '')
+  if !empty(l:pane) && type(l:pane.last_result) == v:t_dict
+    let l:comp_info = get(l:pane.last_result, 'compiler', {})
+    if type(l:comp_info) == v:t_dict && !empty(get(l:comp_info, 'id', ''))
+      let l:comp_id = l:comp_info.id
+    endif
+  endif
+
+  let l:text = empty(a:query) ? getline('.') : a:query
+  if empty(trim(l:text))
+    call vice#compat#notify('No opcode on current line.', 'warn')
+    return 0
+  endif
+
+  let l:params = {'line': l:text}
+  if !empty(l:comp_id)
+    let l:params.compiler_id = l:comp_id
+  endif
+  return vice#rpc#request('explain_opcode', l:params, function('s:on_explain_response'))
+endfunction
+
+function! s:on_explain_response(err, res) abort
+  if type(a:err) == v:t_dict
+    call vice#compat#notify('Explain failed: ' . get(a:err, 'message', ''), 'error')
+    return
+  endif
+  if type(a:res) != v:t_dict || !get(a:res, 'found', 0)
+    let l:q = type(a:res) == v:t_dict ? get(a:res, 'query', '') : ''
+    let g:vice_last_hover_lines = []
+    call vice#compat#notify('No offline reference entry for: ' . trim(l:q), 'info')
+    return
+  endif
+  let l:lines = get(a:res, 'lines', [])
+  call vice#compat#show_hover(l:lines)
+endfunction
+
+function! s:extract_jump_target(line_text, cword) abort
+  " Prefer explicit local/synthetic labels on the line (.LBB0_1, .L3, $LN4@foo)
+  let l:m = matchstr(a:line_text, '\(\.L[A-Za-z0-9_.$]\+\|\$LN\d\+@[A-Za-z0-9_?@]\+\)')
+  if !empty(l:m)
+    return l:m
+  endif
+  " Check word under cursor if non-empty
+  if !empty(a:cword) && a:cword !~# '^\d\+$'
+    return a:cword
+  endif
+  " Fallback: last operand token on branch/call lines (e.g. `call square`, `jmp L1`)
+  let l:tokens = split(a:line_text)
+  if len(l:tokens) >= 2
+    return substitute(l:tokens[-1], '[,;:()<>]\+$', '', '')
+  endif
+  return ''
+endfunction
+
+function! vice#view#jump_to_label() abort
+  let l:cur_buf = bufnr('%')
+  let l:line_text = getline('.')
+  let l:cword = expand('<cWORD>')
+  let l:cword = substitute(l:cword, '^[,;:(<"]\+\|[,;:)>"]\+$', '', 'g')
+  let l:target = s:extract_jump_target(l:line_text, l:cword)
+  if empty(l:target)
+    call vice#compat#notify('No jump target under cursor.', 'info')
+    return 0
+  endif
+
+  let l:all_lines = getbufline(l:cur_buf, 1, '$')
+  let l:exact_lnum = 0
+  let l:fuzzy_lnum = 0
+  let l:cur_lnum = line('.')
+  let l:idx = 1
+  while l:idx <= len(l:all_lines)
+    if l:idx != l:cur_lnum
+      let l:ln = l:all_lines[l:idx - 1]
+      if l:ln =~# '^' . escape(l:target, '\.^$*~[]') . ':\s*$'
+        let l:exact_lnum = l:idx
+        break
+      elseif l:fuzzy_lnum == 0 && l:ln =~# '^[^ \t].*' . escape(l:target, '\.^$*~[]') . '.*:\s*$'
+        let l:fuzzy_lnum = l:idx
+      endif
+    endif
+    let l:idx += 1
+  endwhile
+
+  let l:dest = l:exact_lnum > 0 ? l:exact_lnum : l:fuzzy_lnum
+  if l:dest <= 0
+    call vice#compat#notify('Label not found in pane: ' . l:target, 'info')
+    return 0
+  endif
+  normal! m'
+  call cursor(l:dest, 1)
+  normal! zz
+  return l:dest
+endfunction
