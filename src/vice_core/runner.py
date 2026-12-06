@@ -119,12 +119,15 @@ def run_command_spec(
     *,
     timeout_ms: int = 10_000,
     max_output_bytes: int = 4 * 1024 * 1024,
+    max_stderr_bytes: int | None = None,
     cancel_event: threading.Event | None = None,
     on_process_start: Callable[[subprocess.Popen[bytes]], None] | None = None,
 ) -> RunResult:
     """Execute ``spec`` safely without a shell and return capped UTF-8 output."""
     start = time.monotonic()
-    stderr_cap = min(max_output_bytes, 1024 * 1024)
+    stderr_cap = (
+        max_stderr_bytes if max_stderr_bytes is not None else min(max_output_bytes, 1024 * 1024)
+    )
 
     with tempfile.TemporaryDirectory(prefix="vice_", ignore_cleanup_errors=True) as tmp_dir_str:
         tmp_dir = Path(tmp_dir_str)
@@ -246,7 +249,9 @@ def run_command_spec(
                 with contextlib.suppress(OSError):
                     pipe.close()
 
-        truncated = bool(stdout_state["truncated"])
+        truncated = bool(stdout_state["truncated"]) or (
+            max_stderr_bytes is not None and bool(stderr_state["truncated"])
+        )
         if spec.output_mode == "file" and output_file is not None and output_file.is_file():
             with output_file.open("rb") as fh:
                 raw_out = fh.read(max_output_bytes + 1)

@@ -1,0 +1,50 @@
+; *** IR Dump After MemProfRemoveInfo on [module] ***
+; ModuleID = 'math_cpp.cpp'
+source_filename = "math_cpp.cpp"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-unknown-linux-gnu"
+; Function Attrs: mustprogress nounwind uwtable
+define dso_local noundef i32 @_ZN9vice_demo6squareEi(i32 noundef %0) #0 {
+  %2 = alloca i32, align 4
+  store i32 %0, ptr %2, align 4
+  %3 = load i32, ptr %2, align 4
+  %4 = load i32, ptr %2, align 4
+  %5 = mul nsw i32 %3, %4
+  ret i32 %5
+}
+attributes #0 = { mustprogress nounwind uwtable }
+!llvm.module.flags = !{!0}
+!0 = !{i32 1, !"wchar_size", i32 4}
+; *** IR Dump After Annotation2MetadataPass on [module] ***
+; ModuleID = 'math_cpp.cpp'
+source_filename = "math_cpp.cpp"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-unknown-linux-gnu"
+; Function Attrs: mustprogress nounwind uwtable
+define dso_local noundef i32 @_ZN9vice_demo6squareEi(i32 noundef %0) #0 {
+  %2 = alloca i32, align 4
+  store i32 %0, ptr %2, align 4
+  %3 = load i32, ptr %2, align 4
+  %4 = load i32, ptr %2, align 4
+  %5 = mul nsw i32 %3, %4
+  ret i32 %5
+}
+attributes #0 = { mustprogress nounwind uwtable }
+; *** IR Dump After SROAPass on _ZN9vice_demo6squareEi ***
+; ModuleID = 'math_cpp.cpp'
+define dso_local noundef i32 @_ZN9vice_demo6squareEi(i32 noundef %0) #0 {
+  %2 = mul nsw i32 %0, %0
+  ret i32 %2
+}
+; *** IR Dump After InstCombinePass on _ZN9vice_demo6squareEi ***
+; ModuleID = 'math_cpp.cpp'
+define dso_local noundef i32 @_ZN9vice_demo6squareEi(i32 noundef %0) #0 {
+  %2 = mul nsw i32 %0, %0
+  ret i32 %2
+}
+; *** IR Dump After SimplifyCFGPass on _ZN9vice_demo6squareEi ***
+; ModuleID = 'math_cpp.cpp'
+define dso_local noundef i32 @_ZN9vice_demo6squareEi(i32 noundef %0) local_unnamed_addr #0 {
+  %2 = mul nsw i32 %0, %0
+  ret i32 %2
+}
