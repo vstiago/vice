@@ -12,6 +12,7 @@ local OPTION_MAP = {
   diff_cues = "vice_diff_cues",
   folding = "vice_folding",
   show_metrics = "vice_show_metrics",
+  reg_highlight = "vice_reg_highlight",
   sync_cursor = "vice_sync_cursor",
   python_cmd = "vice_python_cmd",
   prefer_bundled_core = "vice_prefer_bundled_core",
@@ -23,6 +24,7 @@ local BOOL_KEYS = {
   diff_cues = true,
   folding = true,
   show_metrics = true,
+  reg_highlight = true,
   sync_cursor = true,
   prefer_bundled_core = true,
 }
@@ -55,6 +57,7 @@ function M.setup(opts)
       toggle_syntax = "<Plug>(ViceToggleSyntax)",
       toggle_demangle = "<Plug>(ViceToggleDemangle)",
       toggle_metrics = "<Plug>(ViceToggleMetrics)",
+      toggle_reg_highlight = "<Plug>(ViceToggleRegHighlight)",
       remarks = "<Plug>(ViceRemarks)",
       explain = "<Plug>(ViceExplain)",
       snapshot = "<Plug>(ViceSnapshot)",
@@ -102,6 +105,10 @@ end
 
 function M.toggle_metrics()
   return vim.fn["vice#view#toggle_metrics"]()
+end
+
+function M.toggle_reg_highlight()
+  return vim.fn["vice#view#toggle_reg_highlight"]()
 end
 
 function M.toggle_remarks(pattern)

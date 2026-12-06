@@ -6,7 +6,9 @@ let s:nvim_hl_ns = has('nvim') ? nvim_create_namespace('vice_highlights') : 0
 let s:nvim_stale_ns = has('nvim') ? nvim_create_namespace('vice_stale') : 0
 let s:nvim_diff_ns = has('nvim') ? nvim_create_namespace('vice_diff') : 0
 let s:nvim_metrics_ns = has('nvim') ? nvim_create_namespace('vice_metrics') : 0
+let s:nvim_reg_ns = has('nvim') ? nvim_create_namespace('vice_reg_hl') : 0
 let s:nvim_diag_ns = has('nvim') ? nvim_create_namespace('vice_diagnostics') : 0
+let s:vim_reg_matches = {}
 let s:signs_defined = 0
 let s:metric_prop_defined = 0
 
@@ -52,6 +54,7 @@ function! vice#compat#define_default_highlights(...) abort
     execute l:hi . ' ViceLine15 ctermbg=194 guibg=#e0f2f1'
     execute l:hi . ' ViceLine16 ctermbg=225 guibg=#f3e5f5'
     execute l:hi . ' ViceStale  ctermfg=244 guifg=#8a8a8a'
+    execute l:hi . ' ViceRegHighlight ctermbg=229 guibg=#fff3b0 cterm=underline gui=underline'
     execute l:hilink . ' ViceDiffAdd DiffAdd'
     execute l:hilink . ' ViceDiffDelete DiffDelete'
     execute l:hilink . ' ViceDiffChange DiffChange'
@@ -74,6 +77,7 @@ function! vice#compat#define_default_highlights(...) abort
     execute l:hi . ' ViceLine15 ctermbg=23  guibg=#17332f'
     execute l:hi . ' ViceLine16 ctermbg=53  guibg=#2e1e36'
     execute l:hi . ' ViceStale  ctermfg=242 guifg=#6e7681'
+    execute l:hi . ' ViceRegHighlight ctermbg=60 guibg=#3a3f58 cterm=underline gui=underline'
     execute l:hilink . ' ViceDiffAdd DiffAdd'
     execute l:hilink . ' ViceDiffDelete DiffDelete'
     execute l:hilink . ' ViceDiffChange DiffChange'
@@ -368,6 +372,82 @@ function! vice#compat#clear_metrics(bufnr) abort
   elseif has('textprop') && exists('*prop_remove') && s:metric_prop_defined
     silent! call prop_remove({'type': 'ViceMetricProp', 'bufnr': a:bufnr, 'all': 1})
   endif
+endfunction
+
+function! vice#compat#clear_reg_highlights(bufnr) abort
+  if !bufexists(a:bufnr)
+    return
+  endif
+  if has('nvim')
+    call nvim_buf_clear_namespace(a:bufnr, s:nvim_reg_ns, 0, -1)
+    return
+  endif
+  for l:winid in win_findbuf(a:bufnr)
+    let l:wkey = string(l:winid)
+    for l:mid in get(s:vim_reg_matches, l:wkey, [])
+      silent! call matchdelete(l:mid, l:winid)
+    endfor
+    if has_key(s:vim_reg_matches, l:wkey)
+      call remove(s:vim_reg_matches, l:wkey)
+    endif
+  endfor
+endfunction
+
+function! vice#compat#set_reg_highlights(bufnr, spans) abort
+  if !bufexists(a:bufnr)
+    return 0
+  endif
+  call vice#compat#clear_reg_highlights(a:bufnr)
+  if empty(a:spans)
+    return 0
+  endif
+
+  if has('nvim')
+    let l:max_ln = nvim_buf_line_count(a:bufnr)
+    let l:applied = 0
+    for l:sp in a:spans
+      let l:ln = l:sp[0]
+      let l:col0 = l:sp[1] - 1
+      let l:len = l:sp[2]
+      if l:ln < 1 || l:ln > l:max_ln || l:col0 < 0 || l:len < 1
+        continue
+      endif
+      call nvim_buf_set_extmark(a:bufnr, s:nvim_reg_ns, l:ln - 1, l:col0, {
+            \ 'end_row': l:ln - 1,
+            \ 'end_col': l:col0 + l:len,
+            \ 'hl_group': 'ViceRegHighlight',
+            \ 'priority': 30,
+            \ })
+      let l:applied += 1
+    endfor
+    return l:applied
+  endif
+
+  let l:wins = win_findbuf(a:bufnr)
+  if empty(l:wins)
+    return 0
+  endif
+  let l:applied = 0
+  for l:winid in l:wins
+    let l:wkey = string(l:winid)
+    let l:ids = []
+    let l:i = 0
+    while l:i < len(a:spans)
+      let l:chunk = a:spans[l:i : l:i + 7]
+      let l:mid = matchaddpos('ViceRegHighlight', l:chunk, 30, -1, {'window': l:winid})
+      if l:mid > 0
+        call add(l:ids, l:mid)
+        if l:winid == l:wins[0]
+          let l:applied += len(l:chunk)
+        endif
+      endif
+      let l:i += 8
+    endwhile
+    if !empty(l:ids)
+      let s:vim_reg_matches[l:wkey] = l:ids
+    endif
+  endfor
+  return l:applied
 endfunction
 
 function! vice#compat#set_metrics(bufnr, counts) abort
