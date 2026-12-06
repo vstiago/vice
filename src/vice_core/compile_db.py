@@ -15,11 +15,35 @@ from __future__ import annotations
 import json
 import shlex
 import sys
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from vice_core.config import WorkspaceTrustStore, canonical_key
+from vice_core.config import WorkspaceTrustStore, bytes_sha256, canonical_key
+
+MAX_RSP_BYTES: int = 1 * 1024 * 1024
+MAX_DB_CACHE_ENTRIES: int = 64
+
+# Flags that take a separate argument whose value must NOT be mistaken for a source file.
+_KEEP_FLAGS_WITH_ARG: frozenset[str] = frozenset(
+    {
+        "-I",
+        "-isystem",
+        "-iquote",
+        "-include",
+        "-imacros",
+        "-D",
+        "-U",
+        "-x",
+        "-target",
+        "-arch",
+        "-sysroot",
+        "--sysroot",
+        "-isysroot",
+        "-F",
+    }
+)
 
 # Flags taking a single separate argument that must be removed for assembly output.
 _FLAGS_WITH_ARG: frozenset[str] = frozenset(
@@ -56,7 +80,6 @@ _STANDALONE_STRIP_FLAGS: frozenset[str] = frozenset(
 
 # Prefixes for attached-value flags to strip.
 _STRIP_PREFIXES: tuple[str, ...] = (
-    "-o",
     "-flto=",
     "-Werror=",
     "-save-temps=",
@@ -78,16 +101,18 @@ class CompileDbMatch:
 
 @dataclass
 class _CachedDb:
-    mtime_ns: int
+    content_hash: str
     entries_by_file: dict[str, dict[str, Any]]
 
 
 _DB_CACHE: dict[str, _CachedDb] = {}
+_DB_CACHE_LOCK = threading.Lock()
 
 
 def clear_compile_db_cache() -> None:
     """Clear the in-memory ``compile_commands.json`` cache (useful for tests)."""
-    _DB_CACHE.clear()
+    with _DB_CACHE_LOCK:
+        _DB_CACHE.clear()
 
 
 def _split_windows_command_line(cmd: str) -> list[str]:
@@ -148,15 +173,35 @@ def split_command_line(cmd: str, *, is_windows: bool | None = None) -> list[str]
     return shlex.split(cmd, posix=True)
 
 
+def _is_within_any_root(candidate: Path, roots: tuple[Path, ...]) -> bool:
+    try:
+        resolved = candidate.resolve()
+    except OSError:
+        return False
+    for root in roots:
+        try:
+            resolved.relative_to(root.resolve())
+            return True
+        except ValueError:
+            continue
+        except OSError:
+            continue
+    return False
+
+
 def _expand_response_files(
     tokens: list[str],
     directory: Path,
     *,
     is_windows: bool | None = None,
+    trust_store: WorkspaceTrustStore | None = None,
+    allowed_roots: tuple[Path, ...] | None = None,
+    untrusted_out: list[Path] | None = None,
     depth: int = 0,
 ) -> list[str]:
     if depth > 4:
-        return tokens
+        return [tok for tok in tokens if not (tok.startswith("@") and len(tok) > 1)]
+    roots = allowed_roots if allowed_roots is not None else (directory,)
     expanded: list[str] = []
     for tok in tokens:
         if tok.startswith("@") and len(tok) > 1:
@@ -164,18 +209,40 @@ def _expand_response_files(
             rsp_path = Path(rsp_raw)
             if not rsp_path.is_absolute():
                 rsp_path = directory / rsp_path
-            if rsp_path.is_file():
-                content = rsp_path.read_text(encoding="utf-8", errors="replace")
-                sub_tokens = split_command_line(content, is_windows=is_windows)
-                expanded.extend(
-                    _expand_response_files(
-                        sub_tokens,
-                        directory,
-                        is_windows=is_windows,
-                        depth=depth + 1,
-                    )
-                )
+            # Security: block path traversal outside allowed project/build roots.
+            if not _is_within_any_root(rsp_path, roots):
+                if untrusted_out is not None:
+                    untrusted_out.append(rsp_path)
                 continue
+            if not rsp_path.is_file():
+                continue
+            if trust_store is not None:
+                trusted_bytes = trust_store.read_trusted_bytes(rsp_path, max_bytes=MAX_RSP_BYTES)
+                if trusted_bytes is None:
+                    if untrusted_out is not None:
+                        untrusted_out.append(rsp_path.resolve())
+                    continue
+                content = trusted_bytes.decode("utf-8", errors="replace")
+            else:
+                try:
+                    if rsp_path.stat().st_size > MAX_RSP_BYTES:
+                        continue
+                    content = rsp_path.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    continue
+            sub_tokens = split_command_line(content, is_windows=is_windows)
+            expanded.extend(
+                _expand_response_files(
+                    sub_tokens,
+                    directory,
+                    is_windows=is_windows,
+                    trust_store=trust_store,
+                    allowed_roots=roots,
+                    untrusted_out=untrusted_out,
+                    depth=depth + 1,
+                )
+            )
+            continue
         expanded.append(tok)
     return expanded
 
@@ -197,13 +264,23 @@ def sanitize_compile_db_args(
     source_file: str,
     directory: Path,
     is_windows: bool | None = None,
+    trust_store: WorkspaceTrustStore | None = None,
+    allowed_roots: tuple[Path, ...] | None = None,
+    untrusted_out: list[Path] | None = None,
 ) -> tuple[str, ...]:
     """Strip compiler executable, input file, and incompatible build flags."""
     if not raw_args:
         return ()
 
     # Drop argv[0] (the compiler executable itself).
-    tokens = _expand_response_files(raw_args[1:], directory, is_windows=is_windows)
+    tokens = _expand_response_files(
+        raw_args[1:],
+        directory,
+        is_windows=is_windows,
+        trust_store=trust_store,
+        allowed_roots=allowed_roots,
+        untrusted_out=untrusted_out,
+    )
     target_norm = _norm_compare(source_file, directory)
     target_name = Path(source_file).name.lower()
 
@@ -217,12 +294,20 @@ def sanitize_compile_db_args(
             idx += 2
             continue
 
+        if tok in _KEEP_FLAGS_WITH_ARG and idx + 1 < n:
+            sanitized.append(tok)
+            sanitized.append(tokens[idx + 1])
+            idx += 2
+            continue
+
         if tok in _STANDALONE_STRIP_FLAGS:
             idx += 1
             continue
 
-        # Handle attached forms like -ofoo.o or -flto=thin, being careful not to strip -O2!
-        if any(tok.startswith(prefix) and len(tok) > len(prefix) for prefix in _STRIP_PREFIXES):
+        # Handle attached forms like -ofoo.o or -flto=thin without stripping -O2 or -objc*.
+        if (tok.startswith("-o") and len(tok) > 2 and not tok.startswith("-obj")) or any(
+            tok.startswith(prefix) and len(tok) > len(prefix) for prefix in _STRIP_PREFIXES
+        ):
             idx += 1
             continue
 
@@ -252,14 +337,15 @@ def find_compile_commands(start_path: Path) -> Path | None:
     return None
 
 
-def _load_cached_db(db_path: Path) -> dict[str, dict[str, Any]]:
+def _load_cached_db(db_path: Path, trusted_bytes: bytes) -> dict[str, dict[str, Any]]:
     key = canonical_key(db_path)
-    mtime_ns = db_path.stat().st_mtime_ns
-    cached = _DB_CACHE.get(key)
-    if cached is not None and cached.mtime_ns == mtime_ns:
-        return cached.entries_by_file
+    content_hash = bytes_sha256(trusted_bytes)
+    with _DB_CACHE_LOCK:
+        cached = _DB_CACHE.get(key)
+        if cached is not None and cached.content_hash == content_hash:
+            return cached.entries_by_file
 
-    raw = json.loads(db_path.read_text(encoding="utf-8"))
+    raw = json.loads(trusted_bytes.decode("utf-8"))
     if not isinstance(raw, list):
         raise ValueError("compile_commands.json root must be a JSON array")
 
@@ -274,7 +360,10 @@ def _load_cached_db(db_path: Path) -> dict[str, dict[str, Any]]:
         norm_key = _norm_compare(file_val, Path(dir_val))
         index[norm_key] = entry
 
-    _DB_CACHE[key] = _CachedDb(mtime_ns=mtime_ns, entries_by_file=index)
+    with _DB_CACHE_LOCK:
+        if len(_DB_CACHE) >= MAX_DB_CACHE_ENTRIES:
+            _DB_CACHE.clear()
+        _DB_CACHE[key] = _CachedDb(content_hash=content_hash, entries_by_file=index)
     return index
 
 
@@ -286,17 +375,19 @@ def lookup_compile_flags(
 ) -> tuple[CompileDbMatch | None, Path | None]:
     """Look up sanitized flags for ``source_path`` from a TRUSTED ``compile_commands.json``.
 
-    Returns ``(match, untrusted_db_path)``.
+    Returns ``(match, untrusted_path)``. Any referenced ``@file.rsp`` response
+    files must also reside inside the project/build directory and be trusted.
     """
     resolved_db = db_path or find_compile_commands(source_path)
     if resolved_db is None or not resolved_db.is_file():
         return None, None
 
     store = trust_store or WorkspaceTrustStore()
-    if not store.is_trusted(resolved_db):
-        return None, resolved_db
+    trusted_bytes = store.read_trusted_bytes(resolved_db)
+    if trusted_bytes is None:
+        return None, resolved_db.resolve()
 
-    entries = _load_cached_db(resolved_db)
+    entries = _load_cached_db(resolved_db, trusted_bytes)
     lookup_key = _norm_compare(str(source_path), source_path.parent)
     entry = entries.get(lookup_key)
     if entry is None:
@@ -310,11 +401,17 @@ def lookup_compile_flags(
     else:
         return None, None
 
+    untrusted_rsps: list[Path] = []
     sanitized = sanitize_compile_db_args(
         raw_args,
         source_file=str(entry["file"]),
         directory=directory,
+        trust_store=store,
+        allowed_roots=(directory, resolved_db.parent),
+        untrusted_out=untrusted_rsps,
     )
+    if untrusted_rsps:
+        return None, untrusted_rsps[0]
     return (
         CompileDbMatch(
             directory=str(directory),

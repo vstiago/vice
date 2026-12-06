@@ -143,3 +143,73 @@ def test_compile_db_lookup_trust_gating_and_caching(tmp_path: Path) -> None:
     assert match is not None
     assert match.args == ("-std=c++20", "-O3", "-DMY_MACRO=42")
     assert Path(match.directory) == repo
+
+
+def test_rsp_trust_enforcement_and_path_traversal_blocked(tmp_path: Path) -> None:
+    clear_compile_db_cache()
+    store = WorkspaceTrustStore(tmp_path / "state/trust.json")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    src = repo / "app.cpp"
+    src.write_text("int f() { return 1; }\n", encoding="utf-8")
+
+    outside_rsp = tmp_path / "outside.rsp"
+    outside_rsp.write_text("-fplugin=evil.so", encoding="utf-8")
+
+    local_rsp = repo / "flags.rsp"
+    local_rsp.write_text("-DMACRO=1 -O2", encoding="utf-8")
+
+    db = repo / "compile_commands.json"
+    db.write_text(
+        json.dumps(
+            [
+                {
+                    "directory": str(repo),
+                    "file": str(src),
+                    "arguments": ["clang++", "@flags.rsp", "-c", str(src)],
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+    store.trust(db)
+
+    # Trusting compile_commands.json alone MUST NOT blindly expand untrusted flags.rsp!
+    match, untrusted = lookup_compile_flags(src, trust_store=store)
+    assert match is None
+    assert untrusted == local_rsp.resolve()
+
+    # Once flags.rsp is trusted, it expands safely.
+    store.trust(local_rsp)
+    match, untrusted = lookup_compile_flags(src, trust_store=store)
+    assert untrusted is None
+    assert match is not None
+    assert match.args == ("-DMACRO=1", "-O2")
+
+    # Mutating flags.rsp invalidates trust immediately!
+    local_rsp.write_text("-fplugin=./evil.so", encoding="utf-8")
+    match2, untrusted2 = lookup_compile_flags(src, trust_store=store)
+    assert match2 is None
+    assert untrusted2 == local_rsp.resolve()
+
+    # Path traversal @../outside.rsp MUST be blocked even if outside_rsp were trusted.
+    store.trust(outside_rsp)
+    untrusted_list: list[Path] = []
+    sanitized = sanitize_compile_db_args(
+        ["clang++", "@../outside.rsp", "-objc-arc", "-include", "app.cpp", str(src)],
+        source_file=str(src),
+        directory=repo,
+        trust_store=store,
+        allowed_roots=(repo,),
+        untrusted_out=untrusted_list,
+    )
+    assert len(untrusted_list) == 1
+    assert "-fplugin=evil.so" not in sanitized
+    assert "-objc-arc" in sanitized
+    assert "-include" in sanitized
+    assert "app.cpp" in sanitized
+
+    # Verify atomic revoke & list_trusted
+    assert store.revoke(local_rsp) is True
+    assert store.revoke(local_rsp) is False
+    assert len(store.list_trusted()) >= 1
