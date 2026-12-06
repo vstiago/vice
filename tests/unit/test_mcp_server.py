@@ -102,3 +102,79 @@ def test_mcp_stdio_compile_and_compare_live_clang(tmp_path: Path) -> None:
     assert (
         sc["semantic_diff"]["summary"]["left_total"] > sc["semantic_diff"]["summary"]["right_total"]
     )
+
+
+def test_mcp_security_guards_and_python_dos_protection() -> None:
+    srv = McpServer()
+
+    def _call(msg: dict[str, object]) -> dict[str, object]:
+        out = io.BytesIO()
+        srv.handle_line((json.dumps(msg) + "\n").encode("utf-8"), out)
+        return dict(json.loads(out.getvalue().decode("utf-8")))
+
+    # Unsupported protocolVersion falls back to MCP_PROTOCOL_VERSION
+    init_resp = _call(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {"protocolVersion": "1999-01-01"},
+        }
+    )
+    assert init_resp["result"]["protocolVersion"] == "2024-11-05"  # type: ignore[index]
+
+    # String "false" for boolean demangle must be rejected (not silently coerced to True)
+    bad_bool = _call(
+        {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {
+                "name": "compile_code",
+                "arguments": {
+                    "source_text": "x = 1\n",
+                    "compiler_id": "python-dis",
+                    "demangle": "false",
+                },
+            },
+        }
+    )
+    assert "error" in bad_bool
+    assert bad_bool["error"]["code"] == -32602  # type: ignore[index]
+
+    # Dangerous flags (-fplugin=, -o, @rsp) must be rejected by MCP
+    for bad_flag in ("-fplugin=./evil.so", "-o", "/Foevil.obj", "@evil.rsp", "-processor"):
+        blocked = _call(
+            {
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {
+                    "name": "compile_code",
+                    "arguments": {
+                        "source_text": "int f() { return 1; }\n",
+                        "compiler_id": "clang",
+                        "extra_args": [bad_flag],
+                    },
+                },
+            }
+        )
+        assert "error" in blocked, f"Expected {bad_flag!r} to be blocked"
+        assert blocked["error"]["code"] == -32602  # type: ignore[index]
+
+    # Deeply nested Python code must return compile_error cleanly (not crash server)
+    deep_expr = "(" * 2500 + "1" + ")" * 2500
+    for cid in ("python-dis", "python-ast"):
+        res = _call(
+            {
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "tools/call",
+                "params": {
+                    "name": "compile_code",
+                    "arguments": {"source_text": deep_expr, "compiler_id": cid},
+                },
+            }
+        )
+        assert "result" in res
+        assert res["result"]["isError"] is True  # type: ignore[index]

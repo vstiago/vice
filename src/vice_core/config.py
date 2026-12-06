@@ -11,10 +11,12 @@ Security boundary (non-negotiable):
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
 import sys
+import tempfile
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -83,6 +85,11 @@ def default_user_state_dir() -> Path:
     return Path.home() / ".local" / "state" / "vice"
 
 
+def bytes_sha256(data: bytes) -> str:
+    """Compute SHA-256 hex digest of an in-memory byte buffer."""
+    return hashlib.sha256(data).hexdigest()
+
+
 def file_sha256(path: Path) -> str:
     """Compute SHA-256 hex digest of a file's bytes."""
     h = hashlib.sha256()
@@ -123,20 +130,52 @@ class WorkspaceTrustStore:
 
     def _save(self, entries: dict[str, str]) -> None:
         self._path.parent.mkdir(parents=True, exist_ok=True)
-        self._path.write_text(
-            json.dumps(entries, indent=2, sort_keys=True) + "\n",
-            encoding="utf-8",
-        )
+        payload = json.dumps(entries, indent=2, sort_keys=True) + "\n"
+        tmp_path: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                dir=self._path.parent,
+                prefix=".trust_",
+                suffix=".tmp",
+                delete=False,
+            ) as fh:
+                tmp_path = Path(fh.name)
+                fh.write(payload)
+                fh.flush()
+            os.replace(tmp_path, self._path)
+        finally:
+            if tmp_path is not None and tmp_path.exists():
+                with contextlib.suppress(OSError):
+                    tmp_path.unlink()
 
-    def is_trusted(self, config_file: Path) -> bool:
-        """Return True iff ``config_file`` exists and its exact SHA-256 hash is trusted."""
+    def read_trusted_bytes(
+        self, config_file: Path, *, max_bytes: int = 8 * 1024 * 1024
+    ) -> bytes | None:
+        """Read ``config_file`` once and return its exact bytes ONLY if its SHA-256 is trusted.
+
+        Eliminates TOCTOU windows between trust verification and parsing.
+        """
         if not config_file.is_file():
-            return False
+            return None
         entries = self._load()
         expected = entries.get(canonical_key(config_file))
         if not expected:
-            return False
-        return expected == file_sha256(config_file)
+            return None
+        try:
+            if config_file.stat().st_size > max_bytes:
+                return None
+            data = config_file.read_bytes()
+        except OSError:
+            return None
+        if bytes_sha256(data) != expected:
+            return None
+        return data
+
+    def is_trusted(self, config_file: Path) -> bool:
+        """Return True iff ``config_file`` exists and its exact SHA-256 hash is trusted."""
+        return self.read_trusted_bytes(config_file) is not None
 
     def trust(self, config_file: Path) -> str:
         """Record ``config_file``'s current SHA-256 hash as trusted and return the digest."""
@@ -258,10 +297,11 @@ def load_project_config(
         return None, None
 
     store = trust_store or WorkspaceTrustStore()
-    if not store.is_trusted(cfg_path):
+    trusted_bytes = store.read_trusted_bytes(cfg_path)
+    if trusted_bytes is None:
         return None, cfg_path
 
-    raw = tomllib.loads(cfg_path.read_text(encoding="utf-8"))
+    raw = tomllib.loads(trusted_bytes.decode("utf-8"))
 
     # Hard security boundary: repository .vice.toml may NEVER define compilers or executables.
     forbidden_keys = {"compilers", "compiler_command", "executable", "command", "commands"}

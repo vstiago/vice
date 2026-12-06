@@ -27,6 +27,7 @@ from vice_core.registry import CompilerRegistry, compile_source
 from vice_core.schema import SCHEMA_VERSION, CompileRequest
 
 JSONRPC_VERSION = "2.0"
+MAX_RPC_LINE_BYTES = 16 * 1024 * 1024
 
 ERR_PARSE = -32700
 ERR_INVALID_REQUEST = -32600
@@ -191,7 +192,8 @@ class RpcServer:
                     on_process_start=job.attach_process,
                 )
                 if job.cancel_event.is_set():
-                    self._send_error(out, req_id, ERR_CANCELLED, "Compilation cancelled")
+                    if req_id is not None:
+                        self._send_error(out, req_id, ERR_CANCELLED, "Compilation cancelled")
                 else:
                     self._send_result(out, req_id, result.to_dict())
             except Exception as exc:  # pragma: no cover - defensive RPC boundary
@@ -349,9 +351,22 @@ class RpcServer:
         """Read NDJSON requests until EOF or ``shutdown``, waiting cleanly for workers."""
         try:
             while not self._shutdown.is_set():
-                raw_line = inp.readline()
+                raw_line = inp.readline(MAX_RPC_LINE_BYTES + 1)
                 if not raw_line:
                     break
+                if len(raw_line) > MAX_RPC_LINE_BYTES and not raw_line.endswith(b"\n"):
+                    # Drain remainder of oversized line cleanly.
+                    while True:
+                        chunk = inp.readline(65536)
+                        if not chunk or chunk.endswith(b"\n"):
+                            break
+                    self._send_error(
+                        out,
+                        None,
+                        ERR_INVALID_REQUEST,
+                        f"JSON-RPC request exceeds limit ({MAX_RPC_LINE_BYTES} bytes)",
+                    )
+                    continue
                 should_continue = self.handle_line(raw_line, out)
                 if not should_continue:
                     break
