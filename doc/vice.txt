@@ -26,8 +26,8 @@ engine asynchronously over binary NDJSON JSON-RPC 2.0.
         Open a synchronized scratch output pane (`vice://...`) for the
         current buffer. With no compiler (or `auto`), routes automatically by
         filetype/extension across C/C++ (`clang`/`gcc`/`msvc`), Python
-        (`python-dis`), Java (`java`), Rust (`rustc`), Go (`go`), and Zig
-        (`zig`). You may invoke `:ViceOpen` multiple times on the same buffer
+        (`python-dis`), SQL (`sqlite` VDBE), Java (`java`), Rust (`rustc`),
+        Go (`go`), and Zig (`zig`). You may invoke `:ViceOpen` multiple times on the same buffer
         (e.g., `:ViceOpen clang -O2`, `:ViceOpen llvm-mca`, or `:ViceOpen
         python-dis -O1`) to inspect or compare outputs side-by-side.
 
@@ -76,6 +76,11 @@ engine asynchronously over binary NDJSON JSON-RPC 2.0.
         cursor highlighting). Add `!` to include no-op passes that left the IR
         unchanged. Use `j`/`k`/`<CR>`, `]p`/`[p` to step passes, and `q` to
         close the explorer.
+
+:VicePreprocess [flags...]                                   *:VicePreprocess*
+        Expand C/C++ macros and `#include`s via `clang -E` (or `gcc -E`) in a
+        live synchronized pane, collapsing system headers and mapping expanded
+        lines back to your primary buffer.
 
 :ViceToggleHighlight                                    *:ViceToggleHighlight*
         Toggle source-to-assembly line highlighting for the current session.
@@ -143,6 +148,7 @@ Available `<Plug>` targets:
     <Plug>(ViceExplain)
     <Plug>(ViceSnapshot)
     <Plug>(VicePasses)
+    <Plug>(VicePreprocess)
     <Plug>(ViceCompilers)
     <Plug>(ViceCheckHealth)
     <Plug>(ViceContext)

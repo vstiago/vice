@@ -2,6 +2,30 @@
 
 All notable changes to `vice` are documented in this file.
 
+## [0.3.0] — M7 + M8 + M9 Release
+
+### Added
+
+#### Deep Codegen & Interactive Workflows (M8)
+- **Refactor Snapshots (`:ViceSnapshot[!] [label|clear]`)**: Pin any mirror pane as a baseline; live edits and flag changes show instruction-count deltas (`[snap: -4 insns]`) in the statusline and label-normalized `+`/`-`/`~` gutter diff cues against the pinned baseline.
+- **Register-Family & LLVM SSA Def-Use Highlighting (`:ViceToggleRegHighlight`)**: Moving the cursor onto any x86-64 register (`rax`/`eax`/`ax`/`al`/`ah`, `r8`..`r15*`, `xmm`/`ymm`/`zmm`), ARM64 register (`xN`/`wN`, `vN`/`qN`/`dN`/`sN`), or LLVM IR SSA value (`%val`, `%0`) highlights every occurrence in the enclosing function across both Neovim (`extmarks`) and Vim (`matchaddpos`).
+- **LLVM Optimization Pass Pipeline Explorer (`:VicePasses[!] [flags...]` & `vice passes`)**: Captures Clang `-mllvm -print-after-all -mllvm -print-module-scope`, filters no-op passes by default, strips boilerplate metadata, demangles symbols, and opens synchronized `vice://passes/list` and `vice://passes/ir` panes with per-pass `+`/`-`/`~` diffs and `]p`/`[p` stepping.
+- **Lazy-Loaded Offline Opcode Reference (`src/vice_core/data/opcodes.json`)**: Moved static opcode tables out of `opcodes.py` into packaged JSON loaded lazily on first `explain_opcode()` call and expanded coverage to 177 instructions (x86-64 SSE/AVX/FMA/SETcc, ARM64, WebAssembly).
+
+#### Real Projects, CI Codegen Regression Guard & MCP v2 (M9)
+- **CI Codegen Regression Guard (`vice diff`)**: Compares compiled output of two files with instruction, branch, call, SIMD, memory-op, and optional `llvm-mca` Block RThroughput/IPC deltas, GitHub PR Markdown tables (`--format markdown`), JSON output, and `--fail-on-regression [PCT]` CI gating.
+- **AI Performance-Tuning MCP Server v2 (`vice mcp`)**: Expanded zero-dep MCP server from 3 to 6 tools with `compare_implementations`, `analyze_performance` (`llvm-mca` + Clang `-Rpass*` remarks), and `explain_opcode`.
+- **C/C++ Live Preprocessor Expansion (`:VicePreprocess` / `preprocess`)**: Expands macros and `#include`s via `clang -E` / `gcc -E` with linemarker source mapping and system-header collapsing.
+- **Zero-Install SQLite VDBE Bytecode (`sqlite` / `sql`)**: Explains `.sql` buffers (`auto`-routed) using Python stdlib `sqlite3` `:memory:` `EXPLAIN` + `EXPLAIN QUERY PLAN` with statement-to-opcode line mappings and sandboxed DDL/read-only enforcement.
+- **Real-Project Build Helpers**: Multi-build-dir CMake discovery (`find_all_compile_commands()` supporting `build-debug/`, `build-release/`, `cmake-build-*`, `out/build/*`) and automatic Maven/Gradle Java classpath detection (`target/classes`, `build/classes/java/main`).
+
+### Fixed & Hardened (M7)
+- **Security**: Workspace-trust containment and hashing for `@file.rsp` response files, TOCTOU-free `read_trusted_bytes()`, atomic `trust.json` writes, Python parser DoS/recursion guards, 16 MiB RPC/MCP line caps, and MCP compiler-flag allowlisting.
+- **Performance**: Language-first `CompilerRegistry.resolve("auto")`, shared `process_utils.py` probe cache, skip `-dumpmachine` on `javac`, and thread-safe locks on demangler, compile-db cache, and RPC worker threads.
+- **Editor Stability & Polish**: Preserved mirror scroll/cursor viewport across live recompiles, `last_request_id` staleness check, worker exit-race & crash-backoff guards, numeric `pane_10` > `pane_9` sorting, merged multi-mirror diagnostics, upward `:ViceTrust` discovery, live `OptionSet background` highlight refresh, Visual-mode `keymaps.context`, language-aware `:ViceCompare` defaults, ARM64 `K` target routing, smarter `gd` & function-only folding, and expanded RPC health checks.
+
+---
+
 ## [0.2.0] — M4 + M5 + M6 Release
 
 ### Added

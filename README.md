@@ -33,11 +33,11 @@ Open any `.py` file and run `:ViceOpen` with zero external compiler installs —
 - **Real project & unsaved buffer support**: Pipes unsaved buffer contents via `stdin` with `-iquote <source_dir>` so relative `#include "..."` works while typing, plus trust-gated `compile_commands.json` flag loading.
 - **Cross-platform ABI & debug info**: Parses Linux ELF DWARF v4/v5 (`.file`/`.loc`), Windows Clang COFF/CodeView (`.cv_file`/`.cv_loc`, quoted MSVC labels, SEH), ARM64 (`//` comments, arch-gated `-masm=intel`), and **LLVM IR** (`!dbg`/`!DILocation`).
 - **Batched symbol demangling**: Demangles hundreds of C++ symbols in one call (in-process Windows `dbghelp.dll` for MSVC + `llvm-cxxfilt` / `c++filt`).
-- **Multi-language, bytecode & performance analysis**: Built-in adapters for **C/C++** (GCC, Clang, MSVC `cl.exe`), **LLVM IR** (`llvm-ir`), **LLVM-MCA** (`llvm-mca` cycle/IPC/resource-pressure reports), **WebAssembly** (`wasm`/`wat` via `clang --target=wasm32` + `llvm-objdump`/`wasm2wat`), **Binary Disassembly** (`objdump` / `llvm-objdump`), **Python Bytecode & AST** (`python-dis`, `python-ast`, zero external tools, never executes user code), **Java Bytecode** (`java`, `javac -g` + `javap -c -p -l` with `LineNumberTable`), **Rust** (`rustc`), **Zig** (`zig`), and **Go** (`go` Plan 9 asm). `:ViceOpen` automatically routes by filetype/extension.
+- **Multi-language, bytecode & performance analysis**: Built-in adapters for **C/C++** (GCC, Clang, MSVC `cl.exe`, and `:VicePreprocess` `-E` macro expansion), **LLVM IR** (`llvm-ir`), **LLVM-MCA** (`llvm-mca` cycle/IPC/resource-pressure reports), **WebAssembly** (`wasm`/`wat` via `clang --target=wasm32` + `llvm-objdump`/`wasm2wat`), **Binary Disassembly** (`objdump` / `llvm-objdump`), **Python Bytecode & AST** (`python-dis`, `python-ast`, zero external tools, never executes user code), **SQLite VDBE Bytecode** (`sqlite`, zero external tools via stdlib `sqlite3` `:memory:` `EXPLAIN`), **Java Bytecode** (`java`, `javac -g` + `javap -c -p -l` with automatic Maven/Gradle classpath detection), **Rust** (`rustc`), **Zig** (`zig`), and **Go** (`go` Plan 9 asm). `:ViceOpen` automatically routes by filetype/extension.
 - **Interactive assembly UX & deep codegen workflows**: Press `K` (`:ViceExplain`) on any x86-64, ARM64, Python, JVM, or WebAssembly instruction for an offline opcode explanation (lazy-loaded from packaged `data/opcodes.json`); place your cursor on any x86-64/ARM64 register or LLVM SSA `%value` to highlight all aliases and def-use occurrences in the enclosing function (`eax`↔`rax`↔`al`, `w0`↔`x0`, `%sum`); pin a baseline with `:ViceSnapshot` to watch live instruction-count deltas (`[snap: -4 insns]`) and `+`/`-`/`~` diff cues as you refactor; step through Clang/LLVM optimization passes interactively with `:VicePasses` (`vice passes`); jump to branch/call targets with `gd`/`<CR>`; fold functions with `za`/`zM`/`zR`; toggle inline instruction counts (`[3 insns]`) with `:ViceToggleMetrics`; and toggle Clang optimization remarks (`-Rpass*`) with `:ViceRemarks`.
 - **Multi-pane comparisons with semantic diff cues**: Open synchronized mirrors (`:ViceCompare clang -O0 vs clang -O3`, or `:ViceCompare clang -O2 vs llvm-ir -O1`) with color-coded source↔output highlighting, **label-normalized semantic diff signs** (`+`/`-`/`~`, ignoring synthetic `.LBB0_1` vs `.L3` label differences), bidirectional cursor sync, and dimmed `[STALE]` retention on transient syntax errors.
 - **Extensible by design**: Add any local compiler declaratively via user-owned `compilers.toml` (`gas`, `llvm-ir`, or `passthrough` parsers), or ship third-party Python adapters via the `vice.compilers` entry-point group.
-- **AI-friendly**: Export selected source + exact mapped assembly/IR + flags via `:ViceContext`, script structured Schema v1 JSON with `vice compile --format json`, or connect MCP-compatible AI agents directly via the zero-dependency **`vice mcp`** server (`compile_code`, `compare_compilers`, `list_compilers`).
+- **AI-friendly & CI-ready**: Export selected source + exact mapped assembly/IR + flags via `:ViceContext`, run CI codegen regression checks with `vice diff baseline.cpp candidate.cpp --fail-on-regression 5 --format markdown`, script structured Schema v1 JSON with `vice compile --format json`, or connect MCP-compatible AI agents directly via the zero-dependency **`vice mcp`** server (`compile_code`, `compare_compilers`, `compare_implementations`, `analyze_performance`, `explain_opcode`, `list_compilers`).
 
 ---
 
@@ -110,6 +110,7 @@ git clone https://github.com/vstiago/vice.git ~/.vim/pack/plugins/start/vice
 | `:ViceExplain [mnemonic]` (`K`) | Show offline opcode documentation (x86-64, ARM64, Python, JVM, WebAssembly) in a floating window / popup. |
 | `:ViceSnapshot[!] [label\|clear]` | Pin the current compiled output as a refactor baseline; live recompiles show instruction deltas (`[snap: -4 insns]`) and `+`/`-`/`~` gutter diff cues against the baseline. |
 | `:VicePasses[!] [flags...]` | Open the interactive LLVM optimization pass pipeline explorer (`-mllvm -print-after-all`, default `-O2`) with per-pass IR diffs; add `!` to include unchanged no-op passes. |
+| `:VicePreprocess [flags...]` | Expand C/C++ macros and `#include`s (`-E`) in a live synchronized pane with system-header collapsing. |
 | `:ViceToggleHighlight` | Toggle color-coded source↔output line highlights (light & dark theme aware). |
 | `:ViceToggleRegHighlight` | Toggle live register-family (`eax`↔`rax`, `w0`↔`x0`) and LLVM SSA (`%val`) def-use highlighting under the cursor. |
 | `:ViceToggleSyntax` | Flip active mirror(s) between Intel and AT&T syntax and recompile immediately. |
@@ -141,6 +142,9 @@ vice explain cmovg
 # Inspect LLVM optimization passes (-mllvm -print-after-all) from the CLI
 vice passes path/to/file.cpp --args "-O2"
 
+# CI codegen regression guard (Markdown PR table + non-zero exit on >5% growth)
+vice diff before.cpp after.cpp --compiler clang --args "-O2" --mca --fail-on-regression 5 --format markdown
+
 # List detected compilers and targets
 vice list-compilers
 
@@ -161,7 +165,7 @@ Point any MCP-compatible AI client (Claude Code, Cursor, Antigravity, etc.) at `
   }
 }
 ```
-Exposes `compile_code`, `compare_compilers` (with label-normalized semantic diff), and `list_compilers`.
+Exposes 6 tools: `compile_code`, `compare_compilers`, `compare_implementations`, `analyze_performance`, `explain_opcode`, and `list_compilers`.
 
 ---
 
