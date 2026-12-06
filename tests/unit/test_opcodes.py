@@ -35,10 +35,14 @@ def test_explain_opcode_across_isas_and_att_suffixes() -> None:
     assert info_cmov.mnemonic == "cmovg"
     assert info_cmov.category == "branchless"
 
-    # ARM64
+    # ARM64 (both explicit arch and target triple hint for clang on aarch64)
     info_csel = explain_opcode("csel", arch="arm64")
     assert info_csel is not None
     assert info_csel.arch == "arm64"
+    info_arm_ret = explain_opcode("  ret", compiler_id="clang", target="aarch64-linux-gnu")
+    assert info_arm_ret is not None
+    assert info_arm_ret.arch == "arm64"
+    assert "X30" in info_arm_ret.effect
     info_beq = explain_opcode("b.ne", arch="arm64")
     assert info_beq is not None
     assert "NE" in info_beq.summary

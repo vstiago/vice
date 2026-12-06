@@ -56,8 +56,12 @@ function! s:create_scratch_pane(src_winid, compiler_id, extra_args) abort
   setlocal nowrap
   setlocal nomodifiable
   setlocal tabstop=8
-  if a:compiler_id =~? 'ir$' || a:compiler_id =~? 'llvm'
+  if a:compiler_id =~? 'ir$' || a:compiler_id ==? 'llvm-ir'
     setlocal filetype=llvm
+  elseif a:compiler_id =~? 'mca$'
+    setlocal filetype=text
+  elseif a:compiler_id ==? 'wasm' || a:compiler_id ==? 'wat'
+    setlocal filetype=wat
   else
     setlocal filetype=asm
   endif
@@ -146,10 +150,25 @@ function! s:parse_spec_tokens(tokens) abort
   if empty(a:tokens)
     return {'compiler': '', 'args': []}
   endif
-  if a:tokens[0] =~# '^-'
+  if a:tokens[0] =~# '^[-/]'
     return {'compiler': '', 'args': copy(a:tokens)}
   endif
   return {'compiler': a:tokens[0], 'args': a:tokens[1:]}
+endfunction
+
+function! s:default_compare_specs() abort
+  let l:ft = tolower(&filetype)
+  let l:ext = tolower(expand('%:e'))
+  if l:ft ==# 'python' || l:ext ==# 'py'
+    return [['-O0'], ['-O1']]
+  elseif l:ft ==# 'rust' || l:ext ==# 'rs'
+    return [['-C', 'opt-level=0'], ['-C', 'opt-level=3']]
+  elseif l:ft ==# 'java' || l:ext ==# 'java'
+    return [['java', '-g'], ['java', '-g:lines']]
+  elseif get(g:, 'vice_default_compiler', 'auto') ==# 'msvc'
+    return [['/Od'], ['/O2']]
+  endif
+  return [['-O0'], ['-O3']]
 endfunction
 
 function! vice#core#compare(fargs) abort
@@ -157,8 +176,7 @@ function! vice#core#compare(fargs) abort
   let l:right_tokens = []
 
   if empty(a:fargs)
-    let l:left_tokens = ['-O0']
-    let l:right_tokens = ['-O3']
+    let [l:left_tokens, l:right_tokens] = s:default_compare_specs()
   else
     let l:sep_idx = -1
     let l:i = 0
