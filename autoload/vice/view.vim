@@ -182,6 +182,38 @@ function! vice#view#toggle_metrics() abort
   return l:sess.show_metrics
 endfunction
 
+function! vice#view#render_diagnostics(sess) abort
+  if empty(a:sess) || !bufexists(a:sess.src_bufnr)
+    return
+  endif
+  let l:src_tail = tolower(fnamemodify(bufname(a:sess.src_bufnr), ':t'))
+  let l:multi = len(a:sess.mirrors) > 1
+  let l:merged = []
+  let l:seen = {}
+
+  for l:pid in vice#view#sorted_pane_ids(a:sess.mirrors)
+    let l:pane = a:sess.mirrors[l:pid]
+    let l:prefix = l:multi ? ('[' . get(l:pane, 'compiler_id', 'vice') . '] ') : ''
+    for l:d in get(l:pane, 'diagnostics', [])
+      let l:item = copy(l:d)
+      let l:msg = get(l:item, 'message', '')
+      let l:dfile = get(l:item, 'file', '')
+      let l:dtail = tolower(fnamemodify(l:dfile, ':t'))
+      if !empty(l:dfile) && l:dfile !=# '<stdin>' && !empty(l:src_tail) && l:dtail !=# l:src_tail
+        let l:msg = fnamemodify(l:dfile, ':t') . ': ' . l:msg
+      endif
+      let l:item.message = l:prefix . l:msg
+      let l:dedup = string(get(l:item, 'line', 0)) . '|' . get(l:item, 'severity', '') . '|' . l:item.message
+      if !has_key(l:seen, l:dedup)
+        let l:seen[l:dedup] = 1
+        call add(l:merged, l:item)
+      endif
+    endfor
+  endfor
+
+  call vice#compat#set_diagnostics(a:sess.src_bufnr, l:merged)
+endfunction
+
 function! vice#view#on_compile_response(src_bufnr, pane_id, sent_tick, err, res) abort
   let l:sess = vice#core#get_session(a:src_bufnr)
   if empty(l:sess) || !has_key(l:sess.mirrors, a:pane_id)
@@ -216,7 +248,8 @@ function! vice#view#on_compile_response(src_bufnr, pane_id, sent_tick, err, res)
   endif
 
   let l:diags = get(a:res, 'diagnostics', [])
-  call vice#compat#set_diagnostics(a:src_bufnr, l:diags)
+  let l:pane.diagnostics = l:diags
+  call vice#view#render_diagnostics(l:sess)
 
   if get(a:res, 'ok', 0)
     let l:text_lines = map(copy(get(a:res, 'lines', [])), 'get(v:val, "text", "")')
