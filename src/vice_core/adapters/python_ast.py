@@ -10,6 +10,7 @@ import time
 from collections.abc import Callable, Sequence
 
 from vice_core.adapters.base import CompilerDescriptor
+from vice_core.adapters.python_dis import MAX_PYTHON_SOURCE_BYTES, _truncate_utf8_lines
 from vice_core.parsers.diagnostics import parse_diagnostics as parse_stderr_diagnostics
 from vice_core.parsers.gas import ParsedAssembly
 from vice_core.parsers.python_ast import format_python_ast_to_text, parse_python_ast_text
@@ -85,6 +86,14 @@ class PythonAstAdapter:
             )
 
         filename = req.source_path or "<stdin>"
+        if len(req.source_text.encode("utf-8")) > MAX_PYTHON_SOURCE_BYTES:
+            return RunResult(
+                exit_code=1,
+                stdout="",
+                stderr=f"{filename}:1:1: error: Python source exceeds safety limit ({MAX_PYTHON_SOURCE_BYTES} bytes)\n",
+                compile_ms=int((time.perf_counter() - start) * 1000),
+                raw_bytes=0,
+            )
         try:
             text = format_python_ast_to_text(req.source_text, filename=filename)
         except SyntaxError as exc:
@@ -99,27 +108,22 @@ class PythonAstAdapter:
                 compile_ms=int((time.perf_counter() - start) * 1000),
                 raw_bytes=0,
             )
-        except ValueError as exc:
+        except (ValueError, RecursionError, MemoryError) as exc:
             return RunResult(
                 exit_code=1,
                 stdout="",
-                stderr=f"{filename}:1:1: error: {exc}\n",
+                stderr=f"{filename}:1:1: error: {type(exc).__name__}: {exc}\n",
                 compile_ms=int((time.perf_counter() - start) * 1000),
                 raw_bytes=0,
             )
 
-        encoded = text.encode("utf-8")
-        truncated = False
-        if len(encoded) > req.max_output_bytes:
-            encoded = encoded[: req.max_output_bytes]
-            text = encoded.decode("utf-8", errors="replace")
-            truncated = True
+        text, raw_bytes, truncated = _truncate_utf8_lines(text, req.max_output_bytes)
         return RunResult(
             exit_code=0,
             stdout=text,
             stderr="",
             compile_ms=int((time.perf_counter() - start) * 1000),
-            raw_bytes=len(encoded),
+            raw_bytes=raw_bytes,
             truncated=truncated,
         )
 

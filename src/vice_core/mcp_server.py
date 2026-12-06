@@ -22,7 +22,40 @@ from vice_core.registry import CompilerRegistry, compile_source
 from vice_core.schema import CompileRequest, SyntaxFlavor
 
 MCP_PROTOCOL_VERSION = "2024-11-05"
+SUPPORTED_MCP_VERSIONS: frozenset[str] = frozenset({"2024-11-05", "2025-03-26", "2025-06-18"})
 JSONRPC_VERSION = "2.0"
+MAX_MCP_LINE_BYTES = 16 * 1024 * 1024
+
+_BLOCKED_MCP_EXACT_FLAGS: frozenset[str] = frozenset(
+    {
+        "-o",
+        "-d",
+        "-Xclang",
+        "-plugin",
+        "--plugin",
+        "-processor",
+        "-processorpath",
+        "--out-dir",
+        "-save-temps",
+        "/Fo",
+        "/Fa",
+        "/Fe",
+        "/Fd",
+    }
+)
+_BLOCKED_MCP_FLAG_PREFIXES: tuple[str, ...] = (
+    "-fplugin",
+    "-specs=",
+    "-femit-bin=",
+    "-femit-asm=",
+    "--out-dir=",
+    "-o",
+    "/Fo",
+    "/Fa",
+    "/Fe",
+    "/Fd",
+    "@",
+)
 
 ERR_PARSE = -32700
 ERR_INVALID_REQUEST = -32600
@@ -121,7 +154,29 @@ def _as_str_tuple(raw: Any) -> tuple[str, ...]:
         return ()
     if not isinstance(raw, list) or not all(isinstance(x, str) for x in raw):
         raise ValueError("Expected a list of strings for compiler args")
-    return tuple(raw)
+    args = tuple(raw)
+    _validate_mcp_extra_args(args)
+    return args
+
+
+def _validate_mcp_extra_args(args: tuple[str, ...]) -> None:
+    """Block compiler flags that write arbitrary host files or load plugins via MCP."""
+    for arg in args:
+        if arg in _BLOCKED_MCP_EXACT_FLAGS:
+            raise ValueError(f"Disallowed compiler flag in MCP request: {arg!r}")
+        for prefix in _BLOCKED_MCP_FLAG_PREFIXES:
+            if prefix == "-o" and arg.startswith("-obj"):
+                continue
+            if arg.startswith(prefix) and len(arg) > len(prefix):
+                raise ValueError(f"Disallowed compiler flag in MCP request: {arg!r}")
+
+
+def _as_bool(raw: Any, *, default: bool = True, field_name: str = "flag") -> bool:
+    if raw is None:
+        return default
+    if not isinstance(raw, bool):
+        raise ValueError(f"Expected boolean for {field_name!r}, got {type(raw).__name__}")
+    return raw
 
 
 def _as_syntax(raw: Any) -> SyntaxFlavor:
@@ -196,7 +251,7 @@ class McpServer:
                 compiler_id=str(arguments.get("compiler_id", "auto")),
                 extra_args=_as_str_tuple(arguments.get("extra_args")),
                 syntax=_as_syntax(arguments.get("syntax")),
-                demangle=bool(arguments.get("demangle", True)),
+                demangle=_as_bool(arguments.get("demangle"), default=True, field_name="demangle"),
             )
             res = compile_source(req, registry=self._registry, trust_store=self._trust_store)
             res_dict = res.to_dict()
@@ -215,7 +270,7 @@ class McpServer:
             )
             ft = str(arguments["filetype"]) if arguments.get("filetype") is not None else None
             syntax = _as_syntax(arguments.get("syntax"))
-            demangle = bool(arguments.get("demangle", True))
+            demangle = _as_bool(arguments.get("demangle"), default=True, field_name="demangle")
 
             left_req = CompileRequest(
                 source_text=source_text,
@@ -289,7 +344,11 @@ class McpServer:
 
         if method == "initialize":
             client_proto = params.get("protocolVersion")
-            proto = str(client_proto) if isinstance(client_proto, str) else MCP_PROTOCOL_VERSION
+            proto = (
+                client_proto
+                if isinstance(client_proto, str) and client_proto in SUPPORTED_MCP_VERSIONS
+                else MCP_PROTOCOL_VERSION
+            )
             self._send_result(
                 out,
                 req_id,
@@ -338,9 +397,21 @@ class McpServer:
 
     def serve(self, inp: BinaryIO, out: BinaryIO) -> int:
         while True:
-            raw_line = inp.readline()
+            raw_line = inp.readline(MAX_MCP_LINE_BYTES + 1)
             if not raw_line:
                 break
+            if len(raw_line) > MAX_MCP_LINE_BYTES and not raw_line.endswith(b"\n"):
+                while True:
+                    chunk = inp.readline(65536)
+                    if not chunk or chunk.endswith(b"\n"):
+                        break
+                self._send_error(
+                    out,
+                    None,
+                    ERR_INVALID_REQUEST,
+                    f"MCP request exceeds limit ({MAX_MCP_LINE_BYTES} bytes)",
+                )
+                continue
             self.handle_line(raw_line, out)
         return 0
 

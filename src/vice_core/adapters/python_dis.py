@@ -20,6 +20,19 @@ from vice_core.parsers.python_dis import (
 from vice_core.runner import RunResult
 from vice_core.schema import CommandSpec, CompileRequest, CompilerInfo, Diagnostic
 
+MAX_PYTHON_SOURCE_BYTES: int = 2 * 1024 * 1024
+
+
+def _truncate_utf8_lines(text: str, max_bytes: int) -> tuple[str, int, bool]:
+    encoded = text.encode("utf-8")
+    if len(encoded) <= max_bytes:
+        return text, len(encoded), False
+    cut = encoded[:max_bytes]
+    nl = cut.rfind(b"\n")
+    if nl > 0:
+        cut = cut[: nl + 1]
+    return cut.decode("utf-8", errors="ignore"), len(cut), True
+
 
 class PythonDisAdapter:
     """Statically compiles Python source into CPython bytecode without executing it."""
@@ -105,6 +118,15 @@ class PythonDisAdapter:
         elif "-O" in spec.argv:
             opt = 1
         filename = req.source_path or "<stdin>"
+        if len(req.source_text.encode("utf-8")) > MAX_PYTHON_SOURCE_BYTES:
+            elapsed_ms = int((time.perf_counter() - start) * 1000)
+            return RunResult(
+                exit_code=1,
+                stdout="",
+                stderr=f"{filename}:1:1: error: Python source exceeds safety limit ({MAX_PYTHON_SOURCE_BYTES} bytes)\n",
+                compile_ms=elapsed_ms,
+                raw_bytes=0,
+            )
 
         try:
             text = disassemble_python_to_text(
@@ -126,10 +148,9 @@ class PythonDisAdapter:
                 compile_ms=elapsed_ms,
                 raw_bytes=0,
             )
-        except ValueError as exc:
-            # E.g. source code string cannot contain null bytes
+        except (ValueError, RecursionError, MemoryError) as exc:
             elapsed_ms = int((time.perf_counter() - start) * 1000)
-            stderr = f"{filename}:1:1: error: {exc}\n"
+            stderr = f"{filename}:1:1: error: {type(exc).__name__}: {exc}\n"
             return RunResult(
                 exit_code=1,
                 stdout="",
@@ -138,19 +159,14 @@ class PythonDisAdapter:
                 raw_bytes=0,
             )
 
-        encoded = text.encode("utf-8")
-        truncated = False
-        if len(encoded) > req.max_output_bytes:
-            encoded = encoded[: req.max_output_bytes]
-            text = encoded.decode("utf-8", errors="replace")
-            truncated = True
+        text, raw_bytes, truncated = _truncate_utf8_lines(text, req.max_output_bytes)
         elapsed_ms = int((time.perf_counter() - start) * 1000)
         return RunResult(
             exit_code=0,
             stdout=text,
             stderr="",
             compile_ms=elapsed_ms,
-            raw_bytes=len(encoded),
+            raw_bytes=raw_bytes,
             truncated=truncated,
         )
 
