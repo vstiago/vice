@@ -222,3 +222,34 @@ def test_auto_resolve_filters_languages_before_probing() -> None:
     chosen = reg.resolve("auto", filetype="python", source_path="demo.py")
     assert chosen is not None and chosen.id == "python-dis"
     assert probe_calls == []
+
+
+def test_malformed_configs_are_isolated_gracefully(tmp_path: Path) -> None:
+    bad_compilers = tmp_path / "compilers.toml"
+    bad_compilers.write_text("this is not valid = [ toml\n", encoding="utf-8")
+    reg = CompilerRegistry(user_config_path=bad_compilers)
+    assert len(reg.config_errors) == 1
+    assert reg.get("python-dis") is not None
+
+    # Malformed trusted .vice.toml should produce a warning diagnostic, not crash compile_source.
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    src = repo / "demo.py"
+    src.write_text("x = 1\n", encoding="utf-8")
+    bad_proj = repo / ".vice.toml"
+    bad_proj.write_text("flags = [broken\n", encoding="utf-8")
+    store = WorkspaceTrustStore(tmp_path / "trust.json")
+    store.trust(bad_proj)
+
+    res = compile_source(
+        CompileRequest(
+            source_text="x = 1\n",
+            source_path=str(src),
+            filetype="python",
+            compiler_id="python-dis",
+        ),
+        registry=reg,
+        trust_store=store,
+    )
+    assert res.ok
+    assert any(d.severity == "warning" and ".vice.toml" in d.message for d in res.diagnostics)

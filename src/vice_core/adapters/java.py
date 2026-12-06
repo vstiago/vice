@@ -143,7 +143,7 @@ class JavaAdapter:
         filename = detect_java_filename(req.source_text, req.source_path)
         primary_stem = Path(filename).stem
 
-        with tempfile.TemporaryDirectory(prefix="vice_java_") as tmp:
+        with tempfile.TemporaryDirectory(prefix="vice_java_", ignore_cleanup_errors=True) as tmp:
             tmp_dir = Path(tmp)
             src_file = tmp_dir / filename
             src_file.write_text(req.source_text, encoding="utf-8")
@@ -154,7 +154,7 @@ class JavaAdapter:
             )
             javac_spec = CommandSpec(
                 argv=javac_argv,
-                input_mode="file",
+                input_mode="stdin",
                 output_mode="stdout",
                 cwd=spec.cwd or str(tmp_dir),
                 env=dict(spec.env),
@@ -163,7 +163,7 @@ class JavaAdapter:
             )
             step1 = run_command_spec(
                 javac_spec,
-                req.source_text,
+                "",
                 timeout_ms=req.timeout_ms,
                 max_output_bytes=req.max_output_bytes,
                 cancel_event=cancel_event,

@@ -144,7 +144,7 @@ class WasmAdapter:
                 not_found=True,
             )
 
-        with tempfile.TemporaryDirectory(prefix="vice_wasm_") as tmp:
+        with tempfile.TemporaryDirectory(prefix="vice_wasm_", ignore_cleanup_errors=True) as tmp:
             obj_path = Path(tmp) / "module.wasm.o"
             compile_argv = tuple(str(obj_path) if tok == "{output}" else tok for tok in spec.argv)
             step1_spec = CommandSpec(

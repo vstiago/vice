@@ -164,7 +164,7 @@ class ObjdumpAdapter:
                 not_found=True,
             )
 
-        with tempfile.TemporaryDirectory(prefix="vice_obj_") as td:
+        with tempfile.TemporaryDirectory(prefix="vice_obj_", ignore_cleanup_errors=True) as td:
             obj_path = Path(td) / "unit.o"
             step1_argv = tuple(
                 arg.replace(spec.output_placeholder, str(obj_path)) for arg in spec.argv
@@ -202,10 +202,11 @@ class ObjdumpAdapter:
                 cwd=spec.cwd,
                 target=spec.target,
             )
+            remaining_ms = max(1000, req.timeout_ms - step1.compile_ms)
             step2 = run_command_spec(
                 step2_spec,
                 "",
-                timeout_ms=req.timeout_ms,
+                timeout_ms=remaining_ms,
                 max_output_bytes=req.max_output_bytes,
                 cancel_event=cancel_event,
                 on_process_start=on_process_start,

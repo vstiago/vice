@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import inspect
+import json
 import subprocess
 import threading
+import tomllib
 from collections.abc import Callable
 from pathlib import Path
 
@@ -110,6 +113,7 @@ class CompilerRegistry:
         self._adapters: dict[str, CompilerAdapter] = {}
         self._aliases: dict[str, str] = {}
         self._plugin_errors: list[PluginLoadError] = []
+        self._config_errors: list[str] = []
         if load_defaults:
             self.register(ClangAdapter(adapter_id="clang", demangler=demangler))
             self.register(GccAdapter(adapter_id="gcc", demangler=demangler))
@@ -145,12 +149,21 @@ class CompilerRegistry:
                 self._plugin_errors.extend(plugin_errors)
                 for plugin_adapter in plugin_adapters:
                     self.register(plugin_adapter)
-            for cfg in load_user_compilers(user_config_path):
+            try:
+                user_cfgs = load_user_compilers(user_config_path)
+            except (OSError, tomllib.TOMLDecodeError, ValueError) as exc:
+                self._config_errors.append(f"compilers.toml error: {exc}")
+                user_cfgs = []
+            for cfg in user_cfgs:
                 self.register(CustomAdapter(cfg, demangler=demangler))
 
     @property
     def plugin_errors(self) -> tuple[PluginLoadError, ...]:
         return tuple(self._plugin_errors)
+
+    @property
+    def config_errors(self) -> tuple[str, ...]:
+        return tuple(self._config_errors)
 
     def register(self, adapter: CompilerAdapter) -> None:
         self._adapters[adapter.id] = adapter
@@ -248,6 +261,18 @@ def compile_source(
                 request_id=req.request_id,
                 buffer_tick=req.buffer_tick,
             )
+        except (OSError, tomllib.TOMLDecodeError, ValueError) as exc:
+            proj_cfg = None
+            untrusted_vice_toml = None
+            untrusted_notices.append(
+                Diagnostic(
+                    file=str(src_path),
+                    line=None,
+                    col=None,
+                    severity="warning",
+                    message=f"Malformed .vice.toml ignored: {exc}",
+                )
+            )
 
         if untrusted_vice_toml is not None:
             untrusted_notices.append(
@@ -267,7 +292,20 @@ def compile_source(
             if compiler_id == "auto" and proj_cfg.default_compiler:
                 compiler_id = proj_cfg.default_compiler
 
-        db_match, untrusted_db = lookup_compile_flags(src_path, trust_store=store)
+        try:
+            db_match, untrusted_db = lookup_compile_flags(src_path, trust_store=store)
+        except (OSError, json.JSONDecodeError, ValueError) as exc:
+            db_match = None
+            untrusted_db = None
+            untrusted_notices.append(
+                Diagnostic(
+                    file=str(src_path),
+                    line=None,
+                    col=None,
+                    severity="warning",
+                    message=f"Malformed compile_commands.json ignored: {exc}",
+                )
+            )
         if untrusted_db is not None:
             untrusted_notices.append(
                 Diagnostic(
@@ -302,12 +340,13 @@ def compile_source(
 
     custom_exec = getattr(adapter, "execute", None)
     if callable(custom_exec):
-        run_res = custom_exec(
-            req,
-            spec,
-            cancel_event=cancel_event,
-            on_process_start=on_process_start,
-        )
+        exec_kwargs: dict[str, object] = {
+            "cancel_event": cancel_event,
+            "on_process_start": on_process_start,
+        }
+        if "project_args" in inspect.signature(custom_exec).parameters:
+            exec_kwargs["project_args"] = project_args
+        run_res = custom_exec(req, spec, **exec_kwargs)
     else:
         run_res = run_command_spec(
             spec,

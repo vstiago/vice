@@ -62,8 +62,10 @@ _LOCAL_LABEL_RE = re.compile(r"^(?:\.L|\.?LBB|\.?LC|\.?LPI|\$L|L[A-Z_])")
 _UNQUOTED_LABEL_DEF_RE = re.compile(r"^(?P<label>[A-Za-z0-9_.@$?]+):\s*$")
 _QUOTED_LABEL_DEF_RE = re.compile(r'^"(?P<label>(?:[^"\\]|\\.)+)":\s*$')
 
-# Label references inside instructions/data (supports multiple labels per line).
-_LOCAL_LABEL_REF_RE = re.compile(r"(?<![A-Za-z0-9_$.])(\.L[A-Za-z0-9_.$]+)")
+# Label references inside instructions/data (supports ELF .L*, Mach-O LBB*/LC*/LPI*, $L*, numeric 1f/1b).
+_LOCAL_LABEL_REF_RE = re.compile(
+    r"(?<![A-Za-z0-9_$.])(\.L[A-Za-z0-9_.$]+|L(?:BB|C|PI)[A-Za-z0-9_.$]+|\$L[A-Za-z0-9_.$]+|\b\d+[fb]\b)"
+)
 _QUOTED_LABEL_REF_RE = re.compile(r'"((?:[^"\\]|\\.)+)"')
 
 # Debug file table directives:
@@ -260,7 +262,11 @@ def _is_local_label_name(label: str, *, is_quoted: bool) -> bool:
 def _collect_label_refs(text: str) -> set[str]:
     refs: set[str] = set()
     for match in _LOCAL_LABEL_REF_RE.finditer(text):
-        refs.add(match.group(1))
+        tok = match.group(1)
+        if len(tok) >= 2 and tok[:-1].isdigit() and tok[-1] in ("f", "b"):
+            refs.add(tok[:-1])
+        else:
+            refs.add(tok)
     for match in _QUOTED_LABEL_REF_RE.finditer(text):
         refs.add(match.group(1))
     return refs
@@ -296,8 +302,8 @@ def parse_gas_assembly(
         if not stripped:
             continue
 
-        # Always inspect section directives even while inside a skipped section.
-        if stripped in (".text", ".data", ".bss", ".rodata"):
+        # Always inspect section directives even while inside a skipped section (e.g. .text or .text 0).
+        if stripped.split()[0] in (".text", ".data", ".bss", ".rodata"):
             in_skipped_section = False
             cur_file_id = None
             cur_line = None

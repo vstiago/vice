@@ -188,6 +188,7 @@ class LlvmMcaAdapter:
         req: CompileRequest,
         spec: CommandSpec,
         *,
+        project_args: Sequence[str] = (),
         cancel_event: threading.Event | None = None,
         on_process_start: Callable[[subprocess.Popen[bytes]], None] | None = None,
     ) -> RunResult:
@@ -213,7 +214,7 @@ class LlvmMcaAdapter:
         if step1.not_found or step1.timed_out or step1.cancelled or step1.exit_code != 0:
             return step1
 
-        _, mca_extra = split_mca_args(req.extra_args)
+        _, mca_extra = split_mca_args([*project_args, *req.extra_args])
         explicit_target = extract_explicit_target(spec.argv)
         if self._target_override is not None:
             eff_target = explicit_target or self._target_override
