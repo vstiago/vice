@@ -61,6 +61,7 @@ function M.setup(opts)
       remarks = "<Plug>(ViceRemarks)",
       explain = "<Plug>(ViceExplain)",
       snapshot = "<Plug>(ViceSnapshot)",
+      passes = "<Plug>(VicePasses)",
       compilers = "<Plug>(ViceCompilers)",
       check_health = "<Plug>(ViceCheckHealth)",
       context = "<Plug>(ViceContext)",
@@ -124,6 +125,10 @@ function M.snapshot(arg)
     return vim.fn["vice#core#snapshot"](1, "clear")
   end
   return vim.fn["vice#core#snapshot"](0, type(arg) == "string" and arg or "")
+end
+
+function M.passes(args, include_all)
+  return vim.fn["vice#passes#open"](include_all and 1 or 0, args or {})
 end
 
 function M.trust(path)

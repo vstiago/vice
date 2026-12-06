@@ -736,3 +736,76 @@ qall!
     assert result["toggled_off"] == 0
     assert result["after_off"] == 0
     assert result["toggled_on"] == 1
+
+
+@pytest.mark.parametrize("editor", ["nvim", "vim"])
+def test_headless_editor_m8_opt_pipeline_passes(
+    editor: str,
+    tmp_path: Path,
+) -> None:
+    """Verify :VicePasses interactive explorer renders pass list, IR diff, stepping & close."""
+    if not (shutil.which("clang") or Path(r"C:\Program Files\LLVM\bin\clang.exe").is_file()):
+        pytest.skip("clang not installed on this machine")
+
+    out_json = tmp_path / f"{editor}_m8_passes.json"
+    script_path = tmp_path / f"run_m8_passes_{editor}.vim"
+    script_path.write_text(
+        r"""
+set nocompatible
+set nomore
+let &runtimepath = $VICE_TEST_REPO . ',' . &runtimepath
+let g:vice_python_cmd = $VICE_TEST_PYTHON
+let g:vice_timeout_ms = 25000
+
+runtime plugin/vice.vim
+
+execute 'edit ' . fnameescape($VICE_TEST_SRC)
+VicePasses -O2
+
+let s:waited = 0
+while s:waited < 15000
+  let s:st = vice#passes#state()
+  if len(get(s:st, 'passes', [])) >= 2 && get(s:st, 'ir_bufnr', -1) > 0
+    break
+  endif
+  sleep 50m
+  let s:waited += 50
+endwhile
+
+let s:st = vice#passes#state()
+let s:pass_count = len(get(s:st, 'passes', []))
+let s:ir_ft = s:st.ir_bufnr > 0 ? getbufvar(s:st.ir_bufnr, '&filetype', '') : ''
+let s:list_lines = s:st.list_bufnr > 0 ? getbufline(s:st.list_bufnr, 1, '$') : []
+let s:ir_lines_1 = s:st.ir_bufnr > 0 ? getbufline(s:st.ir_bufnr, 1, '$') : []
+
+" Step to next pass and verify selected index advances and IR pane updates
+let s:step_idx = vice#passes#step(1)
+let s:ir_status_2 = s:st.ir_bufnr > 0 ? getbufvar(s:st.ir_bufnr, 'vice_passes_status', '') : ''
+
+call vice#passes#close()
+let s:closed_ok = vice#passes#state().ir_bufnr == -1 && vice#passes#state().list_bufnr == -1 ? 1 : 0
+call vice#core#shutdown_all()
+
+call writefile([json_encode({
+      \ 'pass_count': s:pass_count,
+      \ 'ir_ft': s:ir_ft,
+      \ 'list_count': len(s:list_lines),
+      \ 'ir_line_count': len(s:ir_lines_1),
+      \ 'step_idx': s:step_idx,
+      \ 'ir_status_2': s:ir_status_2,
+      \ 'closed_ok': s:closed_ok,
+      \ })], $VICE_TEST_OUT)
+qall!
+""",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+    result = _run_editor_script(editor, script_path, out_json, source_file=SAMPLE_CPP)
+    assert int(str(result["pass_count"])) >= 2
+    assert result["ir_ft"] == "llvm"
+    assert int(str(result["list_count"])) == int(str(result["pass_count"]))
+    assert int(str(result["ir_line_count"])) >= 3
+    assert result["step_idx"] == 2
+    assert str(result["ir_status_2"]).startswith("2/")
+    assert result["closed_ok"] == 1

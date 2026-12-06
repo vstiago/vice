@@ -76,6 +76,8 @@ command! -nargs=? ViceExplain
       \ call vice#view#explain_opcode(<q-args>)
 command! -bang -nargs=? ViceSnapshot
       \ call vice#core#snapshot(<bang>0, <q-args>)
+command! -bang -nargs=* VicePasses
+      \ call vice#passes#open(<bang>0, [<f-args>])
 command! -nargs=0 ViceToggleHighlight
       \ call vice#view#toggle_highlights()
 command! -nargs=0 ViceToggleSyntax
@@ -107,6 +109,7 @@ nnoremap <silent> <Plug>(ViceToggleRegHighlight) :<C-u>ViceToggleRegHighlight<CR
 nnoremap <silent> <Plug>(ViceRemarks)         :<C-u>ViceRemarks<CR>
 nnoremap <silent> <Plug>(ViceExplain)         :<C-u>ViceExplain<CR>
 nnoremap <silent> <Plug>(ViceSnapshot)        :<C-u>ViceSnapshot<CR>
+nnoremap <silent> <Plug>(VicePasses)          :<C-u>VicePasses<CR>
 nnoremap <silent> <Plug>(ViceCompilers)       :<C-u>ViceCompilers<CR>
 nnoremap <silent> <Plug>(ViceCheckHealth)     :<C-u>ViceCheckHealth<CR>
 nnoremap <silent> <Plug>(ViceContext)         :<C-u>ViceContext<CR>

@@ -23,6 +23,7 @@ from vice_core.config import WorkspaceTrustStore
 from vice_core.demangle import get_default_demangler
 from vice_core.diff import semantic_diff
 from vice_core.opcodes import explain_opcode
+from vice_core.opt_pipeline import run_opt_pipeline
 from vice_core.registry import CompilerRegistry, compile_source
 from vice_core.schema import SCHEMA_VERSION, CompileRequest
 
@@ -208,6 +209,72 @@ class RpcServer:
             self._threads.add(worker)
         worker.start()
 
+    def _handle_opt_pipeline_async(
+        self,
+        out: BinaryIO,
+        req_id: int | str | None,
+        params: Mapping[str, Any],
+    ) -> None:
+        source_text = params.get("source_text")
+        if not isinstance(source_text, str):
+            self._send_error(out, req_id, ERR_INVALID_PARAMS, "opt_pipeline requires 'source_text'")
+            return
+
+        source_path_raw = params.get("source_path")
+        source_path = source_path_raw if isinstance(source_path_raw, str) else None
+        filetype_raw = params.get("filetype")
+        filetype = filetype_raw if isinstance(filetype_raw, str) else None
+        raw_args = params.get("extra_args", [])
+        if not isinstance(raw_args, list) or not all(isinstance(x, str) for x in raw_args):
+            self._send_error(out, req_id, ERR_INVALID_PARAMS, "extra_args must be a string list")
+            return
+        changed_only = bool(params.get("changed_only", True))
+        strip_metadata = bool(params.get("strip_metadata", True))
+        demangle = bool(params.get("demangle", True))
+        max_passes_raw = params.get("max_passes", 200)
+        max_passes = (
+            max_passes_raw if isinstance(max_passes_raw, int) and max_passes_raw > 0 else 200
+        )
+        timeout_raw = params.get("timeout_ms", 15_000)
+        timeout_ms = timeout_raw if isinstance(timeout_raw, int) and timeout_raw > 0 else 15_000
+        pane_id = str(params.get("pane_id", "__opt_pipeline__"))
+
+        job = _ActiveJob(request_id=req_id, pane_id=pane_id)
+        self._register_job(job)
+
+        def _worker() -> None:
+            try:
+                result = run_opt_pipeline(
+                    source_text=source_text,
+                    source_path=source_path,
+                    filetype=filetype,
+                    extra_args=raw_args,
+                    changed_only=changed_only,
+                    strip_metadata=strip_metadata,
+                    demangle=demangle,
+                    max_passes=max_passes,
+                    timeout_ms=timeout_ms,
+                    trust_store=self._trust_store,
+                    cancel_event=job.cancel_event,
+                    on_process_start=job.attach_process,
+                )
+                if job.cancel_event.is_set():
+                    if req_id is not None:
+                        self._send_error(out, req_id, ERR_CANCELLED, "Optimization dump cancelled")
+                else:
+                    self._send_result(out, req_id, result.to_dict())
+            except Exception as exc:  # pragma: no cover - defensive RPC boundary
+                self._send_error(out, req_id, ERR_INTERNAL, str(exc))
+            finally:
+                self._finish_job(job)
+                with self._jobs_lock:
+                    self._threads.discard(threading.current_thread())
+
+        worker = threading.Thread(target=_worker, daemon=True)
+        with self._jobs_lock:
+            self._threads.add(worker)
+        worker.start()
+
     def handle_line(self, raw_line: bytes, out: BinaryIO) -> bool:
         """Process one NDJSON line. Returns False when server should stop."""
         text = raw_line.decode("utf-8", errors="replace").strip()
@@ -274,6 +341,10 @@ class RpcServer:
 
         if method == "compile":
             self._handle_compile_async(out, req_id, params_raw)
+            return True
+
+        if method == "opt_pipeline":
+            self._handle_opt_pipeline_async(out, req_id, params_raw)
             return True
 
         if method == "cancel":

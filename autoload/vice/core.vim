@@ -683,6 +683,7 @@ function! vice#core#close() abort
 endfunction
 
 function! vice#core#shutdown_all() abort
+  call vice#passes#close()
   for l:src_key in keys(copy(s:sessions))
     call vice#core#on_src_closed(str2nr(l:src_key))
   endfor

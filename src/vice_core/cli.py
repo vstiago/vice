@@ -15,6 +15,7 @@ from vice_core.config import WorkspaceTrustStore
 from vice_core.demangle import get_default_demangler
 from vice_core.mcp_server import McpServer
 from vice_core.opcodes import explain_opcode
+from vice_core.opt_pipeline import run_opt_pipeline
 from vice_core.registry import CompilerRegistry, compile_source
 from vice_core.rpc import RpcServer
 from vice_core.schema import CompilationResult, CompileRequest, SyntaxFlavor
@@ -158,6 +159,55 @@ def _cmd_explain(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_passes(args: argparse.Namespace) -> int:
+    source_path: str | None = None
+    if args.file is None or args.file == "-":
+        source_text = sys.stdin.read()
+        source_path = args.source_path
+    else:
+        path = Path(args.file)
+        if not path.is_file():
+            print(f"vice passes: source file not found: {path}", file=sys.stderr)
+            return 2
+        source_text = path.read_text(encoding="utf-8")
+        source_path = str(path)
+
+    extra_args: list[str] = []
+    for raw_arg_group in args.args or []:
+        extra_args.extend(split_command_line(raw_arg_group))
+
+    result = run_opt_pipeline(
+        source_text=source_text,
+        source_path=source_path,
+        filetype=args.filetype,
+        extra_args=extra_args,
+        changed_only=not args.all,
+        strip_metadata=not args.keep_metadata,
+        demangle=not args.no_demangle,
+        max_passes=args.max_passes,
+        timeout_ms=args.timeout_ms,
+    )
+
+    if args.format == "json":
+        indent = 2 if args.pretty else None
+        sys.stdout.write(json.dumps(result.to_dict(), ensure_ascii=False, indent=indent) + "\n")
+        return 0 if result.ok else 1
+
+    if not result.ok:
+        print(result.error or "Failed to capture LLVM optimization passes", file=sys.stderr)
+        return 1
+
+    header = (
+        f"LLVM Optimization Pipeline ({len(result.passes)}/{result.total_raw_passes} passes, "
+        f"args: {' '.join(result.args)}, {result.compile_ms} ms)"
+    )
+    sys.stdout.write(header + "\n")
+    for p in result.passes:
+        delta = f"+{p.added}/-{p.removed}/~{p.modified}" if p.index > 1 else "initial"
+        sys.stdout.write(f"  {p.index:>3}. [{delta:<12}] {p.name} ({p.scope})\n")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="vice",
@@ -235,6 +285,32 @@ def build_parser() -> argparse.ArgumentParser:
     p_explain.add_argument("--format", choices=("text", "json"), default="text")
     p_explain.add_argument("--pretty", action="store_true")
     p_explain.set_defaults(handler=_cmd_explain)
+
+    p_passes = sub.add_parser(
+        "passes", help="Inspect LLVM optimization passes (-mllvm -print-after-all) for C/C++"
+    )
+    p_passes.add_argument("file", nargs="?", help="Source file path (or '-' for stdin)")
+    p_passes.add_argument(
+        "--args",
+        action="append",
+        help="Extra Clang flags (default: -O2 if no -O* flag is given)",
+    )
+    p_passes.add_argument("--filetype", default=None, help="Override filetype (e.g. c, cpp)")
+    p_passes.add_argument("--source-path", default=None, help="Virtual source path for stdin")
+    p_passes.add_argument(
+        "--all",
+        action="store_true",
+        help="Include no-op passes that did not modify the IR",
+    )
+    p_passes.add_argument("--keep-metadata", action="store_true", help="Keep LLVM metadata lines")
+    p_passes.add_argument("--no-demangle", action="store_true", help="Disable symbol demangling")
+    p_passes.add_argument(
+        "--max-passes", type=int, default=200, help="Maximum passes to return (default: 200)"
+    )
+    p_passes.add_argument("--timeout-ms", type=int, default=15_000, help="Timeout in ms")
+    p_passes.add_argument("--format", choices=("text", "json"), default="text")
+    p_passes.add_argument("--pretty", action="store_true")
+    p_passes.set_defaults(handler=_cmd_passes)
 
     return parser
 
