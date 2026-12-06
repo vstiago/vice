@@ -9,11 +9,12 @@
 `vice` separates into three decoupled layers:
 
 1. **`vice-core` (`src/vice_core/`, Python 3.11+ stdlib-only)**
-   - Standalone engine runnable as a one-shot CLI (`vice compile`, `vice list-compilers`, `vice trust`, `vice explain`), persistent async stdio worker (`vice serve`), or MCP stdio server (`vice mcp`).
-   - **Zero third-party runtime dependencies** (uses stdlib `tomllib`, `json`, `subprocess`, `threading`, `dataclasses`, `ast`, `dis`, `difflib`, `ctypes`, `importlib.metadata`) so Vim and Neovim plugins can launch it directly via `PYTHONPATH=<plugin_root>/src <python> -m vice_core serve`.
-   - Includes 13 built-in adapters (`clang`, `gcc`, `llvm-ir`, `llvm-mca`, `objdump`, `wasm`, `rustc`, `msvc`, `zig`, `go`, `python-dis`, `python-ast`, `java`), declarative user `compilers.toml`, and `vice.compilers` entry-point plugins.
+   - Standalone engine runnable as a one-shot CLI (`vice compile`, `vice passes`, `vice list-compilers`, `vice trust`, `vice explain`), persistent async stdio worker (`vice serve`), or MCP stdio server (`vice mcp`).
+   - **Zero third-party runtime dependencies** (uses stdlib `tomllib`, `json`, `subprocess`, `threading`, `dataclasses`, `ast`, `dis`, `difflib`, `ctypes`, `importlib.metadata`, `importlib.resources`) so Vim and Neovim plugins can launch it directly via `PYTHONPATH=<plugin_root>/src <python> -m vice_core serve`.
+   - Static offline opcode tables live in packaged `src/vice_core/data/opcodes.json` and load lazily on first `explain_opcode()` call.
+   - Includes 13 built-in adapters (`clang`, `gcc`, `llvm-ir`, `llvm-mca`, `objdump`, `wasm`, `rustc`, `msvc`, `zig`, `go`, `python-dis`, `python-ast`, `java`), LLVM optimization pass pipeline capture (`parsers/opt_pipeline.py`, `opt_pipeline.py`), declarative user `compilers.toml`, and `vice.compilers` entry-point plugins.
 2. **Thin Abstract Editor View (`plugin/`, `autoload/vice/`, `lua/vice/`)**
-   - Shared portable Vimscript core (`autoload/vice/*.vim`) handles multi-pane sessions, debounced updates, bidirectional cursor sync, label-normalized semantic diff cues, offline opcode hover (`K`/`:ViceExplain`), jump-to-label (`gd`/`<CR>`), function folding, inline instruction-count metrics, and `:Vice*` commands.
+   - Shared portable Vimscript core (`autoload/vice/*.vim`) handles multi-pane sessions, debounced updates, bidirectional cursor sync, label-normalized semantic diff cues, refactor snapshots (`:ViceSnapshot`), register-family & LLVM SSA def-use cursor highlighting (`:ViceToggleRegHighlight`), interactive LLVM optimization pass exploration (`:VicePasses`), offline opcode hover (`K`/`:ViceExplain`), jump-to-label (`gd`/`<CR>`), function folding, inline instruction-count metrics, and `:Vice*` commands.
    - Tiny Vim/Neovim compatibility shim abstracts jobs (`job_start` vs `jobstart`), full-line highlights (`sign_place` by `bufnr` vs `nvim_buf_set_extmark`), inline virtual text (`prop_add` vs extmark `virt_text`), hover (`popup_atcursor` vs `nvim_open_win`), and diagnostics (`setloclist` vs `vim.diagnostic`).
    - Thin `lua/vice/` wrapper provides idiomatic `require('vice').setup({...})` and `:checkhealth vice` for Neovim.
 3. **Structured AI & External Consumers**

@@ -60,8 +60,31 @@ engine asynchronously over binary NDJSON JSON-RPC 2.0.
         line or the given mnemonic. Also mapped buffer-locally to `K` in
         `vice://` panes.
 
+:ViceSnapshot[!] [label|clear]                                 *:ViceSnapshot*
+        Pin the current compiled output of the active mirror(s) as a refactor
+        baseline. Subsequent edits display the live instruction-count delta
+        (`[snap: -4 insns]`, `[snap: +2 insns]`, `[snap: =]`) in the pane
+        statusline and label-normalized `+`/`-`/`~` gutter diff cues relative
+        to the baseline. Run `:ViceSnapshot clear` or `:ViceSnapshot!` to
+        clear the pinned baseline.
+
+:VicePasses[!] [flags...]                                        *:VicePasses*
+        Run Clang with `-S -emit-llvm -mllvm -print-after-all` (defaulting to
+        `-O2` if no `-O*` flag is passed) and open two synchronized scratch
+        panes: `vice://passes/list` (pass names and `+A/-R/~M` IR deltas) and
+        `vice://passes/ir` (LLVM IR with per-pass semantic diff cues and SSA
+        cursor highlighting). Add `!` to include no-op passes that left the IR
+        unchanged. Use `j`/`k`/`<CR>`, `]p`/`[p` to step passes, and `q` to
+        close the explorer.
+
 :ViceToggleHighlight                                    *:ViceToggleHighlight*
         Toggle source-to-assembly line highlighting for the current session.
+
+:ViceToggleRegHighlight                              *:ViceToggleRegHighlight*
+        Toggle register-family (x86-64 `rax`/`eax`/`ax`/`al`/`ah`, `r8`..`r15`,
+        `xmm`/`ymm`/`zmm`; ARM64 `xN`/`wN`, `vN`/`qN`/`dN`/`sN`) and LLVM IR
+        SSA (`%val`) def-use highlighting under the cursor inside `vice://`
+        panes.
 
 :ViceToggleSyntax                                          *:ViceToggleSyntax*
         Flip the active mirror (or all mirrors) between `intel` and `att`
@@ -112,11 +135,14 @@ Available `<Plug>` targets:
     <Plug>(ViceCompare)
     <Plug>(ViceClose)
     <Plug>(ViceToggleHighlight)
+    <Plug>(ViceToggleRegHighlight)
     <Plug>(ViceToggleSyntax)
     <Plug>(ViceToggleDemangle)
     <Plug>(ViceToggleMetrics)
     <Plug>(ViceRemarks)
     <Plug>(ViceExplain)
+    <Plug>(ViceSnapshot)
+    <Plug>(VicePasses)
     <Plug>(ViceCompilers)
     <Plug>(ViceCheckHealth)
     <Plug>(ViceContext)
@@ -124,6 +150,11 @@ Available `<Plug>` targets:
 Buffer-local mappings inside `vice://` output panes:
     `K`          Show offline opcode explanation (`:ViceExplain`)
     `gd` / `<CR>` Jump to branch/call target label (adds to jumplist; `<C-o>` returns)
+
+Buffer-local mappings inside `:VicePasses` panes:
+    `]p` / `[p`  Step to next / previous optimization pass
+    `<CR>`       Focus the LLVM IR pane for the selected pass (in pass list)
+    `q`          Close the `:VicePasses` explorer and return to source
 
 ==============================================================================
 4. CONFIGURATION                                                *vice-options*
@@ -160,6 +191,10 @@ Vim users set global variables; Neovim users may call
 
 `g:vice_show_metrics`      (default: `0`)
         Show inline per-source-line instruction counts (`[N insns]`) by default.
+
+`g:vice_reg_highlight`     (default: `1`)
+        Highlight matching register-family aliases and LLVM SSA values under
+        the cursor within the enclosing function in `vice://` panes.
 
 `g:vice_sync_cursor`       (default: `1`)
         Enable bidirectional cursor synchronization between source and mirrors.
