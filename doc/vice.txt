@@ -54,8 +54,25 @@ engine asynchronously over binary NDJSON JSON-RPC 2.0.
         Remarks appear as `note` diagnostics right on the corresponding source
         lines. Pass an optional pass regex (e.g., `:ViceRemarks loop-vectorize`).
 
+:ViceExplain [mnemonic]                                         *:ViceExplain*
+        Display an offline instruction reference (x86-64, ARM64, Python
+        bytecode, JVM bytecode, WebAssembly) for the opcode on the current
+        line or the given mnemonic. Also mapped buffer-locally to `K` in
+        `vice://` panes.
+
 :ViceToggleHighlight                                    *:ViceToggleHighlight*
         Toggle source-to-assembly line highlighting for the current session.
+
+:ViceToggleSyntax                                          *:ViceToggleSyntax*
+        Flip the active mirror (or all mirrors) between `intel` and `att`
+        assembly syntax and recompile immediately.
+
+:ViceToggleDemangle                                      *:ViceToggleDemangle*
+        Toggle symbol demangling on the active mirror(s) and recompile.
+
+:ViceToggleMetrics                                        *:ViceToggleMetrics*
+        Toggle inline per-source-line instruction counts (`[N insns]`) using
+        Neovim extmarks or Vim virtual-text properties.
 
 :ViceCompilers                                                *:ViceCompilers*
         List all built-in and user-configured compilers with availability and
@@ -94,10 +111,18 @@ Available `<Plug>` targets:
     <Plug>(ViceCompare)
     <Plug>(ViceClose)
     <Plug>(ViceToggleHighlight)
+    <Plug>(ViceToggleSyntax)
+    <Plug>(ViceToggleDemangle)
+    <Plug>(ViceToggleMetrics)
     <Plug>(ViceRemarks)
+    <Plug>(ViceExplain)
     <Plug>(ViceCompilers)
     <Plug>(ViceCheckHealth)
     <Plug>(ViceContext)
+
+Buffer-local mappings inside `vice://` output panes:
+    `K`          Show offline opcode explanation (`:ViceExplain`)
+    `gd` / `<CR>` Jump to branch/call target label (adds to jumplist; `<C-o>` returns)
 
 ==============================================================================
 4. CONFIGURATION                                                *vice-options*
@@ -127,6 +152,13 @@ Vim users set global variables; Neovim users may call
 `g:vice_diff_cues`         (default: `1`)
         Enable label-normalized semantic diff gutter signs (`+`, `-`, `~`)
         when two synchronized mirrors are open (e.g., via `:ViceCompare`).
+
+`g:vice_folding`           (default: `1`)
+        Enable label-based function/section folding in `vice://` panes
+        (starts unfolded with `foldlevel=99`; toggle with `za`/`zM`/`zR`).
+
+`g:vice_show_metrics`      (default: `0`)
+        Show inline per-source-line instruction counts (`[N insns]`) by default.
 
 `g:vice_sync_cursor`       (default: `1`)
         Enable bidirectional cursor synchronization between source and mirrors.
