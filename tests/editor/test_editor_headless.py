@@ -541,3 +541,106 @@ qall!
     assert result["dark_bg"] != result["light_bg"]
     assert result["has_demanglers"] == 1
     assert result["xmap_ok"] == 1
+
+
+@pytest.mark.parametrize("editor", ["nvim", "vim"])
+def test_headless_editor_m8_snapshot_live_diff(
+    editor: str,
+    tmp_path: Path,
+) -> None:
+    """Verify :ViceSnapshot baseline pinning, live insn delta badge, diff cues & clear."""
+    out_json = tmp_path / f"{editor}_m8_snapshot.json"
+    script_path = tmp_path / f"run_m8_snapshot_{editor}.vim"
+    script_path.write_text(
+        r"""
+set nocompatible
+set nomore
+let &runtimepath = $VICE_TEST_REPO . ',' . &runtimepath
+let g:vice_python_cmd = $VICE_TEST_PYTHON
+let g:vice_timeout_ms = 15000
+
+runtime plugin/vice.vim
+
+execute 'edit ' . fnameescape($VICE_TEST_SRC)
+let s:src_buf = bufnr('%')
+let s:p1 = vice#core#open('auto', ['-O0'])
+let s:sess = vice#core#get_session(s:src_buf)
+
+let s:waited = 0
+while s:waited < 10000
+  let s:p = get(s:sess.mirrors, s:p1, {})
+  if type(get(s:p, 'last_result', v:null)) == v:t_dict
+    break
+  endif
+  sleep 50m
+  let s:waited += 50
+endwhile
+
+let s:p = get(s:sess.mirrors, s:p1, {})
+
+" 1. Pin baseline snapshot
+ViceSnapshot
+let s:status_pinned = getbufvar(s:p.dst_bufnr, 'vice_status', '')
+
+" 2. Edit source buffer to add extra bytecode instructions and recompile
+let s:prev_req = s:p.last_request_id
+call append(line('$'), ['def extra_mul(a, b):', '    return a * b + 1'])
+call vice#core#compile_pane(s:src_buf, s:p1)
+
+let s:waited = 0
+while s:waited < 10000
+  if type(get(s:p, 'last_result', v:null)) == v:t_dict && get(s:p.last_result, 'request_id', 0) > s:prev_req
+    break
+  endif
+  sleep 50m
+  let s:waited += 50
+endwhile
+
+" Wait for async snapshot diff cues to land (up to 3s for slower CI hosts)
+let s:cue_count = 0
+let s:waited = 0
+while s:waited < 3000
+  if has('nvim')
+    let s:ns_map = nvim_get_namespaces()
+    let s:diff_ns = get(s:ns_map, 'vice_diff', -1)
+    if s:diff_ns >= 0
+      let s:cue_count = len(nvim_buf_get_extmarks(s:p.dst_bufnr, s:diff_ns, 0, -1, {}))
+    endif
+  else
+    let s:placed = sign_getplaced(s:p.dst_bufnr, {'group': 'vice_diff'})
+    let s:cue_count = empty(s:placed) ? 0 : len(get(s:placed[0], 'signs', []))
+  endif
+  if s:cue_count > 0
+    break
+  endif
+  sleep 25m
+  let s:waited += 25
+endwhile
+let s:status_after = getbufvar(s:p.dst_bufnr, 'vice_status', '')
+
+" 3. Clear snapshot
+ViceSnapshot clear
+let s:status_cleared = getbufvar(s:p.dst_bufnr, 'vice_status', '')
+let s:snap_cleared = type(get(s:p, 'snapshot', v:null)) != v:t_dict ? 1 : 0
+
+call vice#core#shutdown_all()
+call writefile([json_encode({
+      \ 'status_pinned': s:status_pinned,
+      \ 'status_after': s:status_after,
+      \ 'cue_count': s:cue_count,
+      \ 'status_cleared': s:status_cleared,
+      \ 'snap_cleared': s:snap_cleared,
+      \ })], $VICE_TEST_OUT)
+qall!
+""",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+    result = _run_editor_script(editor, script_path, out_json, source_file=SAMPLE_PY)
+    assert "[snap: =]" in str(result["status_pinned"])
+    assert "[snap: +" in str(result["status_after"])
+    assert "insn" in str(result["status_after"])
+    assert int(str(result["cue_count"])) >= 1
+    assert "[snap:" not in str(result["status_cleared"])
+    assert result["snap_cleared"] == 1
