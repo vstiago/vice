@@ -17,7 +17,7 @@ from vice_core.schema import AsmLine, LineMappings
 
 _HEADER_FILE_RE = re.compile(r"^;\s*file:\s*(?P<file>.+?)\s*$")
 _SECTION_RE = re.compile(r"^(?P<label>.+?):(?:\s*;\s*@line\s+(?P<line>\d+))?\s*$")
-_INSTR_RE = re.compile(r"^\s*(?:(?P<line>\d+)(?::(?P<col>\d+))?|-)\s*\|\s*(?P<text>.+?)\s*$")
+_INSTR_RE = re.compile(r"^\s*(?:(?P<line>\d+)(?::(?P<col>\d+))?|-)\s*\| (?P<text>.+?)\s*$")
 
 
 def parse_optimize_level(args: Sequence[str]) -> int:

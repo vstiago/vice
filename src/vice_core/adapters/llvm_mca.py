@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import shutil
 import subprocess
-import sys
 import threading
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -20,6 +18,7 @@ from vice_core.adapters.c_cpp import (
 from vice_core.parsers.diagnostics import parse_diagnostics as parse_stderr_diagnostics
 from vice_core.parsers.gas import ParsedAssembly
 from vice_core.parsers.llvm_mca import parse_llvm_mca_report
+from vice_core.process_utils import find_llvm_tool
 from vice_core.runner import RunResult, run_command_spec
 from vice_core.schema import CommandSpec, CompileRequest, CompilerInfo, Diagnostic
 
@@ -66,14 +65,7 @@ _MCA_EXACT_FLAGS: frozenset[str] = frozenset(
 
 
 def _find_llvm_mca() -> str | None:
-    found = shutil.which("llvm-mca")
-    if found:
-        return found
-    if sys.platform == "win32":
-        cand = Path(r"C:\Program Files\LLVM\bin\llvm-mca.exe")
-        if cand.is_file():
-            return str(cand)
-    return None
+    return find_llvm_tool(("llvm-mca",))
 
 
 def split_mca_args(args: Sequence[str]) -> tuple[list[str], list[str]]:
@@ -196,6 +188,7 @@ class LlvmMcaAdapter:
         req: CompileRequest,
         spec: CommandSpec,
         *,
+        project_args: Sequence[str] = (),
         cancel_event: threading.Event | None = None,
         on_process_start: Callable[[subprocess.Popen[bytes]], None] | None = None,
     ) -> RunResult:
@@ -221,7 +214,7 @@ class LlvmMcaAdapter:
         if step1.not_found or step1.timed_out or step1.cancelled or step1.exit_code != 0:
             return step1
 
-        _, mca_extra = split_mca_args(req.extra_args)
+        _, mca_extra = split_mca_args([*project_args, *req.extra_args])
         explicit_target = extract_explicit_target(spec.argv)
         if self._target_override is not None:
             eff_target = explicit_target or self._target_override

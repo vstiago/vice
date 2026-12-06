@@ -12,7 +12,6 @@ from __future__ import annotations
 import contextlib
 import os
 import subprocess
-import sys
 import tempfile
 import threading
 import time
@@ -20,6 +19,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from vice_core.process_utils import creation_flags
 from vice_core.schema import CommandSpec
 
 
@@ -39,9 +39,7 @@ class RunResult:
 
 
 def _creation_flags() -> int:
-    if sys.platform == "win32":
-        return int(getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000))
-    return 0
+    return creation_flags()
 
 
 def _terminate_process(proc: subprocess.Popen[bytes]) -> None:
@@ -128,7 +126,7 @@ def run_command_spec(
     start = time.monotonic()
     stderr_cap = min(max_output_bytes, 1024 * 1024)
 
-    with tempfile.TemporaryDirectory(prefix="vice_") as tmp_dir_str:
+    with tempfile.TemporaryDirectory(prefix="vice_", ignore_cleanup_errors=True) as tmp_dir_str:
         tmp_dir = Path(tmp_dir_str)
         argv = list(spec.argv)
         output_file: Path | None = None

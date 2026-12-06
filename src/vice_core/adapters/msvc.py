@@ -5,6 +5,7 @@ from __future__ import annotations
 import shutil
 import subprocess
 import sys
+import threading
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -14,56 +15,63 @@ from vice_core.demangle import Demangler
 from vice_core.parsers.diagnostics import parse_diagnostics as parse_stderr_diagnostics
 from vice_core.parsers.gas import ParsedAssembly
 from vice_core.parsers.masm import parse_masm_assembly
+from vice_core.process_utils import creation_flags
 from vice_core.schema import CommandSpec, CompileRequest, CompilerInfo, Diagnostic
 
-
-def _creation_flags() -> int:
-    if sys.platform == "win32":
-        return int(getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000))
-    return 0
+_MSVC_CACHE_LOCK = threading.Lock()
+_MSVC_CACHE_PROBED = False
+_MSVC_CACHE_VALUE: str | None = None
 
 
 def discover_msvc_cl() -> str | None:
-    """Locate ``cl.exe`` on ``PATH`` or via Visual Studio ``vswhere.exe``."""
+    """Locate ``cl.exe`` on ``PATH`` or via Visual Studio ``vswhere.exe`` (cached)."""
+    global _MSVC_CACHE_PROBED, _MSVC_CACHE_VALUE
     on_path = shutil.which("cl")
     if on_path:
         return on_path
     if sys.platform != "win32":
         return None
 
+    with _MSVC_CACHE_LOCK:
+        if _MSVC_CACHE_PROBED:
+            return _MSVC_CACHE_VALUE
+
+    found: str | None = None
     vswhere = Path(r"C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe")
-    if not vswhere.is_file():
-        return None
-    try:
-        proc = subprocess.run(
-            [
-                str(vswhere),
-                "-latest",
-                "-products",
-                "*",
-                "-requires",
-                "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
-                "-property",
-                "installationPath",
-            ],
-            capture_output=True,
-            timeout=5.0,
-            shell=False,
-            creationflags=_creation_flags(),
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if proc.returncode != 0:
-        return None
-    install_dir = Path(proc.stdout.decode("utf-8", errors="replace").strip())
-    msvc_root = install_dir / "VC" / "Tools" / "MSVC"
-    if not msvc_root.is_dir():
-        return None
-    for ver_dir in sorted(msvc_root.iterdir(), reverse=True):
-        cand = ver_dir / "bin" / "Hostx64" / "x64" / "cl.exe"
-        if cand.is_file():
-            return str(cand)
-    return None
+    if vswhere.is_file():
+        try:
+            proc = subprocess.run(
+                [
+                    str(vswhere),
+                    "-latest",
+                    "-products",
+                    "*",
+                    "-requires",
+                    "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
+                    "-property",
+                    "installationPath",
+                ],
+                capture_output=True,
+                timeout=5.0,
+                shell=False,
+                creationflags=creation_flags(),
+            )
+            if proc.returncode == 0:
+                install_dir = Path(proc.stdout.decode("utf-8", errors="replace").strip())
+                msvc_root = install_dir / "VC" / "Tools" / "MSVC"
+                if msvc_root.is_dir():
+                    for ver_dir in sorted(msvc_root.iterdir(), reverse=True):
+                        cand = ver_dir / "bin" / "Hostx64" / "x64" / "cl.exe"
+                        if cand.is_file():
+                            found = str(cand)
+                            break
+        except (OSError, subprocess.SubprocessError):
+            found = None
+
+    with _MSVC_CACHE_LOCK:
+        _MSVC_CACHE_VALUE = found
+        _MSVC_CACHE_PROBED = True
+    return found
 
 
 class MsvcAdapter:

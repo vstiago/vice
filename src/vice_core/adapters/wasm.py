@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import shutil
 import subprocess
-import sys
 import tempfile
 import threading
 from collections.abc import Callable, Sequence
@@ -21,19 +20,13 @@ from vice_core.demangle import Demangler
 from vice_core.parsers.diagnostics import parse_diagnostics as parse_stderr_diagnostics
 from vice_core.parsers.gas import ParsedAssembly
 from vice_core.parsers.wasm import parse_wasm_disassembly
+from vice_core.process_utils import find_llvm_tool
 from vice_core.runner import RunResult, run_command_spec
 from vice_core.schema import CommandSpec, CompileRequest, CompilerInfo, Diagnostic
 
 
 def _find_llvm_objdump() -> str | None:
-    found = shutil.which("llvm-objdump")
-    if found:
-        return found
-    if sys.platform == "win32":
-        cand = Path(r"C:\Program Files\LLVM\bin\llvm-objdump.exe")
-        if cand.is_file():
-            return str(cand)
-    return None
+    return find_llvm_tool(("llvm-objdump",))
 
 
 class WasmAdapter:
@@ -151,7 +144,7 @@ class WasmAdapter:
                 not_found=True,
             )
 
-        with tempfile.TemporaryDirectory(prefix="vice_wasm_") as tmp:
+        with tempfile.TemporaryDirectory(prefix="vice_wasm_", ignore_cleanup_errors=True) as tmp:
             obj_path = Path(tmp) / "module.wasm.o"
             compile_argv = tuple(str(obj_path) if tok == "{output}" else tok for tok in spec.argv)
             step1_spec = CommandSpec(
