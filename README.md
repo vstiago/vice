@@ -34,7 +34,7 @@ Open any `.py` file and run `:ViceOpen` with zero external compiler installs —
 - **Cross-platform ABI & debug info**: Parses Linux ELF DWARF v4/v5 (`.file`/`.loc`), Windows Clang COFF/CodeView (`.cv_file`/`.cv_loc`, quoted MSVC labels, SEH), ARM64 (`//` comments, arch-gated `-masm=intel`), and **LLVM IR** (`!dbg`/`!DILocation`).
 - **Batched symbol demangling**: Demangles hundreds of C++ symbols in one call (in-process Windows `dbghelp.dll` for MSVC + `llvm-cxxfilt` / `c++filt`).
 - **Multi-language, bytecode & performance analysis**: Built-in adapters for **C/C++** (GCC, Clang, MSVC `cl.exe`), **LLVM IR** (`llvm-ir`), **LLVM-MCA** (`llvm-mca` cycle/IPC/resource-pressure reports), **WebAssembly** (`wasm`/`wat` via `clang --target=wasm32` + `llvm-objdump`/`wasm2wat`), **Binary Disassembly** (`objdump` / `llvm-objdump`), **Python Bytecode & AST** (`python-dis`, `python-ast`, zero external tools, never executes user code), **Java Bytecode** (`java`, `javac -g` + `javap -c -p -l` with `LineNumberTable`), **Rust** (`rustc`), **Zig** (`zig`), and **Go** (`go` Plan 9 asm). `:ViceOpen` automatically routes by filetype/extension.
-- **Interactive assembly UX & inline metrics**: Press `K` (`:ViceExplain`) on any x86-64, ARM64, Python, JVM, or WebAssembly instruction for an offline opcode explanation; press `gd` or `<CR>` on a branch target/call to jump straight to its label (`<C-o>` jumps back); fold functions with `za`/`zM`/`zR`; toggle inline per-line instruction counts (`[3 insns]`) with `:ViceToggleMetrics`; and toggle Clang optimization remarks (`-Rpass*`) with `:ViceRemarks`.
+- **Interactive assembly UX & deep codegen workflows**: Press `K` (`:ViceExplain`) on any x86-64, ARM64, Python, JVM, or WebAssembly instruction for an offline opcode explanation (lazy-loaded from packaged `data/opcodes.json`); place your cursor on any x86-64/ARM64 register or LLVM SSA `%value` to highlight all aliases and def-use occurrences in the enclosing function (`eax`↔`rax`↔`al`, `w0`↔`x0`, `%sum`); pin a baseline with `:ViceSnapshot` to watch live instruction-count deltas (`[snap: -4 insns]`) and `+`/`-`/`~` diff cues as you refactor; step through Clang/LLVM optimization passes interactively with `:VicePasses` (`vice passes`); jump to branch/call targets with `gd`/`<CR>`; fold functions with `za`/`zM`/`zR`; toggle inline instruction counts (`[3 insns]`) with `:ViceToggleMetrics`; and toggle Clang optimization remarks (`-Rpass*`) with `:ViceRemarks`.
 - **Multi-pane comparisons with semantic diff cues**: Open synchronized mirrors (`:ViceCompare clang -O0 vs clang -O3`, or `:ViceCompare clang -O2 vs llvm-ir -O1`) with color-coded source↔output highlighting, **label-normalized semantic diff signs** (`+`/`-`/`~`, ignoring synthetic `.LBB0_1` vs `.L3` label differences), bidirectional cursor sync, and dimmed `[STALE]` retention on transient syntax errors.
 - **Extensible by design**: Add any local compiler declaratively via user-owned `compilers.toml` (`gas`, `llvm-ir`, or `passthrough` parsers), or ship third-party Python adapters via the `vice.compilers` entry-point group.
 - **AI-friendly**: Export selected source + exact mapped assembly/IR + flags via `:ViceContext`, script structured Schema v1 JSON with `vice compile --format json`, or connect MCP-compatible AI agents directly via the zero-dependency **`vice mcp`** server (`compile_code`, `compare_compilers`, `list_compilers`).
@@ -108,7 +108,10 @@ git clone https://github.com/vstiago/vice.git ~/.vim/pack/plugins/start/vice
 | `:ViceFlags [flags...]` | Update compiler flags on the current pane/session and recompile immediately. |
 | `:ViceRemarks [pattern]` | Toggle Clang optimization remarks (`-Rpass*`) as inline `note` diagnostics. |
 | `:ViceExplain [mnemonic]` (`K`) | Show offline opcode documentation (x86-64, ARM64, Python, JVM, WebAssembly) in a floating window / popup. |
+| `:ViceSnapshot[!] [label\|clear]` | Pin the current compiled output as a refactor baseline; live recompiles show instruction deltas (`[snap: -4 insns]`) and `+`/`-`/`~` gutter diff cues against the baseline. |
+| `:VicePasses[!] [flags...]` | Open the interactive LLVM optimization pass pipeline explorer (`-mllvm -print-after-all`, default `-O2`) with per-pass IR diffs; add `!` to include unchanged no-op passes. |
 | `:ViceToggleHighlight` | Toggle color-coded source↔output line highlights (light & dark theme aware). |
+| `:ViceToggleRegHighlight` | Toggle live register-family (`eax`↔`rax`, `w0`↔`x0`) and LLVM SSA (`%val`) def-use highlighting under the cursor. |
 | `:ViceToggleSyntax` | Flip active mirror(s) between Intel and AT&T syntax and recompile immediately. |
 | `:ViceToggleDemangle` | Toggle symbol demangling on active mirror(s) and recompile immediately. |
 | `:ViceToggleMetrics` | Toggle inline per-source-line instruction-count virtual text (`[N insns]`). |
@@ -134,6 +137,9 @@ vice compile path/to/file.cpp --compiler llvm-ir --args "-O1" --format text
 
 # Explain any x86-64, ARM64, Python, JVM, or WebAssembly opcode offline
 vice explain cmovg
+
+# Inspect LLVM optimization passes (-mllvm -print-after-all) from the CLI
+vice passes path/to/file.cpp --args "-O2"
 
 # List detected compilers and targets
 vice list-compilers
