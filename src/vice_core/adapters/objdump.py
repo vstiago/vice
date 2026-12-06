@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import shutil
 import subprocess
-import sys
 import tempfile
 import threading
 from collections.abc import Callable, Sequence
@@ -23,20 +21,13 @@ from vice_core.demangle import Demangler
 from vice_core.parsers.diagnostics import parse_diagnostics as parse_stderr_diagnostics
 from vice_core.parsers.gas import ParsedAssembly
 from vice_core.parsers.objdump import parse_objdump_disassembly
+from vice_core.process_utils import find_llvm_tool
 from vice_core.runner import RunResult, run_command_spec
 from vice_core.schema import CommandSpec, CompileRequest, CompilerInfo, Diagnostic
 
 
 def _find_objdump() -> str | None:
-    for name in ("llvm-objdump", "objdump"):
-        found = shutil.which(name)
-        if found:
-            return found
-    if sys.platform == "win32":
-        cand = Path(r"C:\Program Files\LLVM\bin\llvm-objdump.exe")
-        if cand.is_file():
-            return str(cand)
-    return None
+    return find_llvm_tool(("llvm-objdump", "objdump"))
 
 
 class ObjdumpAdapter:
@@ -173,7 +164,7 @@ class ObjdumpAdapter:
                 not_found=True,
             )
 
-        with tempfile.TemporaryDirectory(prefix="vice_obj_") as td:
+        with tempfile.TemporaryDirectory(prefix="vice_obj_", ignore_cleanup_errors=True) as td:
             obj_path = Path(td) / "unit.o"
             step1_argv = tuple(
                 arg.replace(spec.output_placeholder, str(obj_path)) for arg in spec.argv
@@ -211,10 +202,11 @@ class ObjdumpAdapter:
                 cwd=spec.cwd,
                 target=spec.target,
             )
+            remaining_ms = max(1000, req.timeout_ms - step1.compile_ms)
             step2 = run_command_spec(
                 step2_spec,
                 "",
-                timeout_ms=req.timeout_ms,
+                timeout_ms=remaining_ms,
                 max_output_bytes=req.max_output_bytes,
                 cancel_event=cancel_event,
                 on_process_start=on_process_start,

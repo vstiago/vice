@@ -11,11 +11,17 @@ import ctypes
 import shutil
 import subprocess
 import sys
+import threading
 from collections.abc import Sequence
-from pathlib import Path
 from typing import Any
 
+from vice_core.process_utils import creation_flags, find_llvm_tool
 from vice_core.schema import AbiKind
+
+MAX_DEMANGLE_CACHE_ENTRIES: int = 16_384
+_DBGHELP_LOCK = threading.Lock()
+_DBGHELP_FN: Any = None
+_DBGHELP_INIT = False
 
 
 def is_mangled(symbol: str) -> bool:
@@ -42,47 +48,55 @@ def detect_abi(symbol: str) -> AbiKind:
 
 
 def _creation_flags() -> int:
-    if sys.platform == "win32":
-        return int(getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000))
-    return 0
+    return creation_flags()
 
 
 def _find_executable(name: str) -> str | None:
-    found = shutil.which(name)
-    if found:
-        return found
-    if sys.platform == "win32" and name in ("llvm-cxxfilt", "llvm-undname"):
-        candidate = Path(rf"C:\Program Files\LLVM\bin\{name}.exe")
-        if candidate.is_file():
-            return str(candidate)
-    return None
+    if name in ("llvm-cxxfilt", "llvm-undname"):
+        return find_llvm_tool((name,))
+    return shutil.which(name)
+
+
+def _get_dbghelp_undecorate() -> Any:
+    global _DBGHELP_FN, _DBGHELP_INIT
+    if _DBGHELP_INIT:
+        return _DBGHELP_FN
+    with _DBGHELP_LOCK:
+        if _DBGHELP_INIT:
+            return _DBGHELP_FN
+        try:
+            windll: Any = getattr(ctypes, "windll", None)
+            if windll is not None:
+                fn = windll.dbghelp.UnDecorateSymbolName
+                fn.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint32, ctypes.c_uint32]
+                fn.restype = ctypes.c_uint32
+                _DBGHELP_FN = fn
+        except (AttributeError, OSError):
+            _DBGHELP_FN = None
+        _DBGHELP_INIT = True
+        return _DBGHELP_FN
 
 
 def _undecorate_msvc_win32(batch: list[str]) -> list[str] | None:
     """Demangle MSVC ``?`` symbols in-process via Windows ``dbghelp.dll``."""
     if sys.platform != "win32":
         return None
-    try:
-        windll: Any = getattr(ctypes, "windll", None)
-        if windll is None:
-            return None
-        undecorate = windll.dbghelp.UnDecorateSymbolName
-        undecorate.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint32, ctypes.c_uint32]
-        undecorate.restype = ctypes.c_uint32
-    except (AttributeError, OSError):
+    undecorate = _get_dbghelp_undecorate()
+    if undecorate is None:
         return None
 
     # UNDNAME_NO_MS_KEYWORDS (0x0002) strips __cdecl / __ptr64 noise for readable signatures.
     flags = 0x0002
     buf = ctypes.create_string_buffer(4096)
     out: list[str] = []
-    for sym in batch:
-        encoded = sym.encode("utf-8", errors="ignore")
-        length = int(undecorate(encoded, buf, len(buf), flags))
-        if length > 0:
-            out.append(buf.value.decode("utf-8", errors="replace").strip() or sym)
-        else:
-            out.append(sym)
+    with _DBGHELP_LOCK:
+        for sym in batch:
+            encoded = sym.encode("utf-8", errors="ignore")
+            length = int(undecorate(encoded, buf, len(buf), flags))
+            if length > 0:
+                out.append(buf.value.decode("utf-8", errors="replace").strip() or sym)
+            else:
+                out.append(sym)
     return out
 
 
@@ -125,6 +139,7 @@ class Demangler:
             else (auto_discover and sys.platform == "win32")
         )
         self._cache: dict[tuple[AbiKind, str], str] = {}
+        self._lock = threading.Lock()
 
     @property
     def available_tools(self) -> dict[str, str | None]:
@@ -137,7 +152,8 @@ class Demangler:
         }
 
     def clear_cache(self) -> None:
-        self._cache.clear()
+        with self._lock:
+            self._cache.clear()
 
     def demangle(self, symbol: str, *, abi: AbiKind = "auto") -> str:
         """Demangle a single symbol (uses cache)."""
@@ -154,25 +170,29 @@ class Demangler:
         pending_by_abi: dict[AbiKind, list[str]] = {}
         seen_pending: set[tuple[AbiKind, str]] = set()
 
-        for sym in symbols:
-            if not is_mangled(sym):
-                result[sym] = sym
-                continue
-            eff_abi: AbiKind = detect_abi(sym) if abi == "auto" else abi
-            cache_key = (eff_abi, sym)
-            cached = self._cache.get(cache_key)
-            if cached is not None:
-                result[sym] = cached
-                continue
-            if cache_key not in seen_pending:
-                seen_pending.add(cache_key)
-                pending_by_abi.setdefault(eff_abi, []).append(sym)
+        with self._lock:
+            for sym in symbols:
+                if not is_mangled(sym):
+                    result[sym] = sym
+                    continue
+                eff_abi: AbiKind = detect_abi(sym) if abi == "auto" else abi
+                cache_key = (eff_abi, sym)
+                cached = self._cache.get(cache_key)
+                if cached is not None:
+                    result[sym] = cached
+                    continue
+                if cache_key not in seen_pending:
+                    seen_pending.add(cache_key)
+                    pending_by_abi.setdefault(eff_abi, []).append(sym)
 
         for eff_abi, batch in pending_by_abi.items():
             demangled_batch = self._run_batch(batch, eff_abi)
-            for sym, demangled in zip(batch, demangled_batch, strict=True):
-                self._cache[(eff_abi, sym)] = demangled
-                result[sym] = demangled
+            with self._lock:
+                if len(self._cache) + len(batch) > MAX_DEMANGLE_CACHE_ENTRIES:
+                    self._cache.clear()
+                for sym, demangled in zip(batch, demangled_batch, strict=True):
+                    self._cache[(eff_abi, sym)] = demangled
+                    result[sym] = demangled
 
         return result
 
@@ -260,11 +280,14 @@ class Demangler:
 
 
 _DEFAULT_DEMANGLER: Demangler | None = None
+_DEFAULT_DEMANGLER_LOCK = threading.Lock()
 
 
 def get_default_demangler() -> Demangler:
     """Return the process-wide cached default :class:`Demangler`."""
     global _DEFAULT_DEMANGLER
     if _DEFAULT_DEMANGLER is None:
-        _DEFAULT_DEMANGLER = Demangler()
+        with _DEFAULT_DEMANGLER_LOCK:
+            if _DEFAULT_DEMANGLER is None:
+                _DEFAULT_DEMANGLER = Demangler()
     return _DEFAULT_DEMANGLER

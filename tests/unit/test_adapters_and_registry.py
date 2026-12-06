@@ -179,3 +179,77 @@ def test_multi_language_auto_routing(tmp_path: Path) -> None:
     cpp_adapter = reg.resolve("auto", filetype="cpp", source_path="demo.cpp")
     if cpp_adapter is not None:
         assert cpp_adapter.id not in {"llvm-ir", "llvm-mca", "objdump"}
+
+
+def test_auto_resolve_filters_languages_before_probing() -> None:
+    """Opening a .py file must NOT invoke detect() on unrelated native compilers."""
+    from vice_core.adapters.base import CompilerDescriptor
+    from vice_core.adapters.python_dis import PythonDisAdapter
+
+    probe_calls: list[str] = []
+
+    class _CountingNativeAdapter:
+        id = "fake-cpp"
+        name = "Fake C++"
+        languages = ("c", "cpp")
+
+        def detect(self) -> CompilerDescriptor:
+            probe_calls.append(self.id)
+            return CompilerDescriptor(
+                id=self.id,
+                name=self.name,
+                executable="fake",
+                languages=self.languages,
+                available=True,
+            )
+
+        def build_command(self, req: object, **kwargs: object) -> object:
+            raise NotImplementedError
+
+        def parse_assembly(self, raw_text: str, req: object) -> object:
+            raise NotImplementedError
+
+        def parse_diagnostics(self, stderr: str, req: object) -> tuple[object, ...]:
+            return ()
+
+        def compiler_info(self, spec: object) -> object:
+            raise NotImplementedError
+
+    reg = CompilerRegistry(load_defaults=False)
+    reg.register(_CountingNativeAdapter())  # type: ignore[arg-type]
+    reg.register(PythonDisAdapter())
+
+    chosen = reg.resolve("auto", filetype="python", source_path="demo.py")
+    assert chosen is not None and chosen.id == "python-dis"
+    assert probe_calls == []
+
+
+def test_malformed_configs_are_isolated_gracefully(tmp_path: Path) -> None:
+    bad_compilers = tmp_path / "compilers.toml"
+    bad_compilers.write_text("this is not valid = [ toml\n", encoding="utf-8")
+    reg = CompilerRegistry(user_config_path=bad_compilers)
+    assert len(reg.config_errors) == 1
+    assert reg.get("python-dis") is not None
+
+    # Malformed trusted .vice.toml should produce a warning diagnostic, not crash compile_source.
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    src = repo / "demo.py"
+    src.write_text("x = 1\n", encoding="utf-8")
+    bad_proj = repo / ".vice.toml"
+    bad_proj.write_text("flags = [broken\n", encoding="utf-8")
+    store = WorkspaceTrustStore(tmp_path / "trust.json")
+    store.trust(bad_proj)
+
+    res = compile_source(
+        CompileRequest(
+            source_text="x = 1\n",
+            source_path=str(src),
+            filetype="python",
+            compiler_id="python-dis",
+        ),
+        registry=reg,
+        trust_store=store,
+    )
+    assert res.ok
+    assert any(d.severity == "warning" and ".vice.toml" in d.message for d in res.diagnostics)

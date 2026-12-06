@@ -200,10 +200,12 @@ class RpcServer:
                 self._send_error(out, req_id, ERR_INTERNAL, str(exc))
             finally:
                 self._finish_job(job)
-                self._threads.discard(threading.current_thread())
+                with self._jobs_lock:
+                    self._threads.discard(threading.current_thread())
 
         worker = threading.Thread(target=_worker, daemon=True)
-        self._threads.add(worker)
+        with self._jobs_lock:
+            self._threads.add(worker)
         worker.start()
 
     def handle_line(self, raw_line: bytes, out: BinaryIO) -> bool:
@@ -372,7 +374,9 @@ class RpcServer:
                     break
         finally:
             self._cancel_all()
-            for thread in list(self._threads):
+            with self._jobs_lock:
+                threads = list(self._threads)
+            for thread in threads:
                 thread.join(timeout=1.0)
         return 0
 

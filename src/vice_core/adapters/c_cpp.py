@@ -10,7 +10,6 @@ Handles:
 from __future__ import annotations
 
 import shutil
-import subprocess
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -19,6 +18,7 @@ from vice_core.adapters.base import CompilerDescriptor
 from vice_core.demangle import Demangler
 from vice_core.parsers.diagnostics import parse_diagnostics as parse_stderr_diagnostics
 from vice_core.parsers.gas import ParsedAssembly, parse_gas_assembly
+from vice_core.process_utils import creation_flags, find_llvm_tool, probe_compiler_cached
 from vice_core.schema import AbiKind, CommandSpec, CompileRequest, CompilerInfo, Diagnostic
 
 _C_EXTENSIONS: frozenset[str] = frozenset({".c"})
@@ -46,58 +46,22 @@ _NON_X86_PREFIXES: tuple[str, ...] = (
 
 
 def _creation_flags() -> int:
-    if sys.platform == "win32":
-        return int(getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000))
-    return 0
+    return creation_flags()
 
 
 def _find_compiler(name: str) -> str | None:
-    found = shutil.which(name)
-    if found:
-        return found
-    if sys.platform == "win32" and name in ("clang", "clang++"):
-        candidate = Path(rf"C:\Program Files\LLVM\bin\{name}.exe")
-        if candidate.is_file():
-            return str(candidate)
-    return None
+    if name in ("clang", "clang++"):
+        return find_llvm_tool((name,))
+    return find_llvm_tool((name,)) if name.startswith("llvm-") else _which_only(name)
 
 
-def _probe_compiler(executable: str) -> tuple[str, str]:
-    """Return ``(version_line, target_triple)`` for a GCC/Clang executable."""
-    try:
-        proc = subprocess.run(
-            [executable, "--version"],
-            capture_output=True,
-            timeout=10.0,
-            shell=False,
-            creationflags=_creation_flags(),
-        )
-    except (OSError, subprocess.SubprocessError):
-        return "", ""
-    if proc.returncode != 0:
-        return "", ""
-    lines = proc.stdout.decode("utf-8", errors="replace").splitlines()
-    version = lines[0].strip() if lines else ""
-    target = ""
-    for line in lines[1:5]:
-        stripped = line.strip()
-        if stripped.lower().startswith("target:"):
-            target = stripped.split(":", 1)[1].strip()
-            break
-    if not target:
-        try:
-            dm = subprocess.run(
-                [executable, "-dumpmachine"],
-                capture_output=True,
-                timeout=10.0,
-                shell=False,
-                creationflags=_creation_flags(),
-            )
-            if dm.returncode == 0:
-                target = dm.stdout.decode("utf-8", errors="replace").strip()
-        except (OSError, subprocess.SubprocessError):
-            pass
-    return version, target
+def _which_only(name: str) -> str | None:
+    return shutil.which(name)
+
+
+def _probe_compiler(executable: str, *, allow_dumpmachine: bool = True) -> tuple[str, str]:
+    """Return cached ``(version_line, target_triple)`` for a compiler executable."""
+    return probe_compiler_cached(executable, allow_dumpmachine=allow_dumpmachine)
 
 
 def infer_c_cpp_language(
