@@ -195,9 +195,16 @@ Then run `:ViceOpen arm64-clang -O2` inside Vim or Neovim!
 
 ---
 
-## Architecture & Development
+## Architecture, Docs & Development
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the layered architecture and Schema v1 specification, and [AGENTS.md](AGENTS.md) for contributor & AI-agent guidelines.
+| Document | Contents |
+|---|---|
+| [docs/USE_CASES.md](docs/USE_CASES.md) | Step-by-step workflows & examples (`:ViceSnapshot`, `:VicePasses`, `:ViceRemarks`, `llvm-mca`, SQLite/Python/Java bytecode, `:VicePreprocess`, CI `vice diff`, `vice mcp` v2). |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Layered architecture, zero-install discovery, binary NDJSON transport, and Schema v1 specification. |
+| [docs/DESIGN_DECISIONS.md](docs/DESIGN_DECISIONS.md) | System diagram and Architecture Decision Records (ADRs) explaining key design & security trade-offs. |
+| [doc/vice.txt](doc/vice.txt) | Full Vim/Neovim `:help vice` reference (commands, `<Plug>` mappings, options). |
+| [AGENTS.md](AGENTS.md) | Contributor & AI coding agent guide (repository map, invariants, extension checklists, cross-editor gotchas). |
+| [SECURITY.md](SECURITY.md) | Security model and vulnerability reporting policy. |
 
 ```bash
 python -m venv .venv

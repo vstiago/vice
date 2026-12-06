@@ -1,0 +1,353 @@
+# `vice` Use Cases & Practical Examples
+
+> Real-world workflows for systems programmers, performance engineers, compiler hackers, database developers, and AI-assisted coding—all 100% local in Vim, Neovim, CLI, CI, and MCP.
+
+---
+
+## Contents
+
+1. [Micro-Optimization & Live Refactor Loop (`:ViceSnapshot`)](#1-micro-optimization--live-refactor-loop-vicesnapshot)
+2. [Debugging Why Clang Didn't Vectorize or Inline (`:VicePasses`, `:ViceRemarks`, `llvm-mca`)](#2-debugging-why-clang-didnt-vectorize-or-inline)
+3. [Side-by-Side Compiler, Flag & IR Shootouts (`:ViceCompare`)](#3-side-by-side-compiler-flag--ir-shootouts-vicecompare)
+4. [Zero-Install Bytecode & Query Plan Exploration (Python, Java, SQLite)](#4-zero-install-bytecode--query-plan-exploration)
+5. [Real C/C++ Projects, Headers & Macro Debugging (`:ViceTrust`, `:VicePreprocess`)](#5-real-cc-projects-headers--macro-debugging)
+6. [WebAssembly, Binary Disassembly & Custom Cross-Compilers](#6-webassembly-binary-disassembly--custom-cross-compilers)
+7. [Automated CI Codegen Regression Guards (`vice diff`)](#7-automated-ci-codegen-regression-guards-vice-diff)
+8. [AI Coding Agent Performance-Tuning Loops (`:ViceContext` & `vice mcp` v2)](#8-ai-coding-agent-performance-tuning-loops)
+
+---
+
+## 1. Micro-Optimization & Live Refactor Loop (`:ViceSnapshot`)
+
+**Goal:** Rewrite a hot C++/Rust/Python function to eliminate branches or spills and immediately verify whether the generated code actually improved—without switching windows or copying code to a browser.
+
+### Example: Turning a Branchy Clamp into Branchless Code
+
+Open `clamp.cpp`:
+
+```cpp
+int clamp_positive(int x, int limit) {
+    if (x < 0) return 0;
+    if (x > limit) return limit;
+    return x;
+}
+```
+
+1. **Open the live assembly pane & enable inline instruction counts:**
+   ```vim
+   :ViceOpen clang -O2
+   :ViceToggleMetrics
+   ```
+   Each source line now shows inline `[N insns]` annotations, and moving the cursor onto any register (`eax`, `ecx`, `edx`) highlights every alias (`rax`, `eax`, `ax`, `al`) inside `clamp_positive` so you can trace register live ranges at a glance.
+
+2. **Pin the current assembly as your refactor baseline:**
+   ```vim
+   :ViceSnapshot before
+   ```
+   The mirror statusline updates to `[vice: clang -O2 [snap:before =]]`.
+
+3. **Refactor the source buffer in place** (e.g., rewrite with `std::clamp` or bitmasking, or test `-march=x86-64-v3`). Every debounced recompile automatically updates:
+   - The **live delta badge** in the statusline (e.g., `[snap:before -3 insns]`).
+   - **Label-normalized `+`/`-`/`~` gutter diff cues** directly against your pinned baseline.
+   - Press `K` on `cmovg` or `cmovl` to read the offline instruction explanation, or `gd` on a branch target to jump directly to its basic block (`<C-o>` returns).
+
+4. **Clear the snapshot when done:**
+   ```vim
+   :ViceSnapshot clear
+   ```
+   *(Or `:ViceSnapshot!`.)*
+
+---
+
+## 2. Debugging Why Clang Didn't Vectorize or Inline
+
+**Goal:** Find out *which* LLVM optimization pass transformed (or refused to transform) a loop, why it missed vectorization, and what the CPU pipeline bottleneck is.
+
+### Step A: Surface Optimization Remarks Inline (`:ViceRemarks`)
+
+Open a loop file (`dot.cpp`):
+
+```cpp
+float dot(const float* a, const float* b, int n) {
+    float acc = 0.0f;
+    for (int i = 0; i < n; ++i) {
+        acc += a[i] * b[i];
+    }
+    return acc;
+}
+```
+
+Run:
+```vim
+:ViceOpen clang -O3
+:ViceRemarks loop-vectorize
+```
+
+Clang's `-Rpass`, `-Rpass-missed`, and `-Rpass-analysis` remarks appear directly on line 3 as inline diagnostics (e.g., *"loop not vectorized: cannot prove it is safe to reorder floating-point operations"*). Add `-ffast-math` via `:ViceFlags -O3 -ffast-math` and watch the remark flip to *"vectorized loop (vectorization width: 4)"*!
+
+### Step B: Step Through Every LLVM Optimization Pass (`:VicePasses`)
+
+Run:
+```vim
+:VicePasses -O2
+```
+
+`vice` opens two synchronized scratch panes alongside your source:
+- **`vice://passes/list`**: Ordered list of passes that actually changed the IR (use `:VicePasses! -O2` to include unchanged no-op passes), annotated with `[+A/-R/~M]` deltas.
+- **`vice://passes/ir`**: Demangled LLVM IR with `+`/`~` semantic diff cues relative to the previous pass and live `%ssa` def-use cursor highlighting.
+
+Move with `j`/`k` in the pass list or step directly from the IR pane with `]p` / `[p` to watch `SROAPass` eliminate stack `alloca`s, `InlinerPass` fold helpers, and `InstCombinePass` simplify arithmetic. Press `q` to close both panes.
+
+From the CLI:
+```bash
+vice passes dot.cpp --args "-O2"
+vice passes dot.cpp --args "-O3 -ffast-math" --format json --pretty
+```
+
+### Step C: Measure CPU Pipeline Throughput (`llvm-mca`)
+
+Compare assembly side-by-side with `llvm-mca` port pressure and IPC:
+```vim
+:ViceCompare clang -O2 vs llvm-mca -O2 -mcpu=skylake
+```
+Inspect `IPC`, `Block RThroughput`, per-instruction latency/uOps, and execution port pressure without leaving your buffer.
+
+---
+
+## 3. Side-by-Side Compiler, Flag & IR Shootouts (`:ViceCompare`)
+
+`:ViceCompare` opens two synchronized mirrors with color-coded source mapping and **label-normalized semantic diff cues** (`+`/`-`/`~`, ignoring synthetic `.LBB0_1` vs `.L3` label differences):
+
+```vim
+" Language-aware defaults (-O0 vs -O3 for C/C++, -O0 vs -O1 for Python, /Od vs /O2 for MSVC)
+:ViceCompare
+
+" Compare optimization levels on the same compiler
+:ViceCompare clang -O1 vs clang -O3
+
+" Compare GCC vs Clang on the exact same buffer
+:ViceCompare gcc -O2 vs clang -O2
+
+" Compare x86-64 machine code against LLVM IR simultaneously
+:ViceCompare clang -O2 vs llvm-ir -O2
+
+" Compare CPython AST against CPython bytecode (zero external compilers)
+:ViceCompare python-ast vs python-dis
+
+" Compare Python bytecode with and without assert stripping
+:ViceCompare python-dis -O0 vs python-dis -O1
+```
+
+Quick live toggles apply to the focused mirror (or all open mirrors when called from the source buffer):
+- `:ViceToggleSyntax` — flip Intel ↔ AT&T syntax
+- `:ViceToggleDemangle` — toggle C++/Rust symbol demangling
+- `:ViceToggleHighlight` — toggle color-coded source↔output line bands
+- `:ViceToggleRegHighlight` — toggle register/SSA def-use cursor highlighting
+- `:ViceToggleMetrics` — toggle `[N insns]` virtual text annotations
+
+---
+
+## 4. Zero-Install Bytecode & Query Plan Exploration
+
+Three built-in backends require **zero external compiler installations** (Python 3.11+ stdlib only):
+
+### Python Bytecode & AST (`python-dis`, `python-ast`)
+Open any `.py` file and run `:ViceOpen` (auto-routes to `python-dis`).
+- Uses static `compile()` + `dis.Bytecode` and `ast.parse()`—**never executes user code** (safe on untrusted files or scripts with side effects).
+- Recursively disassembles nested functions, lambdas, comprehensions, and classes.
+- Press `K` on `LOAD_FAST_LOAD_FAST`, `BINARY_OP`, or `RETURN_CONST` for CPython 3.11/3.12+ explanations, and `gd` on `(to 44)` jump targets.
+
+### SQLite Query Plans & VDBE Bytecode (`sqlite`)
+Open any `.sql` file—for example:
+
+```sql
+CREATE TABLE orders (
+    id INTEGER PRIMARY KEY,
+    customer_id INTEGER NOT NULL,
+    amount REAL NOT NULL
+);
+
+CREATE INDEX idx_orders_customer ON orders(customer_id);
+
+SELECT customer_id, SUM(amount)
+FROM orders
+WHERE customer_id = 42
+GROUP BY customer_id;
+```
+
+Run `:ViceOpen` (auto-routes `.sql` → `sqlite`):
+- DDL statements (`CREATE TABLE`, `CREATE INDEX`, `CREATE VIEW`) build an ephemeral in-memory schema (`:memory:`).
+- Queries are **never executed**—`vice` runs `EXPLAIN QUERY PLAN` (shown as `; plan: SEARCH orders USING INDEX idx_orders_customer ...`) and `EXPLAIN` VDBE opcodes (`OpenRead`, `SeekGE`, `Column`, `AggStep`, `ResultRow`, `Halt`), mapped directly to the SQL statement line.
+- Comment out `CREATE INDEX` and watch the query plan flip from `SEARCH ... USING INDEX` to `SCAN orders` in real time!
+
+### Java JVM Bytecode (`java`)
+Open any `.java` file (when `javac` and `javap` are installed) and run `:ViceOpen`:
+- Compiles with `javac -g` and disassembles with `javap -c -p -l`, back-patching `LineNumberTable` entries to exact Java lines.
+- Automatically detects Maven (`target/classes`, `target/test-classes`) and Gradle (`build/classes/java/main`, `build/classes/java/test`) classpaths so multi-class project files compile without manual `-cp` flags.
+
+---
+
+## 5. Real C/C++ Projects, Headers & Macro Debugging
+
+### Using Project `compile_commands.json` Safely (`:ViceTrust`)
+
+In a CMake/Meson/Ninja project:
+1. Open any `.cpp` or `.hpp` file inside the repo.
+2. Run `:ViceOpen`. On first use, `vice` notices `compile_commands.json` (in `.`, `build/`, `build-debug/`, `build-release/`, `cmake-build-*`, or `out/build/*/`) and shows a note that untrusted project flags were ignored.
+3. Review the file and run `:ViceTrust`. `vice` records its canonical path and SHA-256 hash in user state storage (`trust.json`) and immediately recompiles with your project's `-I`, `-D`, and `-std=` flags—piping your unsaved buffer over `stdin` with `-iquote <source_dir>` so relative `#include "..."` works while typing!
+4. If `compile_commands.json` or any referenced `@response.rsp` changes on disk, trust is automatically revoked until re-approved.
+
+### Inspecting Macro & `#include` Expansions (`:VicePreprocess`)
+
+Debugging gnarly C/C++ preprocessor macros or conditional `#ifdef` branches? Run:
+
+```vim
+:VicePreprocess
+" Or with explicit defines:
+:VicePreprocess -DNDEBUG -DUSE_AVX2=1
+```
+
+`vice` runs `clang -E` (falling back to `gcc -E`), collapses verbose system headers (`// ... (N system header lines omitted)`), and maps every expanded line from your buffer back to its original source line.
+
+---
+
+## 6. WebAssembly, Binary Disassembly & Custom Cross-Compilers
+
+### WebAssembly (`wasm` / `wat`)
+Compile C/C++ straight to freestanding WebAssembly (`clang --target=wasm32 -nostdlib -O2`) and inspect disassembled WAT instructions (`local.get`, `i32.mul`, `i32.load`, `br_if`) with line mappings and offline `K` hover docs:
+```vim
+:ViceOpen wasm -O2
+```
+
+### Binary / Object File Disassembly (`objdump`)
+Inspect final linked/assembled machine bytes and offsets via `llvm-objdump` / `objdump`:
+```vim
+:ViceOpen objdump -O2
+```
+
+### Custom Cross-Compilers (`compilers.toml`)
+Define ARM64, RISC-V, AVR, or custom toolchain wrappers in your **user-owned** `compilers.toml`:
+- **Linux / macOS:** `~/.config/vice/compilers.toml`
+- **Windows:** `%APPDATA%\vice\compilers.toml`
+
+```toml
+[compilers.arm64-clang]
+name = "Clang ARM64 Cross"
+executable = "clang++"
+args = ["--target=aarch64-linux-gnu", "-S", "-g1", "-x", "c++", "-", "-o", "-"]
+languages = ["cpp"]
+input_mode = "stdin"
+output_mode = "stdout"
+parser = "gas"
+target = "aarch64-linux-gnu"
+
+[compilers.riscv64-gcc]
+name = "RISC-V 64 GCC"
+executable = "riscv64-unknown-elf-g++"
+args = ["-S", "-g1", "-O2", "-x", "c++", "-", "-o", "-"]
+languages = ["cpp"]
+input_mode = "stdin"
+output_mode = "stdout"
+parser = "gas"
+target = "riscv64-unknown-elf"
+```
+
+Then run `:ViceOpen arm64-clang -O2`—`-masm=intel` is automatically suppressed for non-x86 targets, and `K` hover docs automatically resolve ARM64 mnemonics (`csel`, `cbz`, `adrp`, `sdiv`, `ret`).
+
+### Third-Party Python Plugins (`vice.compilers`)
+Package and distribute custom adapters via standard Python entry points:
+
+```toml
+[project.entry-points."vice.compilers"]
+my_shader = "my_vice_plugin:create_shader_adapter"
+```
+
+`CompilerRegistry` discovers installed entry points automatically and surfaces any broken plugin errors safely inside `:ViceCheckHealth` / `:checkhealth vice`.
+
+---
+
+## 7. Automated CI Codegen Regression Guards (`vice diff`)
+
+Because `vice-core` has **zero runtime dependencies**, you can drop `vice diff` straight into CI to catch unintended codegen regressions (e.g., lost auto-vectorization, extra branches, or increased `llvm-mca` RThroughput) on hot kernels.
+
+### Local CLI Usage
+
+```bash
+# Terminal summary
+vice diff baseline/kernel.cpp candidate/kernel.cpp --compiler clang --args "-O3"
+
+# GitHub PR Markdown table + MCA throughput + fail if instructions or RThroughput grow > 5%
+vice diff baseline/kernel.cpp candidate/kernel.cpp \
+  --compiler clang --args "-O3" --mca --mcpu skylake \
+  --fail-on-regression 5 --format markdown
+
+# Structured JSON for custom dashboards
+vice diff baseline/kernel.cpp candidate/kernel.cpp --compiler clang --args "-O2" --format json --pretty
+```
+
+### Example GitHub Actions Job
+
+```yaml
+name: Codegen Regression Guard
+on: [pull_request]
+jobs:
+  codegen-guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: sudo apt-get update && sudo apt-get install -y clang llvm
+      - run: pip install --no-deps git+https://github.com/vstiago/vice.git
+      - name: Compare hot kernel against base branch
+        run: |
+          git show origin/${{ github.base_ref }}:src/hot_kernel.cpp > /tmp/base_kernel.cpp
+          vice diff /tmp/base_kernel.cpp src/hot_kernel.cpp \
+            --compiler clang --args "-O3" --mca \
+            --fail-on-regression 5 --format markdown >> "$GITHUB_STEP_SUMMARY"
+```
+
+---
+
+## 8. AI Coding Agent Performance-Tuning Loops
+
+### Interactive Editor Export (`:ViceContext`)
+Select a function or loop in Visual mode (`V`) and run:
+```vim
+:'<,'>ViceContext          " Copies structured Markdown (source + exact mapped asm + flags) to clipboard
+:'<,'>ViceContext! json    " Opens Schema v1 JSON context bundle in a vice://context scratch buffer
+```
+
+### Zero-Dependency MCP Server (`vice mcp` v2)
+Configure any MCP-compatible AI agent (Claude Code, Cursor, Antigravity, etc.):
+
+```json
+{
+  "mcpServers": {
+    "vice": {
+      "command": "python",
+      "args": ["-m", "vice_core", "mcp"],
+      "env": { "PYTHONPATH": "/path/to/vice/src" }
+    }
+  }
+}
+```
+
+`vice mcp` exposes **6 tools** that let AI agents verify optimizations with real compiler facts instead of guessing:
+
+| MCP Tool | What It Gives the Agent |
+|---|---|
+| `compile_code` | Schema v1 assembly/IR/bytecode output, exact source↔output mappings, and diagnostics. |
+| `compare_compilers` | Side-by-side comparison of two compiler/flag specs + label-normalized semantic diff. |
+| `compare_implementations` | Before/after diff of two code versions with instruction, branch, call, SIMD, and optional `llvm-mca` RThroughput deltas + Markdown summary. |
+| `analyze_performance` | Combined instruction/branch/SIMD metrics + `llvm-mca` IPC/cycles/RThroughput + Clang `-Rpass`/`-Rpass-missed`/`-Rpass-analysis` remarks in one call. |
+| `explain_opcode` | Offline ISA reference across x86-64, ARM64, Python, JVM, and WebAssembly (177 instructions). |
+| `list_compilers` | Discovered local compilers, target triples, and availability status. |
+
+An agent can autonomously loop:
+1. Call `analyze_performance` on a hot function → see `-Rpass-missed` reason and `Block RThroughput`.
+2. Propose a refactored version.
+3. Call `compare_implementations(code_a, code_b, include_mca=True, max_regression_pct=0)` → objectively verify fewer instructions, fewer branches, and lower RThroughput before proposing the edit to you.
