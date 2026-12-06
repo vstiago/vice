@@ -68,6 +68,54 @@ function! s:pane_status_base(pane) abort
   return a:pane.compiler_id . l:flags
 endfunction
 
+function! vice#view#format_snapshot_badge(pane) abort
+  let l:snap = get(a:pane, 'snapshot', v:null)
+  if type(l:snap) != v:t_dict
+    return ''
+  endif
+  let l:prefix = empty(get(l:snap, 'label', '')) ? 'snap:' : ('snap:' . l:snap.label)
+  if type(a:pane.last_result) != v:t_dict || !get(a:pane.last_result, 'ok', 0)
+    return '[' . l:prefix . ' pinned]'
+  endif
+
+  let l:cur_insns = vice#core#count_instructions(a:pane.last_result)
+  let l:snap_insns = get(l:snap, 'instruction_count', 0)
+  if get(l:snap, 'has_instructions', 0) || l:cur_insns > 0
+    let l:delta = l:cur_insns - l:snap_insns
+    let l:unit = abs(l:delta) == 1 ? 'insn' : 'insns'
+  else
+    let l:cur_lines = len(get(a:pane.last_result, 'lines', []))
+    let l:delta = l:cur_lines - get(l:snap, 'line_count', 0)
+    let l:unit = abs(l:delta) == 1 ? 'line' : 'lines'
+  endif
+
+  if l:delta == 0
+    return '[' . l:prefix . ' =]'
+  elseif l:delta > 0
+    return '[' . l:prefix . ' +' . l:delta . ' ' . l:unit . ']'
+  else
+    return '[' . l:prefix . ' ' . l:delta . ' ' . l:unit . ']'
+  endif
+endfunction
+
+function! vice#view#update_pane_status(pane, ...) abort
+  let l:err_kind = a:0 > 0 ? a:1 : ''
+  let l:status = s:pane_status_base(a:pane)
+  if !empty(l:err_kind)
+    let l:status .= ' [STALE: ' . l:err_kind . ']'
+  elseif type(a:pane.last_result) == v:t_dict && get(a:pane.last_result, 'truncated', 0)
+    let l:status .= ' [TRUNCATED]'
+  endif
+  let l:badge = vice#view#format_snapshot_badge(a:pane)
+  if !empty(l:badge)
+    let l:status .= ' ' . l:badge
+  endif
+  if bufexists(a:pane.dst_bufnr)
+    call setbufvar(a:pane.dst_bufnr, 'vice_status', l:status)
+  endif
+  return l:status
+endfunction
+
 function! vice#view#render_highlights(sess) abort
   if empty(a:sess) || !bufexists(a:sess.src_bufnr)
     return
@@ -258,18 +306,14 @@ function! vice#view#on_compile_response(src_bufnr, pane_id, sent_tick, err, res)
     let l:pane.stale = 0
     call vice#compat#set_stale_dim(l:pane.dst_bufnr, 0)
 
-    let l:status = s:pane_status_base(l:pane)
-    if get(a:res, 'truncated', 0)
-      let l:status .= ' [TRUNCATED]'
-    endif
-    call setbufvar(l:pane.dst_bufnr, 'vice_status', l:status)
+    call vice#view#update_pane_status(l:pane)
     call vice#view#render_highlights(l:sess)
     call vice#view#render_metrics(l:sess)
     call vice#view#refresh_semantic_diff(l:sess)
   else
     let l:pane.stale = 1
     let l:err_kind = get(a:res, 'error_kind', 'compile_error')
-    call setbufvar(l:pane.dst_bufnr, 'vice_status', s:pane_status_base(l:pane) . ' [STALE: ' . l:err_kind . ']')
+    call vice#view#update_pane_status(l:pane, l:err_kind)
 
     if type(l:pane.last_result) == v:t_dict && get(l:pane.last_result, 'ok', 0)
       " Keep last valid assembly visible, dimmed with a stale indicator.
@@ -353,15 +397,64 @@ function! vice#view#on_cursor_moved(bufnr) abort
   endtry
 endfunction
 
+function! vice#view#refresh_snapshot_diff(sess, pane) abort
+  let l:snap = get(a:pane, 'snapshot', v:null)
+  if type(l:snap) != v:t_dict
+    return 0
+  endif
+  if !get(g:, 'vice_diff_cues', 1) || get(a:pane, 'stale', 0) || type(a:pane.last_result) != v:t_dict || !get(a:pane.last_result, 'ok', 0)
+    call vice#compat#clear_diff_cues(a:pane.dst_bufnr)
+    return 1
+  endif
+
+  let a:pane.snapshot_diff_seq = get(a:pane, 'snapshot_diff_seq', 0) + 1
+  let l:my_seq = a:pane.snapshot_diff_seq
+  let l:src_bufnr = a:sess.src_bufnr
+  let l:pane_id = a:pane.pane_id
+  let l:dst_bufnr = a:pane.dst_bufnr
+  let l:cur_lines = map(copy(get(a:pane.last_result, 'lines', [])), 'get(v:val, "text", "")')
+  call vice#rpc#request(
+        \ 'diff',
+        \ {'left_lines': l:snap.lines, 'right_lines': l:cur_lines},
+        \ {err, res -> s:on_snapshot_diff_response(l:my_seq, l:src_bufnr, l:pane_id, l:dst_bufnr, err, res)}
+        \ )
+  return 1
+endfunction
+
+function! s:on_snapshot_diff_response(seq, src_bufnr, pane_id, dst_bufnr, err, res) abort
+  if type(a:err) == v:t_dict || type(a:res) != v:t_dict
+    return
+  endif
+  let l:sess = vice#core#get_session(a:src_bufnr)
+  if empty(l:sess) || !has_key(l:sess.mirrors, a:pane_id)
+    return
+  endif
+  let l:pane = l:sess.mirrors[a:pane_id]
+  if type(get(l:pane, 'snapshot', v:null)) != v:t_dict || get(l:pane, 'snapshot_diff_seq', 0) != a:seq
+    return
+  endif
+  call vice#compat#apply_diff_cues(a:dst_bufnr, get(a:res, 'right_cues', {}))
+endfunction
+
 function! vice#view#refresh_semantic_diff(sess) abort
   if empty(a:sess)
     return
   endif
+
+  let l:any_snap = 0
+  for l:p in values(a:sess.mirrors)
+    if vice#view#refresh_snapshot_diff(a:sess, l:p)
+      let l:any_snap = 1
+    endif
+  endfor
+
   let l:ids = vice#view#sorted_pane_ids(a:sess.mirrors)
-  if !get(g:, 'vice_diff_cues', 1) || len(l:ids) != 2
+  if l:any_snap || !get(g:, 'vice_diff_cues', 1) || len(l:ids) != 2
     let s:diff_seq += 1
     for l:p in values(a:sess.mirrors)
-      call vice#compat#clear_diff_cues(l:p.dst_bufnr)
+      if type(get(l:p, 'snapshot', v:null)) != v:t_dict
+        call vice#compat#clear_diff_cues(l:p.dst_bufnr)
+      endif
     endfor
     return
   endif
@@ -400,6 +493,11 @@ function! s:on_diff_response(seq, src_bufnr, left_bufnr, right_bufnr, err, res) 
   if empty(l:sess) || len(l:sess.mirrors) != 2
     return
   endif
+  for l:p in values(l:sess.mirrors)
+    if type(get(l:p, 'snapshot', v:null)) == v:t_dict
+      return
+    endif
+  endfor
   call vice#compat#apply_diff_cues(a:left_bufnr, get(a:res, 'left_cues', {}))
   call vice#compat#apply_diff_cues(a:right_bufnr, get(a:res, 'right_cues', {}))
 endfunction

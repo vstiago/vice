@@ -57,6 +57,7 @@ function M.setup(opts)
       toggle_metrics = "<Plug>(ViceToggleMetrics)",
       remarks = "<Plug>(ViceRemarks)",
       explain = "<Plug>(ViceExplain)",
+      snapshot = "<Plug>(ViceSnapshot)",
       compilers = "<Plug>(ViceCompilers)",
       check_health = "<Plug>(ViceCheckHealth)",
       context = "<Plug>(ViceContext)",
@@ -109,6 +110,13 @@ end
 
 function M.explain(query)
   return vim.fn["vice#view#explain_opcode"](query or "")
+end
+
+function M.snapshot(arg)
+  if arg == true or arg == "clear" then
+    return vim.fn["vice#core#snapshot"](1, "clear")
+  end
+  return vim.fn["vice#core#snapshot"](0, type(arg) == "string" and arg or "")
 end
 
 function M.trust(path)

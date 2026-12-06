@@ -133,6 +133,8 @@ function! vice#core#open(compiler_id, extra_args) abort
         \ 'last_request_id': 0,
         \ 'last_tick': -1,
         \ 'stale': 0,
+        \ 'snapshot': v:null,
+        \ 'snapshot_diff_seq': 0,
         \ }
 
   let l:sess.mirrors[l:pane.pane_id] = l:pane
@@ -299,8 +301,7 @@ function! vice#core#set_flags(extra_args) abort
   let l:pane = vice#core#get_pane_for_buf(l:cur)
   if !empty(l:pane)
     let l:pane.extra_args = l:args
-    let l:flags_str = empty(l:args) ? '' : (' ' . join(l:args, ' '))
-    call setbufvar(l:pane.dst_bufnr, 'vice_status', l:pane.compiler_id . l:flags_str)
+    call vice#view#update_pane_status(l:pane)
     call vice#core#compile_pane(l:pane.src_bufnr, l:pane.pane_id)
     return
   endif
@@ -312,8 +313,7 @@ function! vice#core#set_flags(extra_args) abort
   endif
   for l:p in values(l:sess.mirrors)
     let l:p.extra_args = copy(l:args)
-    let l:flags_str = empty(l:args) ? '' : (' ' . join(l:args, ' '))
-    call setbufvar(l:p.dst_bufnr, 'vice_status', l:p.compiler_id . l:flags_str)
+    call vice#view#update_pane_status(l:p)
   endfor
   call vice#core#compile_all_mirrors(l:sess.src_bufnr)
 endfunction
@@ -333,8 +333,7 @@ function! s:toggle_remarks_on_pane(pane, pattern) abort
           \ ]
     let l:enabled = 1
   endif
-  let l:flags_str = empty(a:pane.extra_args) ? '' : (' ' . join(a:pane.extra_args, ' '))
-  call setbufvar(a:pane.dst_bufnr, 'vice_status', a:pane.compiler_id . l:flags_str)
+  call vice#view#update_pane_status(a:pane)
   return l:enabled
 endfunction
 
@@ -385,6 +384,87 @@ function! vice#core#toggle_syntax() abort
   call vice#compat#notify('Syntax flavor: ' . l:next, 'info')
   call vice#core#compile_all_mirrors(l:sess.src_bufnr)
   return l:next
+endfunction
+
+function! vice#core#count_instructions(result) abort
+  if type(a:result) != v:t_dict
+    return 0
+  endif
+  let l:n = 0
+  for l:line in get(a:result, 'lines', [])
+    if get(l:line, 'kind', '') ==# 'instruction'
+      let l:n += 1
+    endif
+  endfor
+  return l:n
+endfunction
+
+function! s:snapshot_target_panes(cur_buf) abort
+  let l:pane = vice#core#get_pane_for_buf(a:cur_buf)
+  if !empty(l:pane)
+    let l:sess = vice#core#get_session(l:pane.src_bufnr)
+    return [l:sess, [l:pane]]
+  endif
+  let l:sess = vice#core#get_session(a:cur_buf)
+  if empty(l:sess)
+    return [{}, []]
+  endif
+  let l:panes = []
+  for l:pid in vice#view#sorted_pane_ids(l:sess.mirrors)
+    call add(l:panes, l:sess.mirrors[l:pid])
+  endfor
+  return [l:sess, l:panes]
+endfunction
+
+function! vice#core#snapshot(bang, arg) abort
+  let [l:sess, l:panes] = s:snapshot_target_panes(bufnr('%'))
+  if empty(l:sess) || empty(l:panes)
+    call vice#compat#notify('No active vice pane for current buffer.', 'warn')
+    return 0
+  endif
+
+  let l:arg = trim(a:arg)
+  let l:do_clear = a:bang || l:arg ==? 'clear' || l:arg ==? 'reset' || l:arg ==? 'off'
+  if l:do_clear
+    for l:p in l:panes
+      let l:p.snapshot = v:null
+      let l:p.snapshot_diff_seq += 1
+      call vice#view#update_pane_status(l:p)
+      call vice#compat#clear_diff_cues(l:p.dst_bufnr)
+    endfor
+    call vice#view#refresh_semantic_diff(l:sess)
+    call vice#compat#notify('Snapshot cleared.', 'info')
+    return 0
+  endif
+
+  let l:pinned = 0
+  let l:summary = ''
+  for l:p in l:panes
+    if type(l:p.last_result) != v:t_dict || !get(l:p.last_result, 'ok', 0)
+      continue
+    endif
+    let l:lines = map(copy(get(l:p.last_result, 'lines', [])), 'get(v:val, "text", "")')
+    let l:insns = vice#core#count_instructions(l:p.last_result)
+    let l:p.snapshot = {
+          \ 'lines': l:lines,
+          \ 'instruction_count': l:insns,
+          \ 'line_count': len(l:lines),
+          \ 'has_instructions': l:insns > 0 ? 1 : 0,
+          \ 'label': l:arg,
+          \ }
+    call vice#view#update_pane_status(l:p)
+    let l:pinned += 1
+    let l:summary = l:insns > 0 ? (l:insns . (l:insns == 1 ? ' insn' : ' insns')) : (len(l:lines) . ' lines')
+  endfor
+
+  if l:pinned == 0
+    call vice#compat#notify('No compiled output available to snapshot yet.', 'warn')
+    return 0
+  endif
+
+  call vice#view#refresh_semantic_diff(l:sess)
+  call vice#compat#notify('Pinned snapshot baseline (' . l:summary . ').', 'info')
+  return l:pinned
 endfunction
 
 function! vice#core#toggle_demangle() abort
