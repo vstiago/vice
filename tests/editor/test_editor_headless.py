@@ -644,3 +644,95 @@ qall!
     assert int(str(result["cue_count"])) >= 1
     assert "[snap:" not in str(result["status_cleared"])
     assert result["snap_cleared"] == 1
+
+
+@pytest.mark.parametrize("editor", ["nvim", "vim"])
+def test_headless_editor_m8_register_and_ssa_highlighting(
+    editor: str,
+    tmp_path: Path,
+) -> None:
+    """Verify x86-64/ARM64 register-family & LLVM SSA cursor highlighting + toggle."""
+    out_json = tmp_path / f"{editor}_m8_reg_hl.json"
+    script_path = tmp_path / f"run_m8_reg_hl_{editor}.vim"
+    script_path.write_text(
+        r"""
+set nocompatible
+set nomore
+let &runtimepath = $VICE_TEST_REPO . ',' . &runtimepath
+let g:vice_python_cmd = $VICE_TEST_PYTHON
+
+runtime plugin/vice.vim
+
+" 1. x86-64 Intel register family: eax <-> rax <-> al scoped to enclosing function
+enew!
+setlocal filetype=asm
+call setline(1, [
+      \ 'foo(int):',
+      \ '  mov eax, ecx',
+      \ '  add rax, 1',
+      \ '  movzx rdx, al',
+      \ '  ret',
+      \ 'bar(int):',
+      \ '  mov eax, 42',
+      \ '  ret',
+      \ ])
+let s:buf = bufnr('%')
+call cursor(2, 7)
+let s:x86_count = vice#view#highlight_reg_under_cursor(s:buf)
+
+" 2. ARM64 register family: w0 <-> x0
+enew!
+setlocal filetype=asm
+call setline(1, [
+      \ 'arm_fn:',
+      \ '  add w0, w0, #1',
+      \ '  str x0, [sp]',
+      \ '  ret',
+      \ ])
+let s:buf2 = bufnr('%')
+call cursor(2, 7)
+let s:arm_count = vice#view#highlight_reg_under_cursor(s:buf2)
+
+" 3. LLVM IR SSA value: %sum matches %sum only (not %sum2, not next function)
+enew!
+setlocal filetype=llvm
+call setline(1, [
+      \ 'define i32 @f(i32 %x) {',
+      \ '  %sum = add i32 %x, 1',
+      \ '  %sum2 = mul i32 %sum, 2',
+      \ '  ret i32 %sum',
+      \ '}',
+      \ 'define i32 @g(i32 %sum) {',
+      \ '  ret i32 %sum',
+      \ '}',
+      \ ])
+let s:buf3 = bufnr('%')
+call cursor(2, 4)
+let s:ssa_count = vice#view#highlight_reg_under_cursor(s:buf3)
+
+" 4. Toggle off clears highlights
+let s:toggled_off = vice#view#toggle_reg_highlight()
+let s:after_off = vice#view#highlight_reg_under_cursor(s:buf3)
+let s:toggled_on = vice#view#toggle_reg_highlight()
+
+call writefile([json_encode({
+      \ 'x86_count': s:x86_count,
+      \ 'arm_count': s:arm_count,
+      \ 'ssa_count': s:ssa_count,
+      \ 'toggled_off': s:toggled_off,
+      \ 'after_off': s:after_off,
+      \ 'toggled_on': s:toggled_on,
+      \ })], $VICE_TEST_OUT)
+qall!
+""",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+    result = _run_editor_script(editor, script_path, out_json, source_file=SAMPLE_PY)
+    assert result["x86_count"] == 3
+    assert result["arm_count"] == 3
+    assert result["ssa_count"] == 3
+    assert result["toggled_off"] == 0
+    assert result["after_off"] == 0
+    assert result["toggled_on"] == 1
