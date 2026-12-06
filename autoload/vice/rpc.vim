@@ -7,6 +7,9 @@ let s:next_id = 1
 let s:pending = {}
 let s:nvim_partial = ''
 let s:stderr_tail = []
+let s:start_time = 0
+let s:consecutive_crashes = 0
+let s:backoff_until = 0
 
 function! vice#rpc#is_running() abort
   if has('nvim')
@@ -38,6 +41,7 @@ function! s:handle_ndjson_line(line) abort
   if type(l:msg) != v:t_dict || !has_key(l:msg, 'id')
     return
   endif
+  let s:consecutive_crashes = 0
 
   let l:key = string(l:msg['id'])
   if !has_key(s:pending, l:key)
@@ -115,14 +119,41 @@ function! s:fail_all_pending(message) abort
 endfunction
 
 function! s:on_exit(job_or_id, status, ...) abort
+  " Ignore late exit callbacks from an older, already-replaced worker job.
+  if has('nvim')
+    if s:job <= 0 || a:job_or_id != s:job
+      return
+    endif
+  else
+    if type(s:job) != v:t_job || a:job_or_id != s:job
+      return
+    endif
+  endif
+
   let s:nvim_partial = ''
   let s:job = has('nvim') ? 0 : v:null
-  call s:fail_all_pending('vice worker exited (status ' . a:status . ')')
+  let l:detail = ''
+  if a:status != 0 && !empty(s:stderr_tail)
+    let l:detail = ': ' . s:stderr_tail[-1]
+  endif
+  if a:status != 0 && (localtime() - s:start_time) <= 2
+    let s:consecutive_crashes += 1
+    if s:consecutive_crashes >= 3
+      let s:backoff_until = localtime() + 5
+    endif
+  else
+    let s:consecutive_crashes = 0
+  endif
+  call s:fail_all_pending('vice worker exited (status ' . a:status . ')' . l:detail)
 endfunction
 
 function! vice#rpc#ensure_started() abort
   if vice#rpc#is_running()
     return 1
+  endif
+  if s:backoff_until > 0 && localtime() < s:backoff_until
+    call vice#compat#notify('vice worker crashed repeatedly; backing off briefly. Check :ViceCheckHealth.', 'error')
+    return 0
   endif
 
   let l:engine = vice#bootstrap#resolve_engine()
@@ -135,6 +166,7 @@ function! vice#rpc#ensure_started() abort
 
   let s:nvim_partial = ''
   let s:stderr_tail = []
+  let s:start_time = localtime()
 
   if has('nvim')
     let l:opts = {
@@ -208,6 +240,13 @@ function! vice#rpc#request(method, params, callback) abort
   catch
     if has_key(s:pending, string(l:id))
       call remove(s:pending, string(l:id))
+    endif
+    if type(a:callback) == v:t_func
+      let l:Cb = a:callback
+      try
+        call call(l:Cb, [{'code': -32001, 'message': 'Failed to write to vice RPC worker: ' . v:exception}, v:null])
+      catch
+      endtry
     endif
     return 0
   endtry

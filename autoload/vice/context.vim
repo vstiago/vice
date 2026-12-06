@@ -69,7 +69,7 @@ function! vice#context#build_dict(src_bufnr, start_line, end_line) abort
 
   let l:mirrors_out = []
   if !empty(l:sess)
-    for l:pane_id in sort(keys(l:sess.mirrors))
+    for l:pane_id in vice#view#sorted_pane_ids(l:sess.mirrors)
       let l:slice = s:collect_mirror_slice(l:sess.mirrors[l:pane_id], l:s, l:e)
       if !empty(l:slice)
         call add(l:mirrors_out, l:slice)
