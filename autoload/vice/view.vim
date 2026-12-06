@@ -1,22 +1,66 @@
 " autoload/vice/view.vim — Compiler-agnostic View renderer, highlights & cursor sync
 
 let s:syncing = 0
+let s:diff_seq = 0
+
+function! s:buf_line_count(bufnr) abort
+  if !bufexists(a:bufnr)
+    return 0
+  endif
+  if has('nvim')
+    return nvim_buf_line_count(a:bufnr)
+  endif
+  let l:info = getbufinfo(a:bufnr)
+  return empty(l:info) ? 0 : get(l:info[0], 'linecount', 0)
+endfunction
+
+function! s:pane_seq_num(pane_id) abort
+  return str2nr(substitute(a:pane_id, '^pane_', '', ''))
+endfunction
+
+function! s:compare_pane_ids(a, b) abort
+  let l:na = s:pane_seq_num(a:a)
+  let l:nb = s:pane_seq_num(a:b)
+  return l:na == l:nb ? 0 : (l:na > l:nb ? 1 : -1)
+endfunction
+
+function! vice#view#sorted_pane_ids(mirrors) abort
+  return sort(keys(a:mirrors), function('s:compare_pane_ids'))
+endfunction
 
 function! s:write_scratch_lines(bufnr, lines) abort
   if !bufexists(a:bufnr)
     return
   endif
+  let l:winid = bufwinid(a:bufnr)
+  let l:saved_view = {}
+  if l:winid != -1
+    let l:saved_view = win_execute(l:winid, 'let s:_tmp_view = winsaveview()') ==# '' ? get(s:, '_tmp_view', {}) : {}
+  endif
+
+  let l:new_lines = empty(a:lines) ? [''] : a:lines
+  let l:old_count = s:buf_line_count(a:bufnr)
   call setbufvar(a:bufnr, '&modifiable', 1)
   try
-    silent! call deletebufline(a:bufnr, 1, '$')
-    if empty(a:lines)
-      call setbufline(a:bufnr, 1, [''])
-    else
-      call setbufline(a:bufnr, 1, a:lines)
+    call setbufline(a:bufnr, 1, l:new_lines)
+    if l:old_count > len(l:new_lines)
+      silent! call deletebufline(a:bufnr, len(l:new_lines) + 1, '$')
     endif
   finally
     call setbufvar(a:bufnr, '&modifiable', 0)
   endtry
+
+  if l:winid != -1 && !empty(l:saved_view)
+    let l:max_ln = len(l:new_lines)
+    if get(l:saved_view, 'lnum', 1) > l:max_ln
+      let l:saved_view.lnum = l:max_ln
+    endif
+    if get(l:saved_view, 'topline', 1) > l:max_ln
+      let l:saved_view.topline = max([1, l:max_ln - 5])
+    endif
+    let s:_tmp_view = l:saved_view
+    silent! call win_execute(l:winid, 'call winrestview(s:_tmp_view)')
+  endif
 endfunction
 
 function! s:pane_status_base(pane) abort
@@ -101,9 +145,9 @@ function! vice#view#render_metrics(sess) abort
   endif
 
   let l:counts = {}
-  for l:pid in sort(keys(a:sess.mirrors))
+  for l:pid in vice#view#sorted_pane_ids(a:sess.mirrors)
     let l:pane = a:sess.mirrors[l:pid]
-    if type(l:pane.last_result) != v:t_dict || !get(l:pane.last_result, 'ok', 0)
+    if get(l:pane, 'stale', 0) || type(l:pane.last_result) != v:t_dict || !get(l:pane.last_result, 'ok', 0)
       continue
     endif
     for l:line in get(l:pane.last_result, 'lines', [])
@@ -138,6 +182,38 @@ function! vice#view#toggle_metrics() abort
   return l:sess.show_metrics
 endfunction
 
+function! vice#view#render_diagnostics(sess) abort
+  if empty(a:sess) || !bufexists(a:sess.src_bufnr)
+    return
+  endif
+  let l:src_tail = tolower(fnamemodify(bufname(a:sess.src_bufnr), ':t'))
+  let l:multi = len(a:sess.mirrors) > 1
+  let l:merged = []
+  let l:seen = {}
+
+  for l:pid in vice#view#sorted_pane_ids(a:sess.mirrors)
+    let l:pane = a:sess.mirrors[l:pid]
+    let l:prefix = l:multi ? ('[' . get(l:pane, 'compiler_id', 'vice') . '] ') : ''
+    for l:d in get(l:pane, 'diagnostics', [])
+      let l:item = copy(l:d)
+      let l:msg = get(l:item, 'message', '')
+      let l:dfile = get(l:item, 'file', '')
+      let l:dtail = tolower(fnamemodify(l:dfile, ':t'))
+      if !empty(l:dfile) && l:dfile !=# '<stdin>' && !empty(l:src_tail) && l:dtail !=# l:src_tail
+        let l:msg = fnamemodify(l:dfile, ':t') . ': ' . l:msg
+      endif
+      let l:item.message = l:prefix . l:msg
+      let l:dedup = string(get(l:item, 'line', 0)) . '|' . get(l:item, 'severity', '') . '|' . l:item.message
+      if !has_key(l:seen, l:dedup)
+        let l:seen[l:dedup] = 1
+        call add(l:merged, l:item)
+      endif
+    endfor
+  endfor
+
+  call vice#compat#set_diagnostics(a:sess.src_bufnr, l:merged)
+endfunction
+
 function! vice#view#on_compile_response(src_bufnr, pane_id, sent_tick, err, res) abort
   let l:sess = vice#core#get_session(a:src_bufnr)
   if empty(l:sess) || !has_key(l:sess.mirrors, a:pane_id)
@@ -161,14 +237,19 @@ function! vice#view#on_compile_response(src_bufnr, pane_id, sent_tick, err, res)
     return
   endif
 
-  " Drop stale async responses superseded by a newer buffer tick.
+  " Drop stale async responses superseded by a newer buffer tick or request_id.
   let l:resp_tick = get(a:res, 'buffer_tick', a:sent_tick)
   if type(l:resp_tick) == v:t_number && l:resp_tick < l:pane.last_tick
     return
   endif
+  let l:resp_req_id = get(a:res, 'request_id', v:null)
+  if type(l:resp_req_id) == v:t_number && l:pane.last_request_id > 0 && l:resp_req_id < l:pane.last_request_id
+    return
+  endif
 
   let l:diags = get(a:res, 'diagnostics', [])
-  call vice#compat#set_diagnostics(a:src_bufnr, l:diags)
+  let l:pane.diagnostics = l:diags
+  call vice#view#render_diagnostics(l:sess)
 
   if get(a:res, 'ok', 0)
     let l:text_lines = map(copy(get(a:res, 'lines', [])), 'get(v:val, "text", "")')
@@ -213,12 +294,12 @@ function! s:safe_move_win_cursor(winid, bufnr, target_line) abort
   if a:winid <= 0 || !bufexists(a:bufnr) || a:target_line < 1
     return
   endif
-  let l:max_line = len(getbufline(a:bufnr, 1, '$'))
+  let l:max_line = s:buf_line_count(a:bufnr)
   if l:max_line < 1
     return
   endif
   let l:clamped = a:target_line > l:max_line ? l:max_line : a:target_line
-  silent! call win_execute(a:winid, 'call cursor(' . l:clamped . ', 1)')
+  silent! call win_execute(a:winid, 'call cursor(' . l:clamped . ', 1) | silent! normal! zv')
 endfunction
 
 function! vice#view#on_cursor_moved(bufnr) abort
@@ -273,11 +354,12 @@ function! vice#view#on_cursor_moved(bufnr) abort
 endfunction
 
 function! vice#view#refresh_semantic_diff(sess) abort
-  if empty(a:sess) || !get(g:, 'vice_diff_cues', 1)
+  if empty(a:sess)
     return
   endif
-  let l:ids = sort(keys(a:sess.mirrors))
-  if len(l:ids) != 2
+  let l:ids = vice#view#sorted_pane_ids(a:sess.mirrors)
+  if !get(g:, 'vice_diff_cues', 1) || len(l:ids) != 2
+    let s:diff_seq += 1
     for l:p in values(a:sess.mirrors)
       call vice#compat#clear_diff_cues(l:p.dst_bufnr)
     endfor
@@ -286,6 +368,11 @@ function! vice#view#refresh_semantic_diff(sess) abort
 
   let l:left = a:sess.mirrors[l:ids[0]]
   let l:right = a:sess.mirrors[l:ids[1]]
+  if get(l:left, 'stale', 0) || get(l:right, 'stale', 0)
+    call vice#compat#clear_diff_cues(l:left.dst_bufnr)
+    call vice#compat#clear_diff_cues(l:right.dst_bufnr)
+    return
+  endif
   if type(l:left.last_result) != v:t_dict || !get(l:left.last_result, 'ok', 0)
     return
   endif
@@ -293,17 +380,24 @@ function! vice#view#refresh_semantic_diff(sess) abort
     return
   endif
 
+  let s:diff_seq += 1
+  let l:my_seq = s:diff_seq
+  let l:src_bufnr = a:sess.src_bufnr
   let l:left_lines = map(copy(get(l:left.last_result, 'lines', [])), 'get(v:val, "text", "")')
   let l:right_lines = map(copy(get(l:right.last_result, 'lines', [])), 'get(v:val, "text", "")')
   call vice#rpc#request(
         \ 'diff',
         \ {'left_lines': l:left_lines, 'right_lines': l:right_lines},
-        \ {err, res -> s:on_diff_response(l:left.dst_bufnr, l:right.dst_bufnr, err, res)}
+        \ {err, res -> s:on_diff_response(l:my_seq, l:src_bufnr, l:left.dst_bufnr, l:right.dst_bufnr, err, res)}
         \ )
 endfunction
 
-function! s:on_diff_response(left_bufnr, right_bufnr, err, res) abort
-  if type(a:err) == v:t_dict || type(a:res) != v:t_dict
+function! s:on_diff_response(seq, src_bufnr, left_bufnr, right_bufnr, err, res) abort
+  if a:seq != s:diff_seq || type(a:err) == v:t_dict || type(a:res) != v:t_dict
+    return
+  endif
+  let l:sess = vice#core#get_session(a:src_bufnr)
+  if empty(l:sess) || len(l:sess.mirrors) != 2
     return
   endif
   call vice#compat#apply_diff_cues(a:left_bufnr, get(a:res, 'left_cues', {}))

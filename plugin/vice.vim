@@ -87,8 +87,8 @@ xnoremap <silent> <Plug>(ViceContext)         :ViceContext<CR>
 " Refresh default light/dark highlight palettes whenever colorscheme or background changes.
 augroup ViceHighlights
   autocmd!
-  autocmd ColorScheme * call vice#compat#define_default_highlights()
-  autocmd OptionSet background call vice#compat#define_default_highlights()
+  autocmd ColorScheme * call vice#compat#define_default_highlights(0)
+  autocmd OptionSet background call vice#compat#define_default_highlights(1)
 augroup END
 
 call vice#compat#define_default_highlights()

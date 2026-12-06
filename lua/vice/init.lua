@@ -42,7 +42,7 @@ function M.setup(opts)
     end
   end
 
-  if opts.python_cmd ~= nil then
+  if opts.python_cmd ~= nil or opts.prefer_bundled_core ~= nil then
     vim.fn["vice#bootstrap#reset_cache"]()
   end
 
@@ -64,7 +64,8 @@ function M.setup(opts)
     for action, lhs in pairs(opts.keymaps) do
       local rhs = map_targets[action]
       if rhs and type(lhs) == "string" and lhs ~= "" then
-        vim.keymap.set("n", lhs, rhs, { silent = true, desc = "vice: " .. action })
+        local modes = action == "context" and { "n", "x" } or "n"
+        vim.keymap.set(modes, lhs, rhs, { silent = true, desc = "vice: " .. action })
       end
     end
   end

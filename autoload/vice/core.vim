@@ -125,6 +125,7 @@ function! vice#core#open(compiler_id, extra_args) abort
         \ 'syntax': get(g:, 'vice_syntax', 'intel'),
         \ 'demangle': get(g:, 'vice_demangle', 1),
         \ 'last_result': v:null,
+        \ 'diagnostics': [],
         \ 'last_request_id': 0,
         \ 'last_tick': -1,
         \ 'stale': 0,
@@ -393,24 +394,44 @@ function! vice#core#toggle_demangle() abort
   return l:next
 endfunction
 
-function! vice#core#trust_file(path) abort
-  let l:target = empty(a:path) ? expand('%:p:h') . '/.vice.toml' : fnamemodify(a:path, ':p')
-  if !filereadable(l:target)
-    " Try compile_commands.json in same directory if default .vice.toml was absent.
-    if empty(a:path)
-      let l:alt = expand('%:p:h') . '/compile_commands.json'
-      if filereadable(l:alt)
-        let l:target = l:alt
+function! s:find_trust_candidate(start_dir) abort
+  let l:dir = fnamemodify(a:start_dir, ':p:h')
+  let l:prev = ''
+  while !empty(l:dir) && l:dir !=# l:prev
+    for l:rel in ['.vice.toml', 'compile_commands.json', 'build/compile_commands.json']
+      let l:cand = l:dir . '/' . l:rel
+      if filereadable(l:cand)
+        return fnamemodify(l:cand, ':p')
       endif
+    endfor
+    let l:prev = l:dir
+    let l:dir = fnamemodify(l:dir, ':h')
+  endwhile
+  return ''
+endfunction
+
+function! vice#core#trust_file(path) abort
+  let l:cur_buf = bufnr('%')
+  let l:sess = vice#core#get_session(l:cur_buf)
+  let l:src_buf = empty(l:sess) ? l:cur_buf : l:sess.src_bufnr
+  let l:src_name = bufname(l:src_buf)
+  let l:start_dir = empty(l:src_name) ? getcwd() : fnamemodify(l:src_name, ':p')
+
+  if empty(a:path)
+    let l:target = s:find_trust_candidate(l:start_dir)
+    if empty(l:target)
+      call vice#compat#notify('No .vice.toml or compile_commands.json found in parent directories.', 'error')
+      return
+    endif
+  else
+    let l:target = fnamemodify(a:path, ':p')
+    if !filereadable(l:target)
+      call vice#compat#notify('File not found to trust: ' . l:target, 'error')
+      return
     endif
   endif
-  if !filereadable(l:target)
-    call vice#compat#notify('File not found to trust: ' . l:target, 'error')
-    return
-  endif
 
-  let l:cur_buf = bufnr('%')
-  call vice#rpc#request('trust', {'path': l:target}, {err, res -> s:on_trust_done(l:cur_buf, l:target, err, res)})
+  call vice#rpc#request('trust', {'path': l:target}, {err, res -> s:on_trust_done(l:src_buf, l:target, err, res)})
 endfunction
 
 function! s:on_trust_done(src_bufnr, target, err, res) abort
@@ -495,6 +516,8 @@ function! vice#core#on_dst_closed(dst_bufnr) abort
   else
     call vice#view#render_highlights(l:sess)
     call vice#view#render_metrics(l:sess)
+    call vice#view#render_diagnostics(l:sess)
+    call vice#view#refresh_semantic_diff(l:sess)
   endif
 endfunction
 

@@ -30,51 +30,54 @@ function! vice#compat#ensure_signs_defined() abort
   let s:signs_defined = 1
 endfunction
 
-function! vice#compat#define_default_highlights() abort
+function! vice#compat#define_default_highlights(...) abort
+  let l:force = a:0 > 0 && a:1 ? 1 : 0
+  let l:hi = l:force ? 'highlight!' : 'highlight default'
+  let l:hilink = l:force ? 'highlight! link' : 'highlight default link'
   if &background ==# 'light'
-    highlight default ViceLine1  ctermbg=195 guibg=#e6f2ff
-    highlight default ViceLine2  ctermbg=194 guibg=#e6f7e6
-    highlight default ViceLine3  ctermbg=225 guibg=#f5e6ff
-    highlight default ViceLine4  ctermbg=230 guibg=#fff8e1
-    highlight default ViceLine5  ctermbg=224 guibg=#ffe8ec
-    highlight default ViceLine6  ctermbg=195 guibg=#e0f7fa
-    highlight default ViceLine7  ctermbg=229 guibg=#f9fbe7
-    highlight default ViceLine8  ctermbg=225 guibg=#fce4ec
-    highlight default ViceLine9  ctermbg=194 guibg=#e8f5e9
-    highlight default ViceLine10 ctermbg=189 guibg=#ede7f6
-    highlight default ViceLine11 ctermbg=223 guibg=#fff3e0
-    highlight default ViceLine12 ctermbg=195 guibg=#e1f5fe
-    highlight default ViceLine13 ctermbg=254 guibg=#eeeeee
-    highlight default ViceLine14 ctermbg=224 guibg=#fbe9e7
-    highlight default ViceLine15 ctermbg=194 guibg=#e0f2f1
-    highlight default ViceLine16 ctermbg=225 guibg=#f3e5f5
-    highlight default ViceStale  ctermfg=244 guifg=#8a8a8a
-    highlight default link ViceDiffAdd DiffAdd
-    highlight default link ViceDiffDelete DiffDelete
-    highlight default link ViceDiffChange DiffChange
-    highlight default link ViceMetric Comment
+    execute l:hi . ' ViceLine1  ctermbg=195 guibg=#e6f2ff'
+    execute l:hi . ' ViceLine2  ctermbg=194 guibg=#e6f7e6'
+    execute l:hi . ' ViceLine3  ctermbg=225 guibg=#f5e6ff'
+    execute l:hi . ' ViceLine4  ctermbg=230 guibg=#fff8e1'
+    execute l:hi . ' ViceLine5  ctermbg=224 guibg=#ffe8ec'
+    execute l:hi . ' ViceLine6  ctermbg=195 guibg=#e0f7fa'
+    execute l:hi . ' ViceLine7  ctermbg=229 guibg=#f9fbe7'
+    execute l:hi . ' ViceLine8  ctermbg=225 guibg=#fce4ec'
+    execute l:hi . ' ViceLine9  ctermbg=194 guibg=#e8f5e9'
+    execute l:hi . ' ViceLine10 ctermbg=189 guibg=#ede7f6'
+    execute l:hi . ' ViceLine11 ctermbg=223 guibg=#fff3e0'
+    execute l:hi . ' ViceLine12 ctermbg=195 guibg=#e1f5fe'
+    execute l:hi . ' ViceLine13 ctermbg=254 guibg=#eeeeee'
+    execute l:hi . ' ViceLine14 ctermbg=224 guibg=#fbe9e7'
+    execute l:hi . ' ViceLine15 ctermbg=194 guibg=#e0f2f1'
+    execute l:hi . ' ViceLine16 ctermbg=225 guibg=#f3e5f5'
+    execute l:hi . ' ViceStale  ctermfg=244 guifg=#8a8a8a'
+    execute l:hilink . ' ViceDiffAdd DiffAdd'
+    execute l:hilink . ' ViceDiffDelete DiffDelete'
+    execute l:hilink . ' ViceDiffChange DiffChange'
+    execute l:hilink . ' ViceMetric Comment'
   else
-    highlight default ViceLine1  ctermbg=17  guibg=#1a2639
-    highlight default ViceLine2  ctermbg=22  guibg=#1a2e22
-    highlight default ViceLine3  ctermbg=53  guibg=#2c1d38
-    highlight default ViceLine4  ctermbg=58  guibg=#332b18
-    highlight default ViceLine5  ctermbg=52  guibg=#381d22
-    highlight default ViceLine6  ctermbg=23  guibg=#173036
-    highlight default ViceLine7  ctermbg=58  guibg=#292e1a
-    highlight default ViceLine8  ctermbg=53  guibg=#361c2e
-    highlight default ViceLine9  ctermbg=22  guibg=#1b3326
-    highlight default ViceLine10 ctermbg=17  guibg=#211f3b
-    highlight default ViceLine11 ctermbg=94  guibg=#382616
-    highlight default ViceLine12 ctermbg=23  guibg=#182b3a
-    highlight default ViceLine13 ctermbg=236 guibg=#2a2a2e
-    highlight default ViceLine14 ctermbg=52  guibg=#36201c
-    highlight default ViceLine15 ctermbg=23  guibg=#17332f
-    highlight default ViceLine16 ctermbg=53  guibg=#2e1e36
-    highlight default ViceStale  ctermfg=242 guifg=#6e7681
-    highlight default link ViceDiffAdd DiffAdd
-    highlight default link ViceDiffDelete DiffDelete
-    highlight default link ViceDiffChange DiffChange
-    highlight default link ViceMetric Comment
+    execute l:hi . ' ViceLine1  ctermbg=17  guibg=#1a2639'
+    execute l:hi . ' ViceLine2  ctermbg=22  guibg=#1a2e22'
+    execute l:hi . ' ViceLine3  ctermbg=53  guibg=#2c1d38'
+    execute l:hi . ' ViceLine4  ctermbg=58  guibg=#332b18'
+    execute l:hi . ' ViceLine5  ctermbg=52  guibg=#381d22'
+    execute l:hi . ' ViceLine6  ctermbg=23  guibg=#173036'
+    execute l:hi . ' ViceLine7  ctermbg=58  guibg=#292e1a'
+    execute l:hi . ' ViceLine8  ctermbg=53  guibg=#361c2e'
+    execute l:hi . ' ViceLine9  ctermbg=22  guibg=#1b3326'
+    execute l:hi . ' ViceLine10 ctermbg=17  guibg=#211f3b'
+    execute l:hi . ' ViceLine11 ctermbg=94  guibg=#382616'
+    execute l:hi . ' ViceLine12 ctermbg=23  guibg=#182b3a'
+    execute l:hi . ' ViceLine13 ctermbg=236 guibg=#2a2a2e'
+    execute l:hi . ' ViceLine14 ctermbg=52  guibg=#36201c'
+    execute l:hi . ' ViceLine15 ctermbg=23  guibg=#17332f'
+    execute l:hi . ' ViceLine16 ctermbg=53  guibg=#2e1e36'
+    execute l:hi . ' ViceStale  ctermfg=242 guifg=#6e7681'
+    execute l:hilink . ' ViceDiffAdd DiffAdd'
+    execute l:hilink . ' ViceDiffDelete DiffDelete'
+    execute l:hilink . ' ViceDiffChange DiffChange'
+    execute l:hilink . ' ViceMetric Comment'
   endif
   call vice#compat#ensure_signs_defined()
 endfunction
