@@ -1,8 +1,12 @@
 """Zero-dependency Model Context Protocol (MCP) JSON-RPC 2.0 stdio server.
 
-Exposes three structured compiler-exploration tools to MCP-compatible AI agents:
+Exposes six structured compiler-exploration & performance-tuning tools to
+MCP-compatible AI agents:
 - ``compile_code``: compile source code and return Schema v1 assembly/IR + mappings
 - ``compare_compilers``: compile with two compiler/flag specs + label-normalized diff
+- ``compare_implementations``: diff two code implementations with instruction/branch/SIMD/MCA deltas
+- ``analyze_performance``: combine ``llvm-mca`` throughput metrics with Clang ``-Rpass*`` remarks
+- ``explain_opcode``: offline x86-64, ARM64, Python, JVM & WebAssembly opcode reference
 - ``list_compilers``: list available built-in, user ``compilers.toml``, and plugin compilers
 
 Runs strictly on Python 3.11+ stdlib over binary UTF-8 NDJSON stdio.
@@ -11,13 +15,21 @@ Runs strictly on Python 3.11+ stdlib over binary UTF-8 NDJSON stdio.
 from __future__ import annotations
 
 import json
+import re
 import sys
 from collections.abc import Mapping
 from typing import Any, BinaryIO, cast
 
 from vice_core import __version__
+from vice_core.codegen_diff import (
+    compare_code_versions,
+    extract_codegen_metrics,
+    extract_mca_metrics,
+    format_markdown_report,
+)
 from vice_core.config import WorkspaceTrustStore
 from vice_core.diff import semantic_diff
+from vice_core.opcodes import explain_opcode
 from vice_core.registry import CompilerRegistry, compile_source
 from vice_core.schema import CompileRequest, SyntaxFlavor
 
@@ -143,6 +155,101 @@ TOOLS_SPEC: tuple[dict[str, Any], ...] = (
         },
     },
     {
+        "name": "compare_implementations",
+        "description": (
+            "Compile two code implementations (before vs after) with the same compiler/flags and "
+            "return semantic diff, instruction/branch/call/SIMD deltas, optional llvm-mca "
+            "Block RThroughput/IPC delta, and a Markdown summary."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "code_a": {"type": "string", "description": "Baseline implementation source code"},
+                "code_b": {"type": "string", "description": "Candidate implementation source code"},
+                "label_a": {"type": "string", "default": "before"},
+                "label_b": {"type": "string", "default": "after"},
+                "filetype": {"type": "string"},
+                "compiler_id": {"type": "string", "default": "auto"},
+                "extra_args": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "default": [],
+                },
+                "syntax": {
+                    "type": "string",
+                    "enum": ["intel", "att", "auto"],
+                    "default": "intel",
+                },
+                "demangle": {"type": "boolean", "default": True},
+                "include_mca": {"type": "boolean", "default": False},
+                "mcpu": {"type": "string", "description": "Optional target CPU for llvm-mca"},
+                "max_regression_pct": {
+                    "type": "number",
+                    "description": "Optional max allowed instruction/RThroughput growth percent",
+                },
+            },
+            "required": ["code_a", "code_b"],
+        },
+    },
+    {
+        "name": "analyze_performance",
+        "description": (
+            "Analyze compiled codegen performance by combining instruction/branch/SIMD metrics, "
+            "llvm-mca throughput/IPC reports, and Clang optimization remarks (-Rpass/-Rpass-missed/-Rpass-analysis)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "source_text": {"type": "string", "description": "Source code to analyze"},
+                "source_path": {"type": "string"},
+                "filetype": {"type": "string", "default": "cpp"},
+                "compiler_id": {"type": "string", "default": "clang"},
+                "extra_args": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "default": ["-O2"],
+                },
+                "mcpu": {"type": "string", "description": "Optional target CPU for llvm-mca"},
+                "remarks_pattern": {
+                    "type": "string",
+                    "default": ".*",
+                    "description": "Clang -Rpass regex filter (default: '.*')",
+                },
+                "syntax": {
+                    "type": "string",
+                    "enum": ["intel", "att", "auto"],
+                    "default": "intel",
+                },
+                "demangle": {"type": "boolean", "default": True},
+            },
+            "required": ["source_text"],
+        },
+    },
+    {
+        "name": "explain_opcode",
+        "description": (
+            "Look up offline ISA documentation for an x86-64, ARM64, Python bytecode, JVM bytecode, "
+            "or WebAssembly instruction mnemonic or full assembly line."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "mnemonic": {
+                    "type": "string",
+                    "description": "Opcode mnemonic (e.g. 'cmovg', 'csel', 'i32.mul') or full line",
+                },
+                "arch": {
+                    "type": "string",
+                    "enum": ["auto", "x86-64", "arm64", "python", "jvm", "wasm"],
+                    "default": "auto",
+                },
+                "compiler_id": {"type": "string"},
+                "target": {"type": "string"},
+            },
+            "required": ["mnemonic"],
+        },
+    },
+    {
         "name": "list_compilers",
         "description": "List all detected built-in, user compilers.toml, and entry-point plugin compilers.",
         "inputSchema": {
@@ -188,6 +295,25 @@ def _as_syntax(raw: Any) -> SyntaxFlavor:
     if val not in ("intel", "att", "auto"):
         raise ValueError(f"Invalid syntax: {val!r}")
     return cast(SyntaxFlavor, val)
+
+
+_SAFE_MCPU_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+
+
+def _as_safe_mcpu(raw: Any) -> str | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, str) or not _SAFE_MCPU_RE.match(raw):
+        raise ValueError(f"Invalid mcpu value: {raw!r}")
+    return raw
+
+
+def _as_safe_remarks_pattern(raw: Any) -> str:
+    if raw is None:
+        return ".*"
+    if not isinstance(raw, str) or not raw or len(raw) > 128 or "\n" in raw or "\x00" in raw:
+        raise ValueError("Invalid remarks_pattern")
+    return raw
 
 
 class McpServer:
@@ -313,6 +439,146 @@ class McpServer:
                 "content": [{"type": "text", "text": json.dumps(compare_payload, indent=2)}],
                 "structuredContent": compare_payload,
                 "isError": not (left_res.ok and right_res.ok),
+            }
+
+        if name == "compare_implementations":
+            code_a = arguments.get("code_a")
+            code_b = arguments.get("code_b")
+            if not isinstance(code_a, str) or not isinstance(code_b, str):
+                raise ValueError("compare_implementations requires string 'code_a' and 'code_b'")
+            mcpu = _as_safe_mcpu(arguments.get("mcpu"))
+            cmp_mca_args: tuple[str, ...] = (f"-mcpu={mcpu}",) if mcpu else ()
+            max_reg_raw = arguments.get("max_regression_pct")
+            max_reg: float | None = None
+            if max_reg_raw is not None:
+                if isinstance(max_reg_raw, bool) or not isinstance(max_reg_raw, (int, float)):
+                    raise ValueError("max_regression_pct must be a number")
+                max_reg = float(max_reg_raw)
+            diff_res = compare_code_versions(
+                left_code=code_a,
+                right_code=code_b,
+                left_label=str(arguments.get("label_a", "before")),
+                right_label=str(arguments.get("label_b", "after")),
+                compiler_id=str(arguments.get("compiler_id", "auto")),
+                extra_args=_as_str_tuple(arguments.get("extra_args")),
+                filetype=(
+                    str(arguments["filetype"]) if arguments.get("filetype") is not None else None
+                ),
+                syntax=_as_syntax(arguments.get("syntax")),
+                demangle=_as_bool(arguments.get("demangle"), default=True, field_name="demangle"),
+                include_mca=_as_bool(
+                    arguments.get("include_mca"), default=False, field_name="include_mca"
+                ),
+                mca_args=cmp_mca_args,
+                fail_on_regression_pct=max_reg,
+                registry=self._registry,
+                trust_store=self._trust_store,
+            )
+            payload_cmp: dict[str, Any] = {
+                **diff_res.to_dict(),
+                "markdown": format_markdown_report(diff_res),
+            }
+            return {
+                "content": [{"type": "text", "text": json.dumps(payload_cmp, indent=2)}],
+                "structuredContent": payload_cmp,
+                "isError": not diff_res.ok,
+            }
+
+        if name == "analyze_performance":
+            source_text = arguments.get("source_text")
+            if not isinstance(source_text, str):
+                raise ValueError("analyze_performance requires string 'source_text'")
+            src_path = (
+                str(arguments["source_path"]) if arguments.get("source_path") is not None else None
+            )
+            ft = str(arguments.get("filetype", "cpp"))
+            compiler_id = str(arguments.get("compiler_id", "clang"))
+            base_args = _as_str_tuple(arguments.get("extra_args", ["-O2"]))
+            mcpu = _as_safe_mcpu(arguments.get("mcpu"))
+            pattern = _as_safe_remarks_pattern(arguments.get("remarks_pattern"))
+            syntax = _as_syntax(arguments.get("syntax"))
+            demangle = _as_bool(arguments.get("demangle"), default=True, field_name="demangle")
+
+            remark_flags: tuple[str, ...] = ()
+            if compiler_id in ("clang", "clang++", "auto"):
+                cleaned = tuple(a for a in base_args if not a.startswith("-Rpass"))
+                remark_flags = (
+                    *cleaned,
+                    f"-Rpass={pattern}",
+                    f"-Rpass-missed={pattern}",
+                    f"-Rpass-analysis={pattern}",
+                )
+            else:
+                remark_flags = base_args
+
+            comp_res = compile_source(
+                CompileRequest(
+                    source_text=source_text,
+                    source_path=src_path,
+                    filetype=ft,
+                    compiler_id=compiler_id,
+                    extra_args=remark_flags,
+                    syntax=syntax,
+                    demangle=demangle,
+                ),
+                registry=self._registry,
+                trust_store=self._trust_store,
+            )
+
+            perf_mca_args: tuple[str, ...] = (*base_args, f"-mcpu={mcpu}") if mcpu else base_args
+            mca_res = compile_source(
+                CompileRequest(
+                    source_text=source_text,
+                    source_path=src_path,
+                    filetype=ft,
+                    compiler_id="llvm-mca",
+                    extra_args=perf_mca_args,
+                    syntax=syntax,
+                    demangle=demangle,
+                ),
+                registry=self._registry,
+                trust_store=self._trust_store,
+            )
+            mca_metrics = (
+                extract_mca_metrics([ln.text for ln in mca_res.lines]) if mca_res.ok else None
+            )
+            metrics = extract_codegen_metrics(comp_res, mca=mca_metrics) if comp_res.ok else None
+            remarks = [d.to_dict() for d in comp_res.diagnostics if d.severity == "note"]
+            perf_payload: dict[str, Any] = {
+                "ok": comp_res.ok,
+                "compiler": comp_res.compiler.to_dict(),
+                "metrics": metrics.to_dict() if metrics else None,
+                "remarks": remarks,
+                "diagnostics": [d.to_dict() for d in comp_res.diagnostics if d.severity != "note"],
+                "mca_available": mca_res.ok,
+                "mca_report_preview": [ln.text for ln in mca_res.lines[:40]] if mca_res.ok else [],
+                "error": None if comp_res.ok else (comp_res.error_kind or "compile_error"),
+            }
+            return {
+                "content": [{"type": "text", "text": json.dumps(perf_payload, indent=2)}],
+                "structuredContent": perf_payload,
+                "isError": not comp_res.ok,
+            }
+
+        if name == "explain_opcode":
+            mnemonic = arguments.get("mnemonic")
+            if not isinstance(mnemonic, str) or not mnemonic.strip():
+                raise ValueError("explain_opcode requires a non-empty string 'mnemonic'")
+            arch = str(arguments.get("arch", "auto"))
+            comp_raw = arguments.get("compiler_id")
+            comp_id = comp_raw if isinstance(comp_raw, str) else None
+            tgt_raw = arguments.get("target")
+            target = tgt_raw if isinstance(tgt_raw, str) else None
+            info = explain_opcode(mnemonic, arch=arch, compiler_id=comp_id, target=target)
+            explain_payload: dict[str, Any] = (
+                {"found": False, "query": mnemonic}
+                if info is None
+                else {"found": True, **info.to_dict(), "lines": info.format_lines()}
+            )
+            return {
+                "content": [{"type": "text", "text": json.dumps(explain_payload, indent=2)}],
+                "structuredContent": explain_payload,
+                "isError": False,
             }
 
         raise KeyError(f"Unknown MCP tool: {name!r}")
