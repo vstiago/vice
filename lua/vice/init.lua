@@ -10,6 +10,8 @@ local OPTION_MAP = {
   timeout_ms = "vice_timeout_ms",
   highlights_enabled = "vice_highlights_enabled",
   diff_cues = "vice_diff_cues",
+  folding = "vice_folding",
+  show_metrics = "vice_show_metrics",
   sync_cursor = "vice_sync_cursor",
   python_cmd = "vice_python_cmd",
   prefer_bundled_core = "vice_prefer_bundled_core",
@@ -19,6 +21,8 @@ local BOOL_KEYS = {
   demangle = true,
   highlights_enabled = true,
   diff_cues = true,
+  folding = true,
+  show_metrics = true,
   sync_cursor = true,
   prefer_bundled_core = true,
 }
@@ -48,6 +52,11 @@ function M.setup(opts)
       compare = "<Plug>(ViceCompare)",
       close = "<Plug>(ViceClose)",
       toggle_highlight = "<Plug>(ViceToggleHighlight)",
+      toggle_syntax = "<Plug>(ViceToggleSyntax)",
+      toggle_demangle = "<Plug>(ViceToggleDemangle)",
+      toggle_metrics = "<Plug>(ViceToggleMetrics)",
+      remarks = "<Plug>(ViceRemarks)",
+      explain = "<Plug>(ViceExplain)",
       compilers = "<Plug>(ViceCompilers)",
       check_health = "<Plug>(ViceCheckHealth)",
       context = "<Plug>(ViceContext)",
@@ -79,6 +88,26 @@ end
 
 function M.toggle_highlights()
   vim.fn["vice#view#toggle_highlights"]()
+end
+
+function M.toggle_syntax()
+  return vim.fn["vice#core#toggle_syntax"]()
+end
+
+function M.toggle_demangle()
+  return vim.fn["vice#core#toggle_demangle"]()
+end
+
+function M.toggle_metrics()
+  return vim.fn["vice#view#toggle_metrics"]()
+end
+
+function M.toggle_remarks(pattern)
+  return vim.fn["vice#core#toggle_remarks"](pattern or "")
+end
+
+function M.explain(query)
+  return vim.fn["vice#view#explain_opcode"](query or "")
 end
 
 function M.trust(path)

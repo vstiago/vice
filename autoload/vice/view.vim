@@ -91,6 +91,53 @@ function! vice#view#toggle_highlights() abort
   call vice#view#render_highlights(l:sess)
 endfunction
 
+function! vice#view#render_metrics(sess) abort
+  if empty(a:sess) || !bufexists(a:sess.src_bufnr)
+    return {}
+  endif
+  if !get(a:sess, 'show_metrics', 0)
+    call vice#compat#clear_metrics(a:sess.src_bufnr)
+    return {}
+  endif
+
+  let l:counts = {}
+  for l:pid in sort(keys(a:sess.mirrors))
+    let l:pane = a:sess.mirrors[l:pid]
+    if type(l:pane.last_result) != v:t_dict || !get(l:pane.last_result, 'ok', 0)
+      continue
+    endif
+    for l:line in get(l:pane.last_result, 'lines', [])
+      if get(l:line, 'kind', '') !=# 'instruction'
+        continue
+      endif
+      if get(l:line, 'source_file_id', -1) != 0
+        continue
+      endif
+      let l:sline = get(l:line, 'source_line', v:null)
+      if type(l:sline) == v:t_number && l:sline >= 1
+        let l:k = string(l:sline)
+        let l:counts[l:k] = get(l:counts, l:k, 0) + 1
+      endif
+    endfor
+    break
+  endfor
+
+  call vice#compat#set_metrics(a:sess.src_bufnr, l:counts)
+  return l:counts
+endfunction
+
+function! vice#view#toggle_metrics() abort
+  let l:sess = vice#core#get_session(bufnr('%'))
+  if empty(l:sess)
+    call vice#compat#notify('No active vice session for current buffer.', 'warn')
+    return 0
+  endif
+  let l:sess.show_metrics = !get(l:sess, 'show_metrics', 0)
+  call vice#view#render_metrics(l:sess)
+  call vice#compat#notify('Inline instruction counts ' . (l:sess.show_metrics ? 'enabled' : 'disabled'), 'info')
+  return l:sess.show_metrics
+endfunction
+
 function! vice#view#on_compile_response(src_bufnr, pane_id, sent_tick, err, res) abort
   let l:sess = vice#core#get_session(a:src_bufnr)
   if empty(l:sess) || !has_key(l:sess.mirrors, a:pane_id)
@@ -136,6 +183,7 @@ function! vice#view#on_compile_response(src_bufnr, pane_id, sent_tick, err, res)
     endif
     call setbufvar(l:pane.dst_bufnr, 'vice_status', l:status)
     call vice#view#render_highlights(l:sess)
+    call vice#view#render_metrics(l:sess)
     call vice#view#refresh_semantic_diff(l:sess)
   else
     let l:pane.stale = 1
