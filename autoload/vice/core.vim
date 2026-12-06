@@ -62,6 +62,8 @@ function! s:create_scratch_pane(src_winid, compiler_id, extra_args) abort
     setlocal filetype=text
   elseif a:compiler_id ==? 'wasm' || a:compiler_id ==? 'wat'
     setlocal filetype=wat
+  elseif a:compiler_id ==? 'preprocess' || a:compiler_id ==? 'pp' || a:compiler_id ==? 'cpp-e'
+    setlocal filetype=cpp
   else
     setlocal filetype=asm
   endif

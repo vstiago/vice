@@ -14,6 +14,7 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 SAMPLE_CPP = REPO_ROOT / "tests/fixtures/sources/math_cpp.cpp"
 SAMPLE_PY = REPO_ROOT / "tests/fixtures/python/math_py.py"
+SAMPLE_SQL = REPO_ROOT / "tests/fixtures/sql/orders.sql"
 
 
 def _find_editor(name: str) -> str | None:
@@ -809,3 +810,63 @@ qall!
     assert result["step_idx"] == 2
     assert str(result["ir_status_2"]).startswith("2/")
     assert result["closed_ok"] == 1
+
+
+@pytest.mark.parametrize("editor", ["nvim", "vim"])
+def test_headless_editor_m9_sqlite_vdbe_and_preprocess(
+    editor: str,
+    tmp_path: Path,
+) -> None:
+    """Verify M9 zero-dep SQLite VDBE auto-routing & :VicePreprocess command registration."""
+    out_json = tmp_path / f"{editor}_m9_sql.json"
+    script_path = tmp_path / f"run_m9_sql_{editor}.vim"
+    script_path.write_text(
+        r"""
+set nocompatible
+set nomore
+let &runtimepath = $VICE_TEST_REPO . ',' . &runtimepath
+let g:vice_python_cmd = $VICE_TEST_PYTHON
+let g:vice_timeout_ms = 15000
+
+runtime plugin/vice.vim
+
+let s:has_preprocess = exists(':VicePreprocess') == 2 ? 1 : 0
+execute 'edit ' . fnameescape($VICE_TEST_SRC)
+let s:src_buf = bufnr('%')
+let s:p1 = vice#core#open('auto', [])
+let s:sess = vice#core#get_session(s:src_buf)
+
+let s:waited = 0
+while s:waited < 10000
+  let s:p = get(s:sess.mirrors, s:p1, {})
+  if type(get(s:p, 'last_result', v:null)) == v:t_dict
+    break
+  endif
+  sleep 50m
+  let s:waited += 50
+endwhile
+
+let s:p = get(s:sess.mirrors, s:p1, {})
+let s:ok = type(get(s:p, 'last_result', v:null)) == v:t_dict && get(s:p.last_result, 'ok', 0) ? 1 : 0
+let s:lines = s:ok ? getbufline(s:p.dst_bufnr, 1, '$') : []
+
+call vice#core#shutdown_all()
+call writefile([json_encode({
+      \ 'has_preprocess': s:has_preprocess,
+      \ 'ok': s:ok,
+      \ 'lines': s:lines,
+      \ })], $VICE_TEST_OUT)
+qall!
+""",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+    result = _run_editor_script(editor, script_path, out_json, source_file=SAMPLE_SQL)
+    assert result["has_preprocess"] == 1
+    assert result["ok"] == 1
+    lines = result["lines"]
+    assert isinstance(lines, list)
+    joined = "\n".join(str(x) for x in lines)
+    assert "ResultRow" in joined
+    assert "idx_orders_customer" in joined

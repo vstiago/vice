@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
@@ -25,6 +26,40 @@ _PUBLIC_TYPE_RE = re.compile(
     r"(?:class|interface|enum|record)\s+(?P<name>[A-Za-z_$][A-Za-z0-9_$]*)\b"
 )
 _JAVA_IDENT_RE = re.compile(r"^[A-Za-z_$][A-Za-z0-9_$]*$")
+
+
+_JAVA_PROJECT_CLASSPATH_DIRS: tuple[str, ...] = (
+    "target/classes",
+    "target/test-classes",
+    "build/classes/java/main",
+    "build/classes/java/test",
+)
+
+
+def discover_java_classpath(source_path: str | None) -> tuple[Path, ...]:
+    """Walk upward from ``source_path`` to detect Maven/Gradle compiled class directories."""
+    if not source_path:
+        return ()
+    cur = Path(source_path).resolve()
+    if cur.is_file() or cur.suffix:
+        cur = cur.parent
+    for parent in (cur, *cur.parents):
+        has_marker = any(
+            (parent / marker).is_file()
+            for marker in (
+                "pom.xml",
+                "build.gradle",
+                "build.gradle.kts",
+                "settings.gradle",
+                "settings.gradle.kts",
+            )
+        )
+        found = [parent / rel for rel in _JAVA_PROJECT_CLASSPATH_DIRS if (parent / rel).is_dir()]
+        if found:
+            return tuple(found)
+        if has_marker:
+            return ()
+    return ()
 
 
 def detect_java_filename(source_text: str, source_path: str | None = None) -> str:
@@ -105,9 +140,14 @@ class JavaAdapter:
         filename = detect_java_filename(req.source_text, req.source_path)
         combined = [*project_args, *req.extra_args]
         has_g = any(a == "-g" or a.startswith("-g:") for a in combined)
+        has_cp = any(a in ("-cp", "-classpath", "--class-path") for a in combined)
         argv: list[str] = [javac]
         if not has_g:
             argv.append("-g")
+        if not has_cp:
+            cp_dirs = discover_java_classpath(req.source_path)
+            if cp_dirs:
+                argv.extend(["-cp", os.pathsep.join(str(p) for p in cp_dirs)])
         argv.extend(combined)
         argv.extend(["-d", "{outdir}", "{input}"])
         return CommandSpec(
