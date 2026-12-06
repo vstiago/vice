@@ -82,7 +82,7 @@ class JavaAdapter:
         available = javac is not None and javap is not None
         version = ""
         if javac is not None:
-            version, _ = _probe_compiler(javac)
+            version, _ = _probe_compiler(javac, allow_dumpmachine=False)
         return CompilerDescriptor(
             id=self._id,
             name=self.name,

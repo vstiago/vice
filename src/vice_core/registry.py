@@ -173,24 +173,38 @@ class CompilerRegistry:
             return self.get(compiler_id)
 
         # Auto-select the first available primary compiler matching inferred language.
+        # Filter by adapter.languages BEFORE calling detect() to avoid probing unrelated
+        # toolchains (e.g. spawning vswhere/clang/rustc when opening a .py file!).
         target_lang = infer_source_language(filetype=filetype, source_path=source_path)
+        probed: dict[str, bool] = {}
+
+        def _is_available(adapter: CompilerAdapter) -> bool:
+            cached = probed.get(adapter.id)
+            if cached is None:
+                cached = adapter.detect().available
+                probed[adapter.id] = cached
+            return cached
 
         for adapter in self._adapters.values():
             if adapter.id in _AUXILIARY_ANALYSIS_IDS:
                 continue
-            desc = adapter.detect()
-            if desc.available and (not desc.languages or target_lang in desc.languages):
+            langs = adapter.languages
+            if langs and target_lang not in langs:
+                continue
+            if _is_available(adapter):
                 return adapter
 
         # Secondary pass: allow auxiliary views matching the language if no primary matched.
         for adapter in self._adapters.values():
-            desc = adapter.detect()
-            if desc.available and (not desc.languages or target_lang in desc.languages):
+            langs = adapter.languages
+            if langs and target_lang not in langs:
+                continue
+            if _is_available(adapter):
                 return adapter
 
         # Fallback: first available compiler regardless of language tag.
         for adapter in self._adapters.values():
-            if adapter.detect().available:
+            if _is_available(adapter):
                 return adapter
         return None
 
