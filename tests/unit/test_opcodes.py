@@ -6,8 +6,39 @@ import io
 import json
 
 from vice_core.cli import main as cli_main
-from vice_core.opcodes import explain_opcode, extract_mnemonic_from_line
+from vice_core.opcodes import _reset_cache, explain_opcode, extract_mnemonic_from_line, is_loaded
 from vice_core.rpc import RpcServer
+
+
+def test_opcodes_lazy_loaded_and_expanded_isa_coverage() -> None:
+    _reset_cache()
+    assert is_loaded() is False
+    # Pure line parsing does NOT load the JSON database
+    assert extract_mnemonic_from_line("  vfmadd213ps ymm0, ymm1, ymm2") == "vfmadd213ps"
+    assert is_loaded() is False
+
+    # First explain_opcode() lazily loads packaged opcodes.json
+    fma = explain_opcode("vfmadd213ps")
+    assert is_loaded() is True
+    assert fma is not None
+    assert fma.arch == "x86-64"
+    assert fma.category == "simd"
+
+    for mnem, arch in [
+        ("movabs", "x86-64"),
+        ("sete", "x86-64"),
+        ("vaddps", "x86-64"),
+        ("sdiv", "arm64"),
+        ("eor", "arm64"),
+        ("tst", "arm64"),
+        ("i64.mul", "wasm"),
+        ("f64.add", "wasm"),
+        ("i32.load", "wasm"),
+        ("br_if", "wasm"),
+    ]:
+        info = explain_opcode(mnem, arch=arch)
+        assert info is not None, f"Missing expanded opcode {mnem} ({arch})"
+        assert info.arch == arch
 
 
 def test_extract_mnemonic_across_output_formats() -> None:

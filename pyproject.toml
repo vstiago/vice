@@ -35,7 +35,8 @@ Issues = "https://github.com/vstiago/vice/issues"
 where = ["src"]
 
 [tool.setuptools.package-data]
-vice_core = ["py.typed"]
+vice_core = ["py.typed", "data/*.json"]
+"vice_core.data" = ["*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

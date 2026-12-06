@@ -1,0 +1,1428 @@
+{
+  "x86-64": {
+    "mov": {
+      "mnemonic": "mov",
+      "arch": "x86-64",
+      "category": "data-transfer",
+      "summary": "Copy data from source operand to destination operand.",
+      "details": "Copies a register, immediate, or memory value into a register or memory location without altering flags.",
+      "effect": "dst <- src (flags unchanged)"
+    },
+    "movzx": {
+      "mnemonic": "movzx",
+      "arch": "x86-64",
+      "category": "data-transfer",
+      "summary": "Move with zero-extension.",
+      "details": "Copies a narrower unsigned integer (8/16-bit) into a wider register, filling upper bits with zeros.",
+      "effect": "dst <- zero_extend(src)"
+    },
+    "movsx": {
+      "mnemonic": "movsx",
+      "arch": "x86-64",
+      "category": "data-transfer",
+      "summary": "Move with sign-extension.",
+      "details": "Copies a narrower signed integer (8/16-bit) into a wider register, propagating the sign bit.",
+      "effect": "dst <- sign_extend(src)"
+    },
+    "movsxd": {
+      "mnemonic": "movsxd",
+      "arch": "x86-64",
+      "category": "data-transfer",
+      "summary": "Move doubleword to quadword with sign-extension.",
+      "details": "Sign-extends a 32-bit signed integer into a 64-bit register.",
+      "effect": "dst64 <- sign_extend(src32)"
+    },
+    "lea": {
+      "mnemonic": "lea",
+      "arch": "x86-64",
+      "category": "address-arithmetic",
+      "summary": "Load effective address (often used for fast integer arithmetic).",
+      "details": "Computes the memory address expression [base + index*scale + disp] and stores the result in dst without accessing memory.",
+      "effect": "dst <- &src (flags unchanged)"
+    },
+    "add": {
+      "mnemonic": "add",
+      "arch": "x86-64",
+      "category": "arithmetic",
+      "summary": "Integer addition.",
+      "details": "Adds source to destination and stores the sum in destination.",
+      "effect": "dst <- dst + src; sets OF, SF, ZF, AF, CF, PF"
+    },
+    "sub": {
+      "mnemonic": "sub",
+      "arch": "x86-64",
+      "category": "arithmetic",
+      "summary": "Integer subtraction.",
+      "details": "Subtracts source from destination and stores the difference in destination.",
+      "effect": "dst <- dst - src; sets OF, SF, ZF, AF, CF, PF"
+    },
+    "imul": {
+      "mnemonic": "imul",
+      "arch": "x86-64",
+      "category": "arithmetic",
+      "summary": "Signed integer multiplication.",
+      "details": "Multiplies two signed operands (1-, 2-, or 3-operand forms). Widely used by compilers for both signed and unsigned low-half multiplication.",
+      "effect": "dst <- a * b; sets CF, OF on overflow"
+    },
+    "mul": {
+      "mnemonic": "mul",
+      "arch": "x86-64",
+      "category": "arithmetic",
+      "summary": "Unsigned widening multiplication.",
+      "details": "Multiplies AL/AX/EAX/RAX by operand, storing full double-width product in RDX:RAX (or EDX:EAX).",
+      "effect": "RDX:RAX <- RAX * src"
+    },
+    "idiv": {
+      "mnemonic": "idiv",
+      "arch": "x86-64",
+      "category": "arithmetic",
+      "summary": "Signed integer division.",
+      "details": "Divides RDX:RAX (or EDX:EAX) by operand; quotient goes to RAX/EAX and remainder to RDX/EDX.",
+      "effect": "RAX <- quot, RDX <- rem"
+    },
+    "div": {
+      "mnemonic": "div",
+      "arch": "x86-64",
+      "category": "arithmetic",
+      "summary": "Unsigned integer division.",
+      "details": "Divides unsigned RDX:RAX by operand; quotient goes to RAX and remainder to RDX.",
+      "effect": "RAX <- quot, RDX <- rem"
+    },
+    "inc": {
+      "mnemonic": "inc",
+      "arch": "x86-64",
+      "category": "arithmetic",
+      "summary": "Increment by 1.",
+      "details": "Adds 1 to destination.",
+      "effect": "dst <- dst + 1 (CF unchanged)"
+    },
+    "dec": {
+      "mnemonic": "dec",
+      "arch": "x86-64",
+      "category": "arithmetic",
+      "summary": "Decrement by 1.",
+      "details": "Subtracts 1 from destination.",
+      "effect": "dst <- dst - 1 (CF unchanged)"
+    },
+    "neg": {
+      "mnemonic": "neg",
+      "arch": "x86-64",
+      "category": "arithmetic",
+      "summary": "Two's complement negation.",
+      "details": "Replaces operand with 0 - operand.",
+      "effect": "dst <- -dst"
+    },
+    "and": {
+      "mnemonic": "and",
+      "arch": "x86-64",
+      "category": "bitwise",
+      "summary": "Bitwise AND.",
+      "details": "Computes bitwise AND of operands.",
+      "effect": "dst <- dst & src; clears OF, CF"
+    },
+    "or": {
+      "mnemonic": "or",
+      "arch": "x86-64",
+      "category": "bitwise",
+      "summary": "Bitwise inclusive OR.",
+      "details": "Computes bitwise OR of operands.",
+      "effect": "dst <- dst | src; clears OF, CF"
+    },
+    "xor": {
+      "mnemonic": "xor",
+      "arch": "x86-64",
+      "category": "bitwise",
+      "summary": "Bitwise exclusive OR (also zero-idiom `xor reg, reg`).",
+      "details": "`xor eax, eax` is the canonical zero-latency register zeroing idiom on modern x86-64 CPUs.",
+      "effect": "dst <- dst ^ src; clears OF, CF"
+    },
+    "not": {
+      "mnemonic": "not",
+      "arch": "x86-64",
+      "category": "bitwise",
+      "summary": "Bitwise NOT (one's complement).",
+      "details": "Inverts all bits of destination.",
+      "effect": "dst <- ~dst (flags unchanged)"
+    },
+    "shl": {
+      "mnemonic": "shl",
+      "arch": "x86-64",
+      "category": "shift",
+      "summary": "Shift bits left.",
+      "details": "Logical left shift; multiplies by 2^count.",
+      "effect": "dst <- dst << count"
+    },
+    "sal": {
+      "mnemonic": "sal",
+      "arch": "x86-64",
+      "category": "shift",
+      "summary": "Shift arithmetic left (alias of SHL).",
+      "details": "Shifts bits left, filling low bits with 0.",
+      "effect": "dst <- dst << count"
+    },
+    "shr": {
+      "mnemonic": "shr",
+      "arch": "x86-64",
+      "category": "shift",
+      "summary": "Logical shift right (unsigned).",
+      "details": "Shifts bits right, shifting 0 into the high bit.",
+      "effect": "dst <- dst >>> count"
+    },
+    "sar": {
+      "mnemonic": "sar",
+      "arch": "x86-64",
+      "category": "shift",
+      "summary": "Arithmetic shift right (signed).",
+      "details": "Shifts bits right while preserving the sign bit.",
+      "effect": "dst <- dst >> count"
+    },
+    "cmp": {
+      "mnemonic": "cmp",
+      "arch": "x86-64",
+      "category": "compare",
+      "summary": "Compare two operands via subtraction without storing result.",
+      "details": "Computes (op1 - op2) solely to update EFLAGS for a subsequent conditional jump, CMOV, or SETcc.",
+      "effect": "flags <- op1 - op2"
+    },
+    "test": {
+      "mnemonic": "test",
+      "arch": "x86-64",
+      "category": "compare",
+      "summary": "Logical compare via bitwise AND without storing result.",
+      "details": "`test reg, reg` efficiently checks whether a register is zero (ZF=1) or negative (SF=1).",
+      "effect": "flags <- op1 & op2; clears OF, CF"
+    },
+    "jmp": {
+      "mnemonic": "jmp",
+      "arch": "x86-64",
+      "category": "control-flow",
+      "summary": "Unconditional jump.",
+      "details": "Transfers control directly to target label or address.",
+      "effect": "RIP <- target"
+    },
+    "je": {
+      "mnemonic": "je",
+      "arch": "x86-64",
+      "category": "control-flow",
+      "summary": "Jump if equal (ZF == 1).",
+      "details": "Conditional branch taken when prior comparison was equal (alias: JZ).",
+      "effect": "if ZF==1: RIP <- target"
+    },
+    "jz": {
+      "mnemonic": "jz",
+      "arch": "x86-64",
+      "category": "control-flow",
+      "summary": "Jump if zero (ZF == 1).",
+      "details": "Conditional branch taken when zero flag is set (alias: JE).",
+      "effect": "if ZF==1: RIP <- target"
+    },
+    "jne": {
+      "mnemonic": "jne",
+      "arch": "x86-64",
+      "category": "control-flow",
+      "summary": "Jump if not equal (ZF == 0).",
+      "details": "Conditional branch taken when operands differed (alias: JNZ).",
+      "effect": "if ZF==0: RIP <- target"
+    },
+    "jnz": {
+      "mnemonic": "jnz",
+      "arch": "x86-64",
+      "category": "control-flow",
+      "summary": "Jump if not zero (ZF == 0).",
+      "details": "Conditional branch taken when zero flag is clear (alias: JNE).",
+      "effect": "if ZF==0: RIP <- target"
+    },
+    "jg": {
+      "mnemonic": "jg",
+      "arch": "x86-64",
+      "category": "control-flow",
+      "summary": "Jump if signed greater (ZF==0 and SF==OF).",
+      "details": "Signed conditional branch taken when op1 > op2.",
+      "effect": "if op1 > op2 (signed): RIP <- target"
+    },
+    "jge": {
+      "mnemonic": "jge",
+      "arch": "x86-64",
+      "category": "control-flow",
+      "summary": "Jump if signed greater or equal (SF==OF).",
+      "details": "Signed conditional branch taken when op1 >= op2.",
+      "effect": "if op1 >= op2 (signed): RIP <- target"
+    },
+    "jl": {
+      "mnemonic": "jl",
+      "arch": "x86-64",
+      "category": "control-flow",
+      "summary": "Jump if signed less (SF!=OF).",
+      "details": "Signed conditional branch taken when op1 < op2.",
+      "effect": "if op1 < op2 (signed): RIP <- target"
+    },
+    "jle": {
+      "mnemonic": "jle",
+      "arch": "x86-64",
+      "category": "control-flow",
+      "summary": "Jump if signed less or equal (ZF==1 or SF!=OF).",
+      "details": "Signed conditional branch taken when op1 <= op2.",
+      "effect": "if op1 <= op2 (signed): RIP <- target"
+    },
+    "ja": {
+      "mnemonic": "ja",
+      "arch": "x86-64",
+      "category": "control-flow",
+      "summary": "Jump if unsigned above (CF==0 and ZF==0).",
+      "details": "Unsigned conditional branch taken when op1 > op2.",
+      "effect": "if op1 > op2 (unsigned): RIP <- target"
+    },
+    "jae": {
+      "mnemonic": "jae",
+      "arch": "x86-64",
+      "category": "control-flow",
+      "summary": "Jump if unsigned above or equal (CF==0).",
+      "details": "Unsigned conditional branch taken when op1 >= op2.",
+      "effect": "if op1 >= op2 (unsigned): RIP <- target"
+    },
+    "jb": {
+      "mnemonic": "jb",
+      "arch": "x86-64",
+      "category": "control-flow",
+      "summary": "Jump if unsigned below (CF==1).",
+      "details": "Unsigned conditional branch taken when op1 < op2.",
+      "effect": "if op1 < op2 (unsigned): RIP <- target"
+    },
+    "jbe": {
+      "mnemonic": "jbe",
+      "arch": "x86-64",
+      "category": "control-flow",
+      "summary": "Jump if unsigned below or equal (CF==1 or ZF==1).",
+      "details": "Unsigned conditional branch taken when op1 <= op2.",
+      "effect": "if op1 <= op2 (unsigned): RIP <- target"
+    },
+    "cmovg": {
+      "mnemonic": "cmovg",
+      "arch": "x86-64",
+      "category": "branchless",
+      "summary": "Conditional move if signed greater.",
+      "details": "Branchless select: copies src to dst only if signed greater, avoiding branch misprediction.",
+      "effect": "if op1 > op2: dst <- src"
+    },
+    "cmovge": {
+      "mnemonic": "cmovge",
+      "arch": "x86-64",
+      "category": "branchless",
+      "summary": "Conditional move if signed greater or equal.",
+      "details": "Branchless select on SF==OF.",
+      "effect": "if op1 >= op2: dst <- src"
+    },
+    "cmovl": {
+      "mnemonic": "cmovl",
+      "arch": "x86-64",
+      "category": "branchless",
+      "summary": "Conditional move if signed less.",
+      "details": "Branchless select on SF!=OF.",
+      "effect": "if op1 < op2: dst <- src"
+    },
+    "cmovle": {
+      "mnemonic": "cmovle",
+      "arch": "x86-64",
+      "category": "branchless",
+      "summary": "Conditional move if signed less or equal.",
+      "details": "Branchless select on ZF==1 or SF!=OF.",
+      "effect": "if op1 <= op2: dst <- src"
+    },
+    "cmove": {
+      "mnemonic": "cmove",
+      "arch": "x86-64",
+      "category": "branchless",
+      "summary": "Conditional move if equal (ZF==1).",
+      "details": "Branchless select when equal.",
+      "effect": "if ZF==1: dst <- src"
+    },
+    "cmovne": {
+      "mnemonic": "cmovne",
+      "arch": "x86-64",
+      "category": "branchless",
+      "summary": "Conditional move if not equal (ZF==0).",
+      "details": "Branchless select when not equal.",
+      "effect": "if ZF==0: dst <- src"
+    },
+    "push": {
+      "mnemonic": "push",
+      "arch": "x86-64",
+      "category": "stack",
+      "summary": "Push value onto stack.",
+      "details": "Decrements RSP by 8 and writes operand to [RSP].",
+      "effect": "RSP -= 8; [RSP] <- src"
+    },
+    "pop": {
+      "mnemonic": "pop",
+      "arch": "x86-64",
+      "category": "stack",
+      "summary": "Pop value from stack.",
+      "details": "Reads [RSP] into destination and increments RSP by 8.",
+      "effect": "dst <- [RSP]; RSP += 8"
+    },
+    "call": {
+      "mnemonic": "call",
+      "arch": "x86-64",
+      "category": "control-flow",
+      "summary": "Call subroutine.",
+      "details": "Pushes return address onto stack and jumps to target function.",
+      "effect": "push(next_RIP); RIP <- target"
+    },
+    "ret": {
+      "mnemonic": "ret",
+      "arch": "x86-64",
+      "category": "control-flow",
+      "summary": "Return from subroutine.",
+      "details": "Pops return address from stack into RIP.",
+      "effect": "RIP <- pop()"
+    },
+    "nop": {
+      "mnemonic": "nop",
+      "arch": "x86-64",
+      "category": "misc",
+      "summary": "No operation.",
+      "details": "Does nothing; compilers emit multi-byte NOPs to align hot loop targets.",
+      "effect": "no state change"
+    },
+    "cdq": {
+      "mnemonic": "cdq",
+      "arch": "x86-64",
+      "category": "arithmetic",
+      "summary": "Sign-extend EAX into EDX:EAX.",
+      "details": "Prepares signed 64-bit dividend in EDX:EAX before 32-bit `idiv`.",
+      "effect": "EDX <- sign_bit(EAX)"
+    },
+    "cqo": {
+      "mnemonic": "cqo",
+      "arch": "x86-64",
+      "category": "arithmetic",
+      "summary": "Sign-extend RAX into RDX:RAX.",
+      "details": "Prepares signed 128-bit dividend in RDX:RAX before 64-bit `idiv`.",
+      "effect": "RDX <- sign_bit(RAX)"
+    },
+    "pxor": {
+      "mnemonic": "pxor",
+      "arch": "x86-64",
+      "category": "simd",
+      "summary": "Packed bitwise XOR on XMM register.",
+      "details": "Often used as `pxor xmm0, xmm0` to zero an SSE/SIMD vector register.",
+      "effect": "xmm_dst <- xmm_dst ^ xmm_src"
+    },
+    "xorps": {
+      "mnemonic": "xorps",
+      "arch": "x86-64",
+      "category": "simd",
+      "summary": "Bitwise XOR of packed single-precision floats.",
+      "details": "`xorps xmm0, xmm0` zeroes a floating-point XMM register.",
+      "effect": "xmm_dst <- xmm_dst ^ xmm_src"
+    },
+    "movaps": {
+      "mnemonic": "movaps",
+      "arch": "x86-64",
+      "category": "simd",
+      "summary": "Move aligned packed single-precision floats (128-bit).",
+      "details": "Transfers 16 bytes between XMM registers or 16-byte-aligned memory.",
+      "effect": "dst128 <- src128"
+    },
+    "movups": {
+      "mnemonic": "movups",
+      "arch": "x86-64",
+      "category": "simd",
+      "summary": "Move unaligned packed single-precision floats (128-bit).",
+      "details": "Transfers 16 bytes without requiring 16-byte alignment.",
+      "effect": "dst128 <- src128"
+    },
+    "addss": {
+      "mnemonic": "addss",
+      "arch": "x86-64",
+      "category": "simd",
+      "summary": "Add scalar single-precision float (32-bit).",
+      "details": "Adds lowest float lane of src to dst.",
+      "effect": "dst[0] <- dst[0] + src[0]"
+    },
+    "addsd": {
+      "mnemonic": "addsd",
+      "arch": "x86-64",
+      "category": "simd",
+      "summary": "Add scalar double-precision float (64-bit).",
+      "details": "Adds lowest double lane of src to dst.",
+      "effect": "dst[0] <- dst[0] + src[0]"
+    },
+    "mulss": {
+      "mnemonic": "mulss",
+      "arch": "x86-64",
+      "category": "simd",
+      "summary": "Multiply scalar single-precision float (32-bit).",
+      "details": "Multiplies lowest float lane of dst by src.",
+      "effect": "dst[0] <- dst[0] * src[0]"
+    },
+    "mulsd": {
+      "mnemonic": "mulsd",
+      "arch": "x86-64",
+      "category": "simd",
+      "summary": "Multiply scalar double-precision float (64-bit).",
+      "details": "Multiplies lowest double lane of dst by src.",
+      "effect": "dst[0] <- dst[0] * src[0]"
+    },
+    "endbr64": {
+      "mnemonic": "endbr64",
+      "arch": "x86-64",
+      "category": "security",
+      "summary": "Intel CET indirect branch landing pad.",
+      "details": "Marks a valid indirect jump/call target under Control-Flow Enforcement Technology; acts as a NOP on older CPUs.",
+      "effect": "CET landing pad"
+    },
+    "ud2": {
+      "mnemonic": "ud2",
+      "arch": "x86-64",
+      "category": "misc",
+      "summary": "Undefined instruction trap.",
+      "details": "Intentionally raises #UD (invalid opcode); emitted for unreachable code or UB traps.",
+      "effect": "raise #UD"
+    },
+    "movss": {
+      "mnemonic": "movss",
+      "arch": "x86-64",
+      "category": "data-transfer",
+      "summary": "Move scalar single-precision float (32-bit).",
+      "details": "Copies a 32-bit float between XMM registers or memory.",
+      "effect": "dst[0] <- src[0]"
+    },
+    "movsd": {
+      "mnemonic": "movsd",
+      "arch": "x86-64",
+      "category": "data-transfer",
+      "summary": "Move scalar double-precision float (64-bit).",
+      "details": "Copies a 64-bit double between XMM registers or memory.",
+      "effect": "dst[0] <- src[0]"
+    },
+    "subss": {
+      "mnemonic": "subss",
+      "arch": "x86-64",
+      "category": "simd",
+      "summary": "Subtract scalar single-precision float (32-bit).",
+      "details": "Subtracts lowest float lane of src from dst.",
+      "effect": "dst[0] <- dst[0] - src[0]"
+    },
+    "subsd": {
+      "mnemonic": "subsd",
+      "arch": "x86-64",
+      "category": "simd",
+      "summary": "Subtract scalar double-precision float (64-bit).",
+      "details": "Subtracts lowest double lane of src from dst.",
+      "effect": "dst[0] <- dst[0] - src[0]"
+    },
+    "divss": {
+      "mnemonic": "divss",
+      "arch": "x86-64",
+      "category": "simd",
+      "summary": "Divide scalar single-precision float (32-bit).",
+      "details": "Divides lowest float lane of dst by src.",
+      "effect": "dst[0] <- dst[0] / src[0]"
+    },
+    "divsd": {
+      "mnemonic": "divsd",
+      "arch": "x86-64",
+      "category": "simd",
+      "summary": "Divide scalar double-precision float (64-bit).",
+      "details": "Divides lowest double lane of dst by src.",
+      "effect": "dst[0] <- dst[0] / src[0]"
+    },
+    "vmovaps": {
+      "mnemonic": "vmovaps",
+      "arch": "x86-64",
+      "category": "simd",
+      "summary": "AVX move aligned packed single-precision floats (128/256-bit).",
+      "details": "Transfers 16 or 32 bytes between XMM/YMM registers or aligned memory.",
+      "effect": "dst <- src"
+    },
+    "vaddps": {
+      "mnemonic": "vaddps",
+      "arch": "x86-64",
+      "category": "simd",
+      "summary": "AVX packed single-precision float addition (3-operand).",
+      "details": "Adds packed 32-bit floats from two sources into destination without clobbering inputs.",
+      "effect": "dst <- src1 + src2"
+    },
+    "vfmadd213ps": {
+      "mnemonic": "vfmadd213ps",
+      "arch": "x86-64",
+      "category": "simd",
+      "summary": "FMA fused multiply-add on packed floats.",
+      "details": "Computes dst = (dst * src2) + src3 with a single IEEE-754 rounding step.",
+      "effect": "dst <- dst * src2 + src3"
+    },
+    "movabs": {
+      "mnemonic": "movabs",
+      "arch": "x86-64",
+      "category": "data-transfer",
+      "summary": "Move 64-bit immediate into register.",
+      "details": "Loads a full 64-bit constant (or 64-bit absolute address) into a 64-bit GPR.",
+      "effect": "reg64 <- imm64"
+    },
+    "sete": {
+      "mnemonic": "sete",
+      "arch": "x86-64",
+      "category": "branchless",
+      "summary": "Set byte to 1 if equal (ZF==1), else 0.",
+      "details": "Materializes equality comparison into an 8-bit register or memory byte.",
+      "effect": "dst8 <- (ZF == 1) ? 1 : 0"
+    },
+    "setne": {
+      "mnemonic": "setne",
+      "arch": "x86-64",
+      "category": "branchless",
+      "summary": "Set byte to 1 if not equal (ZF==0), else 0.",
+      "details": "Materializes inequality comparison into an 8-bit register or memory byte.",
+      "effect": "dst8 <- (ZF == 0) ? 1 : 0"
+    },
+    "setg": {
+      "mnemonic": "setg",
+      "arch": "x86-64",
+      "category": "branchless",
+      "summary": "Set byte to 1 if signed greater, else 0.",
+      "details": "Materializes signed `>` comparison into an 8-bit register.",
+      "effect": "dst8 <- (op1 > op2) ? 1 : 0"
+    },
+    "setl": {
+      "mnemonic": "setl",
+      "arch": "x86-64",
+      "category": "branchless",
+      "summary": "Set byte to 1 if signed less, else 0.",
+      "details": "Materializes signed `<` comparison into an 8-bit register.",
+      "effect": "dst8 <- (op1 < op2) ? 1 : 0"
+    }
+  },
+  "arm64": {
+    "mov": {
+      "mnemonic": "mov",
+      "arch": "arm64",
+      "category": "data-transfer",
+      "summary": "Move register or immediate into destination register.",
+      "details": "Copies operand into Xd/Wd.",
+      "effect": "Rd <- src"
+    },
+    "ldr": {
+      "mnemonic": "ldr",
+      "arch": "arm64",
+      "category": "memory",
+      "summary": "Load register from memory.",
+      "details": "Loads 32/64-bit value from memory address into register.",
+      "effect": "Rt <- *addr"
+    },
+    "ldp": {
+      "mnemonic": "ldp",
+      "arch": "arm64",
+      "category": "memory",
+      "summary": "Load pair of registers from memory.",
+      "details": "Commonly used in function epilogues to restore frame pointer (x29) and link register (x30).",
+      "effect": "Rt1, Rt2 <- *addr"
+    },
+    "str": {
+      "mnemonic": "str",
+      "arch": "arm64",
+      "category": "memory",
+      "summary": "Store register to memory.",
+      "details": "Writes register value to memory address.",
+      "effect": "*addr <- Rt"
+    },
+    "stp": {
+      "mnemonic": "stp",
+      "arch": "arm64",
+      "category": "memory",
+      "summary": "Store pair of registers to memory.",
+      "details": "Commonly used in function prologues (`stp x29, x30, [sp, #-16]!`).",
+      "effect": "*addr <- Rt1, Rt2"
+    },
+    "add": {
+      "mnemonic": "add",
+      "arch": "arm64",
+      "category": "arithmetic",
+      "summary": "Integer addition (3-operand).",
+      "details": "Adds Rn and shifted register/immediate into Rd.",
+      "effect": "Rd <- Rn + op2"
+    },
+    "sub": {
+      "mnemonic": "sub",
+      "arch": "arm64",
+      "category": "arithmetic",
+      "summary": "Integer subtraction (3-operand).",
+      "details": "Subtracts op2 from Rn into Rd.",
+      "effect": "Rd <- Rn - op2"
+    },
+    "mul": {
+      "mnemonic": "mul",
+      "arch": "arm64",
+      "category": "arithmetic",
+      "summary": "Integer multiplication.",
+      "details": "Multiplies Rn and Rm, storing low 32/64 bits into Rd.",
+      "effect": "Rd <- Rn * Rm"
+    },
+    "madd": {
+      "mnemonic": "madd",
+      "arch": "arm64",
+      "category": "arithmetic",
+      "summary": "Multiply-add (fused integer MAC).",
+      "details": "Computes Ra + (Rn * Rm) in a single instruction.",
+      "effect": "Rd <- Ra + Rn * Rm"
+    },
+    "cmp": {
+      "mnemonic": "cmp",
+      "arch": "arm64",
+      "category": "compare",
+      "summary": "Compare operands (alias of SUBS with XZR).",
+      "details": "Updates NZCV condition flags from Rn - op2.",
+      "effect": "flags <- Rn - op2"
+    },
+    "csel": {
+      "mnemonic": "csel",
+      "arch": "arm64",
+      "category": "branchless",
+      "summary": "Conditional select.",
+      "details": "Branchless select: Rd = cond ? Rn : Rm.",
+      "effect": "Rd <- cond ? Rn : Rm"
+    },
+    "b": {
+      "mnemonic": "b",
+      "arch": "arm64",
+      "category": "control-flow",
+      "summary": "Unconditional PC-relative branch.",
+      "details": "Jumps to label.",
+      "effect": "PC <- target"
+    },
+    "bl": {
+      "mnemonic": "bl",
+      "arch": "arm64",
+      "category": "control-flow",
+      "summary": "Branch with link (function call).",
+      "details": "Stores return address in link register X30 and jumps to target.",
+      "effect": "X30 <- next_PC; PC <- target"
+    },
+    "ret": {
+      "mnemonic": "ret",
+      "arch": "arm64",
+      "category": "control-flow",
+      "summary": "Return from subroutine.",
+      "details": "Jumps to address in link register X30 (or specified register).",
+      "effect": "PC <- X30"
+    },
+    "cbz": {
+      "mnemonic": "cbz",
+      "arch": "arm64",
+      "category": "control-flow",
+      "summary": "Compare and branch if zero.",
+      "details": "Branches to label if Rt == 0 without modifying condition flags.",
+      "effect": "if Rt == 0: PC <- target"
+    },
+    "cbnz": {
+      "mnemonic": "cbnz",
+      "arch": "arm64",
+      "category": "control-flow",
+      "summary": "Compare and branch if non-zero.",
+      "details": "Branches to label if Rt != 0 without modifying condition flags.",
+      "effect": "if Rt != 0: PC <- target"
+    },
+    "adrp": {
+      "mnemonic": "adrp",
+      "arch": "arm64",
+      "category": "address-arithmetic",
+      "summary": "Compute 4KB page address of PC-relative symbol.",
+      "details": "Paired with `add` or `ldr` to address globals/constants within +/-4 GB.",
+      "effect": "Rd <- page(symbol)"
+    },
+    "sdiv": {
+      "mnemonic": "sdiv",
+      "arch": "arm64",
+      "category": "arithmetic",
+      "summary": "Signed integer division.",
+      "details": "Divides signed Rn by Rm into Rd (returns 0 on divide-by-zero without trapping).",
+      "effect": "Rd <- Rn / Rm (signed)"
+    },
+    "udiv": {
+      "mnemonic": "udiv",
+      "arch": "arm64",
+      "category": "arithmetic",
+      "summary": "Unsigned integer division.",
+      "details": "Divides unsigned Rn by Rm into Rd (returns 0 on divide-by-zero).",
+      "effect": "Rd <- Rn / Rm (unsigned)"
+    },
+    "and": {
+      "mnemonic": "and",
+      "arch": "arm64",
+      "category": "bitwise",
+      "summary": "Bitwise AND.",
+      "details": "Computes bitwise AND of Rn and shifted register/immediate into Rd.",
+      "effect": "Rd <- Rn & op2"
+    },
+    "orr": {
+      "mnemonic": "orr",
+      "arch": "arm64",
+      "category": "bitwise",
+      "summary": "Bitwise inclusive OR.",
+      "details": "Computes bitwise OR of Rn and op2 into Rd (also used for MOV alias).",
+      "effect": "Rd <- Rn | op2"
+    },
+    "eor": {
+      "mnemonic": "eor",
+      "arch": "arm64",
+      "category": "bitwise",
+      "summary": "Bitwise exclusive OR.",
+      "details": "Computes bitwise XOR of Rn and op2 into Rd.",
+      "effect": "Rd <- Rn ^ op2"
+    },
+    "lsl": {
+      "mnemonic": "lsl",
+      "arch": "arm64",
+      "category": "shift",
+      "summary": "Logical shift left.",
+      "details": "Shifts Rn left by shift amount into Rd.",
+      "effect": "Rd <- Rn << shift"
+    },
+    "lsr": {
+      "mnemonic": "lsr",
+      "arch": "arm64",
+      "category": "shift",
+      "summary": "Logical shift right (unsigned).",
+      "details": "Shifts Rn right filling high bits with zeros.",
+      "effect": "Rd <- Rn >>> shift"
+    },
+    "asr": {
+      "mnemonic": "asr",
+      "arch": "arm64",
+      "category": "shift",
+      "summary": "Arithmetic shift right (signed).",
+      "details": "Shifts Rn right preserving sign bit.",
+      "effect": "Rd <- Rn >> shift"
+    },
+    "tst": {
+      "mnemonic": "tst",
+      "arch": "arm64",
+      "category": "compare",
+      "summary": "Bitwise test (alias of ANDS with XZR).",
+      "details": "Computes Rn & op2 solely to update NZCV flags.",
+      "effect": "flags <- Rn & op2"
+    },
+    "adr": {
+      "mnemonic": "adr",
+      "arch": "arm64",
+      "category": "address-arithmetic",
+      "summary": "Form PC-relative address within +/-1 MB.",
+      "details": "Computes PC + signed offset into Rd.",
+      "effect": "Rd <- PC + offset"
+    },
+    "nop": {
+      "mnemonic": "nop",
+      "arch": "arm64",
+      "category": "misc",
+      "summary": "No operation.",
+      "details": "Does nothing; used for alignment padding.",
+      "effect": "no state change"
+    }
+  },
+  "python": {
+    "RESUME": {
+      "mnemonic": "RESUME",
+      "arch": "python-dis",
+      "category": "frame",
+      "summary": "Frame entry / generator resume checkpoint.",
+      "details": "No-op placeholder where CPython checks eval-breaker interrupts and tracing hooks.",
+      "effect": "check interrupts"
+    },
+    "LOAD_FAST": {
+      "mnemonic": "LOAD_FAST",
+      "arch": "python-dis",
+      "category": "locals",
+      "summary": "Push local variable onto evaluation stack.",
+      "details": "O(1) array lookup into the frame's fast-locals table.",
+      "effect": "stack.push(locals[i])"
+    },
+    "LOAD_FAST_LOAD_FAST": {
+      "mnemonic": "LOAD_FAST_LOAD_FAST",
+      "arch": "python-dis",
+      "category": "locals",
+      "summary": "Superinstruction pushing two local variables.",
+      "details": "CPython 3.12+ fused opcode pushing locals[i] then locals[j] in one dispatch.",
+      "effect": "stack.push(locals[i], locals[j])"
+    },
+    "STORE_FAST": {
+      "mnemonic": "STORE_FAST",
+      "arch": "python-dis",
+      "category": "locals",
+      "summary": "Pop TOS into local variable.",
+      "details": "Stores top of stack into frame fast-locals slot.",
+      "effect": "locals[i] <- stack.pop()"
+    },
+    "LOAD_CONST": {
+      "mnemonic": "LOAD_CONST",
+      "arch": "python-dis",
+      "category": "constants",
+      "summary": "Push constant from co_consts onto stack.",
+      "details": "Loads literals, nested code objects, or None.",
+      "effect": "stack.push(co_consts[i])"
+    },
+    "LOAD_GLOBAL": {
+      "mnemonic": "LOAD_GLOBAL",
+      "arch": "python-dis",
+      "category": "globals",
+      "summary": "Push global or builtin name onto stack.",
+      "details": "Looks up name in globals/builtins (inline-cached in 3.11+).",
+      "effect": "stack.push(globals[name])"
+    },
+    "LOAD_NAME": {
+      "mnemonic": "LOAD_NAME",
+      "arch": "python-dis",
+      "category": "names",
+      "summary": "Push module/class-scope name onto stack.",
+      "details": "Searches locals -> globals -> builtins.",
+      "effect": "stack.push(lookup(name))"
+    },
+    "STORE_NAME": {
+      "mnemonic": "STORE_NAME",
+      "arch": "python-dis",
+      "category": "names",
+      "summary": "Bind TOS to name in current namespace.",
+      "details": "Used at module and class body scope.",
+      "effect": "ns[name] <- stack.pop()"
+    },
+    "BINARY_OP": {
+      "mnemonic": "BINARY_OP",
+      "arch": "python-dis",
+      "category": "arithmetic",
+      "summary": "Execute binary operator (+, -, *, //, %, etc.).",
+      "details": "Pops rhs and lhs, applies operator arg, pushes result (adaptive-specialized in 3.11+).",
+      "effect": "rhs, lhs = pop2(); push(lhs op rhs)"
+    },
+    "COMPARE_OP": {
+      "mnemonic": "COMPARE_OP",
+      "arch": "python-dis",
+      "category": "compare",
+      "summary": "Compare two stack values (<, <=, ==, !=, >, >=).",
+      "details": "Pops two operands and pushes boolean comparison result.",
+      "effect": "push(lhs cmp rhs)"
+    },
+    "POP_JUMP_IF_FALSE": {
+      "mnemonic": "POP_JUMP_IF_FALSE",
+      "arch": "python-dis",
+      "category": "control-flow",
+      "summary": "Pop TOS and jump if falsy.",
+      "details": "Drives `if`/`while` branches.",
+      "effect": "if not pop(): ip <- target"
+    },
+    "POP_JUMP_IF_TRUE": {
+      "mnemonic": "POP_JUMP_IF_TRUE",
+      "arch": "python-dis",
+      "category": "control-flow",
+      "summary": "Pop TOS and jump if truthy.",
+      "details": "Used for `assert` fast-paths and short-circuit `or`.",
+      "effect": "if pop(): ip <- target"
+    },
+    "JUMP_BACKWARD": {
+      "mnemonic": "JUMP_BACKWARD",
+      "arch": "python-dis",
+      "category": "control-flow",
+      "summary": "Jump backwards to loop header.",
+      "details": "Also checks CPython eval-breaker (signals / GIL switch).",
+      "effect": "ip <- target"
+    },
+    "FOR_ITER": {
+      "mnemonic": "FOR_ITER",
+      "arch": "python-dis",
+      "category": "iteration",
+      "summary": "Advance iterator on TOS or exit loop.",
+      "details": "Calls next(iter); pushes next item or jumps past loop on StopIteration.",
+      "effect": "push(next(TOS)) or jump"
+    },
+    "GET_ITER": {
+      "mnemonic": "GET_ITER",
+      "arch": "python-dis",
+      "category": "iteration",
+      "summary": "Convert TOS into an iterator.",
+      "details": "Equivalent to `iter(TOS)` at loop entry.",
+      "effect": "TOS <- iter(TOS)"
+    },
+    "CALL": {
+      "mnemonic": "CALL",
+      "arch": "python-dis",
+      "category": "call",
+      "summary": "Invoke callable with positional/keyword arguments.",
+      "details": "Pops callable and arguments, pushes return value.",
+      "effect": "push(func(*args))"
+    },
+    "MAKE_FUNCTION": {
+      "mnemonic": "MAKE_FUNCTION",
+      "arch": "python-dis",
+      "category": "function",
+      "summary": "Construct a new function object from a code object.",
+      "details": "Pops code object (and optional defaults/closure) and pushes function.",
+      "effect": "push(function(code))"
+    },
+    "RETURN_VALUE": {
+      "mnemonic": "RETURN_VALUE",
+      "arch": "python-dis",
+      "category": "control-flow",
+      "summary": "Return TOS to caller.",
+      "details": "Exits current Python frame returning top of stack.",
+      "effect": "return stack.pop()"
+    },
+    "RETURN_CONST": {
+      "mnemonic": "RETURN_CONST",
+      "arch": "python-dis",
+      "category": "control-flow",
+      "summary": "Return constant directly from co_consts.",
+      "details": "CPython 3.12+ fused `LOAD_CONST` + `RETURN_VALUE`.",
+      "effect": "return co_consts[i]"
+    },
+    "LOAD_ASSERTION_ERROR": {
+      "mnemonic": "LOAD_ASSERTION_ERROR",
+      "arch": "python-dis",
+      "category": "exceptions",
+      "summary": "Push builtin AssertionError exception type.",
+      "details": "Emitted for `assert` statements; completely stripped under `-O1`/`-O2`.",
+      "effect": "stack.push(AssertionError)"
+    },
+    "RAISE_VARARGS": {
+      "mnemonic": "RAISE_VARARGS",
+      "arch": "python-dis",
+      "category": "exceptions",
+      "summary": "Raise an exception.",
+      "details": "Pops 0, 1, or 2 operands and initiates exception unwinding.",
+      "effect": "raise exc"
+    },
+    "POP_TOP": {
+      "mnemonic": "POP_TOP",
+      "arch": "python-dis",
+      "category": "stack",
+      "summary": "Discard top-of-stack value.",
+      "details": "Drops unused expression result.",
+      "effect": "stack.pop()"
+    }
+  },
+  "jvm": {
+    "aload": {
+      "mnemonic": "aload",
+      "arch": "jvm",
+      "category": "locals",
+      "summary": "Push object reference from local variable slot.",
+      "details": "Loads reference from local variable index onto operand stack.",
+      "effect": "stack.push(locals[idx])"
+    },
+    "iload": {
+      "mnemonic": "iload",
+      "arch": "jvm",
+      "category": "locals",
+      "summary": "Push 32-bit int from local variable slot.",
+      "details": "Loads int from local slot onto operand stack (`iload_0`..`iload_3` are compact 1-byte forms).",
+      "effect": "stack.push(int locals[idx])"
+    },
+    "istore": {
+      "mnemonic": "istore",
+      "arch": "jvm",
+      "category": "locals",
+      "summary": "Pop 32-bit int into local variable slot.",
+      "details": "Stores top of operand stack into local int slot (`istore_0`..`istore_3` are 1-byte forms).",
+      "effect": "locals[idx] <- stack.pop()"
+    },
+    "iconst": {
+      "mnemonic": "iconst",
+      "arch": "jvm",
+      "category": "constants",
+      "summary": "Push small int constant (-1..5) onto stack.",
+      "details": "Single-byte constant load (`iconst_0`..`iconst_5`, `iconst_m1`).",
+      "effect": "stack.push(const)"
+    },
+    "bipush": {
+      "mnemonic": "bipush",
+      "arch": "jvm",
+      "category": "constants",
+      "summary": "Push sign-extended byte constant onto stack.",
+      "details": "Pushes 8-bit signed integer literal (-128..127).",
+      "effect": "stack.push((int) byte)"
+    },
+    "ldc": {
+      "mnemonic": "ldc",
+      "arch": "jvm",
+      "category": "constants",
+      "summary": "Push item from runtime constant pool.",
+      "details": "Loads String, int, float, or Class literal from constant pool.",
+      "effect": "stack.push(cp[idx])"
+    },
+    "iadd": {
+      "mnemonic": "iadd",
+      "arch": "jvm",
+      "category": "arithmetic",
+      "summary": "Add two 32-bit ints on stack.",
+      "details": "Pops two ints, pushes their wrapping 32-bit sum.",
+      "effect": "push(a + b)"
+    },
+    "isub": {
+      "mnemonic": "isub",
+      "arch": "jvm",
+      "category": "arithmetic",
+      "summary": "Subtract two 32-bit ints on stack.",
+      "details": "Pops v2 and v1, pushes v1 - v2.",
+      "effect": "push(a - b)"
+    },
+    "imul": {
+      "mnemonic": "imul",
+      "arch": "jvm",
+      "category": "arithmetic",
+      "summary": "Multiply two 32-bit ints on stack.",
+      "details": "Pops two ints, pushes their 32-bit product.",
+      "effect": "push(a * b)"
+    },
+    "idiv": {
+      "mnemonic": "idiv",
+      "arch": "jvm",
+      "category": "arithmetic",
+      "summary": "Divide two 32-bit ints on stack.",
+      "details": "Pops divisor and dividend, pushes integer quotient (throws ArithmeticException on /0).",
+      "effect": "push(a / b)"
+    },
+    "iinc": {
+      "mnemonic": "iinc",
+      "arch": "jvm",
+      "category": "arithmetic",
+      "summary": "Increment local int variable in-place.",
+      "details": "Adds signed byte constant directly to local variable without touching operand stack.",
+      "effect": "locals[idx] += const"
+    },
+    "if_icmpge": {
+      "mnemonic": "if_icmpge",
+      "arch": "jvm",
+      "category": "control-flow",
+      "summary": "Branch if int1 >= int2.",
+      "details": "Pops two ints and branches to target bytecode offset if v1 >= v2.",
+      "effect": "if a >= b: pc <- target"
+    },
+    "if_icmplt": {
+      "mnemonic": "if_icmplt",
+      "arch": "jvm",
+      "category": "control-flow",
+      "summary": "Branch if int1 < int2.",
+      "details": "Pops two ints and branches if v1 < v2.",
+      "effect": "if a < b: pc <- target"
+    },
+    "if_icmpeq": {
+      "mnemonic": "if_icmpeq",
+      "arch": "jvm",
+      "category": "control-flow",
+      "summary": "Branch if int1 == int2.",
+      "details": "Pops two ints and branches if equal.",
+      "effect": "if a == b: pc <- target"
+    },
+    "if_icmpne": {
+      "mnemonic": "if_icmpne",
+      "arch": "jvm",
+      "category": "control-flow",
+      "summary": "Branch if int1 != int2.",
+      "details": "Pops two ints and branches if unequal.",
+      "effect": "if a != b: pc <- target"
+    },
+    "goto": {
+      "mnemonic": "goto",
+      "arch": "jvm",
+      "category": "control-flow",
+      "summary": "Unconditional bytecode branch.",
+      "details": "Jumps to target bytecode offset within method.",
+      "effect": "pc <- target"
+    },
+    "invokespecial": {
+      "mnemonic": "invokespecial",
+      "arch": "jvm",
+      "category": "call",
+      "summary": "Invoke constructor, private, or superclass method.",
+      "details": "Non-virtual dispatch used for `<init>` constructors and `super` calls.",
+      "effect": "call special method"
+    },
+    "invokevirtual": {
+      "mnemonic": "invokevirtual",
+      "arch": "jvm",
+      "category": "call",
+      "summary": "Invoke virtual instance method.",
+      "details": "Dispatches based on runtime class of receiver object.",
+      "effect": "call virtual method"
+    },
+    "invokestatic": {
+      "mnemonic": "invokestatic",
+      "arch": "jvm",
+      "category": "call",
+      "summary": "Invoke static class method.",
+      "details": "Calls static method directly with no `this` receiver.",
+      "effect": "call static method"
+    },
+    "invokedynamic": {
+      "mnemonic": "invokedynamic",
+      "arch": "jvm",
+      "category": "call",
+      "summary": "Invoke dynamically-linked call site.",
+      "details": "Powers Java lambdas, string concatenation, and record methods via bootstrap methods.",
+      "effect": "bootstrap + call"
+    },
+    "return": {
+      "mnemonic": "return",
+      "arch": "jvm",
+      "category": "control-flow",
+      "summary": "Return void from method.",
+      "details": "Exits current JVM method frame.",
+      "effect": "return void"
+    },
+    "ireturn": {
+      "mnemonic": "ireturn",
+      "arch": "jvm",
+      "category": "control-flow",
+      "summary": "Return 32-bit int from method.",
+      "details": "Pops int from operand stack and returns it to caller.",
+      "effect": "return (int) pop()"
+    },
+    "areturn": {
+      "mnemonic": "areturn",
+      "arch": "jvm",
+      "category": "control-flow",
+      "summary": "Return object reference from method.",
+      "details": "Pops reference from operand stack and returns it to caller.",
+      "effect": "return (ref) pop()"
+    }
+  },
+  "wasm": {
+    "local.get": {
+      "mnemonic": "local.get",
+      "arch": "wasm",
+      "category": "locals",
+      "summary": "Push local variable / parameter onto value stack.",
+      "details": "Reads function parameter or local slot by index.",
+      "effect": "stack.push(local[idx])"
+    },
+    "local.set": {
+      "mnemonic": "local.set",
+      "arch": "wasm",
+      "category": "locals",
+      "summary": "Pop value into local variable.",
+      "details": "Stores top of value stack into local slot.",
+      "effect": "local[idx] <- stack.pop()"
+    },
+    "local.tee": {
+      "mnemonic": "local.tee",
+      "arch": "wasm",
+      "category": "locals",
+      "summary": "Store top of stack into local without popping.",
+      "details": "Like `local.set` while keeping the value on the stack.",
+      "effect": "local[idx] <- TOS"
+    },
+    "i32.const": {
+      "mnemonic": "i32.const",
+      "arch": "wasm",
+      "category": "constants",
+      "summary": "Push 32-bit integer constant.",
+      "details": "Pushes an immediate i32 onto the WebAssembly stack.",
+      "effect": "stack.push(imm)"
+    },
+    "i32.add": {
+      "mnemonic": "i32.add",
+      "arch": "wasm",
+      "category": "arithmetic",
+      "summary": "Add two i32 values.",
+      "details": "Pops two i32 operands and pushes their wrapping sum.",
+      "effect": "push(a + b)"
+    },
+    "i32.sub": {
+      "mnemonic": "i32.sub",
+      "arch": "wasm",
+      "category": "arithmetic",
+      "summary": "Subtract two i32 values.",
+      "details": "Pops b and a, pushes a - b.",
+      "effect": "push(a - b)"
+    },
+    "i32.mul": {
+      "mnemonic": "i32.mul",
+      "arch": "wasm",
+      "category": "arithmetic",
+      "summary": "Multiply two i32 values.",
+      "details": "Pops two i32 operands and pushes their wrapping product.",
+      "effect": "push(a * b)"
+    },
+    "i32.gt_s": {
+      "mnemonic": "i32.gt_s",
+      "arch": "wasm",
+      "category": "compare",
+      "summary": "Signed 32-bit greater-than comparison.",
+      "details": "Pushes 1 if a > b (signed), else 0.",
+      "effect": "push(a > b ? 1 : 0)"
+    },
+    "i32.lt_s": {
+      "mnemonic": "i32.lt_s",
+      "arch": "wasm",
+      "category": "compare",
+      "summary": "Signed 32-bit less-than comparison.",
+      "details": "Pushes 1 if a < b (signed), else 0.",
+      "effect": "push(a < b ? 1 : 0)"
+    },
+    "select": {
+      "mnemonic": "select",
+      "arch": "wasm",
+      "category": "branchless",
+      "summary": "Ternary select from stack.",
+      "details": "Pops condition c, val2, val1; pushes val1 if c != 0 else val2.",
+      "effect": "push(c ? v1 : v2)"
+    },
+    "call": {
+      "mnemonic": "call",
+      "arch": "wasm",
+      "category": "control-flow",
+      "summary": "Call WebAssembly function by index or name.",
+      "details": "Pops arguments and pushes return value(s).",
+      "effect": "push(fn(*args))"
+    },
+    "return": {
+      "mnemonic": "return",
+      "arch": "wasm",
+      "category": "control-flow",
+      "summary": "Return from current WebAssembly function.",
+      "details": "Unwinds structured blocks and returns top value(s).",
+      "effect": "return TOS"
+    },
+    "end": {
+      "mnemonic": "end",
+      "arch": "wasm",
+      "category": "control-flow",
+      "summary": "End of function, block, loop, or if.",
+      "details": "Closes the innermost structured WebAssembly control block.",
+      "effect": "close block"
+    },
+    "i64.add": {
+      "mnemonic": "i64.add",
+      "arch": "wasm",
+      "category": "arithmetic",
+      "summary": "Add two i64 values.",
+      "details": "Pops two 64-bit ints and pushes their wrapping sum.",
+      "effect": "push(a + b)"
+    },
+    "i64.sub": {
+      "mnemonic": "i64.sub",
+      "arch": "wasm",
+      "category": "arithmetic",
+      "summary": "Subtract two i64 values.",
+      "details": "Pops b and a, pushes a - b (64-bit).",
+      "effect": "push(a - b)"
+    },
+    "i64.mul": {
+      "mnemonic": "i64.mul",
+      "arch": "wasm",
+      "category": "arithmetic",
+      "summary": "Multiply two i64 values.",
+      "details": "Pops two 64-bit ints and pushes their wrapping product.",
+      "effect": "push(a * b)"
+    },
+    "f32.add": {
+      "mnemonic": "f32.add",
+      "arch": "wasm",
+      "category": "arithmetic",
+      "summary": "Add two f32 floats.",
+      "details": "Pops two IEEE-754 single-precision floats and pushes their sum.",
+      "effect": "push(a + b)"
+    },
+    "f32.mul": {
+      "mnemonic": "f32.mul",
+      "arch": "wasm",
+      "category": "arithmetic",
+      "summary": "Multiply two f32 floats.",
+      "details": "Pops two IEEE-754 single-precision floats and pushes their product.",
+      "effect": "push(a * b)"
+    },
+    "f64.add": {
+      "mnemonic": "f64.add",
+      "arch": "wasm",
+      "category": "arithmetic",
+      "summary": "Add two f64 doubles.",
+      "details": "Pops two IEEE-754 double-precision floats and pushes their sum.",
+      "effect": "push(a + b)"
+    },
+    "f64.mul": {
+      "mnemonic": "f64.mul",
+      "arch": "wasm",
+      "category": "arithmetic",
+      "summary": "Multiply two f64 doubles.",
+      "details": "Pops two IEEE-754 double-precision floats and pushes their product.",
+      "effect": "push(a * b)"
+    },
+    "i32.load": {
+      "mnemonic": "i32.load",
+      "arch": "wasm",
+      "category": "memory",
+      "summary": "Load 32-bit int from linear memory.",
+      "details": "Pops address, reads 4 little-endian bytes from memory[addr + offset], pushes i32.",
+      "effect": "push(mem32[addr + off])"
+    },
+    "i32.store": {
+      "mnemonic": "i32.store",
+      "arch": "wasm",
+      "category": "memory",
+      "summary": "Store 32-bit int to linear memory.",
+      "details": "Pops value and address, writes 4 little-endian bytes to memory[addr + offset].",
+      "effect": "mem32[addr + off] <- val"
+    },
+    "if": {
+      "mnemonic": "if",
+      "arch": "wasm",
+      "category": "control-flow",
+      "summary": "Begin structured conditional block.",
+      "details": "Pops i32 condition; executes body if non-zero, otherwise branches to `else` or `end`.",
+      "effect": "if pop() != 0"
+    },
+    "else": {
+      "mnemonic": "else",
+      "arch": "wasm",
+      "category": "control-flow",
+      "summary": "False branch of structured `if` block.",
+      "details": "Separates the then-branch from the else-branch inside a structured `if`.",
+      "effect": "else branch"
+    },
+    "block": {
+      "mnemonic": "block",
+      "arch": "wasm",
+      "category": "control-flow",
+      "summary": "Begin structured control block.",
+      "details": "Defines a forward-branch target; `br` exits to the matching `end`.",
+      "effect": "push block label"
+    },
+    "loop": {
+      "mnemonic": "loop",
+      "arch": "wasm",
+      "category": "control-flow",
+      "summary": "Begin structured loop block.",
+      "details": "Defines a backward-branch target; `br` jumps back to the start of the loop.",
+      "effect": "push loop label"
+    },
+    "br": {
+      "mnemonic": "br",
+      "arch": "wasm",
+      "category": "control-flow",
+      "summary": "Unconditional structured branch.",
+      "details": "Jumps to the target block's `end` or loop's header by relative nesting depth.",
+      "effect": "branch depth"
+    },
+    "br_if": {
+      "mnemonic": "br_if",
+      "arch": "wasm",
+      "category": "control-flow",
+      "summary": "Conditional structured branch.",
+      "details": "Pops i32 condition and branches to target depth if non-zero.",
+      "effect": "if pop() != 0: branch depth"
+    },
+    "drop": {
+      "mnemonic": "drop",
+      "arch": "wasm",
+      "category": "stack",
+      "summary": "Discard top of value stack.",
+      "details": "Pops and discards one operand from the WebAssembly stack.",
+      "effect": "stack.pop()"
+    },
+    "unreachable": {
+      "mnemonic": "unreachable",
+      "arch": "wasm",
+      "category": "misc",
+      "summary": "Unconditional trap.",
+      "details": "Immediately traps execution; emitted for dead/UB paths.",
+      "effect": "trap"
+    }
+  }
+}
