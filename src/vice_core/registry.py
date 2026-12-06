@@ -16,8 +16,10 @@ from vice_core.adapters.llvm_ir import LlvmIrAdapter
 from vice_core.adapters.llvm_mca import LlvmMcaAdapter
 from vice_core.adapters.msvc import MsvcAdapter
 from vice_core.adapters.objdump import ObjdumpAdapter
+from vice_core.adapters.python_ast import PythonAstAdapter
 from vice_core.adapters.python_dis import PythonDisAdapter
 from vice_core.adapters.rust import RustcAdapter
+from vice_core.adapters.wasm import WasmAdapter
 from vice_core.adapters.zig import ZigAdapter
 from vice_core.compile_db import lookup_compile_flags
 from vice_core.config import (
@@ -37,7 +39,9 @@ from vice_core.schema import (
     Diagnostic,
 )
 
-_AUXILIARY_ANALYSIS_IDS: frozenset[str] = frozenset({"llvm-ir", "llvm-mca", "objdump"})
+_AUXILIARY_ANALYSIS_IDS: frozenset[str] = frozenset(
+    {"llvm-ir", "llvm-mca", "objdump", "python-ast", "wasm"}
+)
 
 _FILETYPE_TO_LANG: dict[str, str] = {
     "c": "c",
@@ -112,11 +116,13 @@ class CompilerRegistry:
             self.register(LlvmIrAdapter(adapter_id="llvm-ir", demangler=demangler))
             self.register(LlvmMcaAdapter(adapter_id="llvm-mca"))
             self.register(ObjdumpAdapter(adapter_id="objdump", demangler=demangler))
+            self.register(WasmAdapter(adapter_id="wasm", demangler=demangler))
             self.register(RustcAdapter(adapter_id="rustc", demangler=demangler))
             self.register(MsvcAdapter(adapter_id="msvc", demangler=demangler))
             self.register(ZigAdapter(adapter_id="zig", demangler=demangler))
             self.register(GoAdapter(adapter_id="go"))
             self.register(PythonDisAdapter(adapter_id="python-dis"))
+            self.register(PythonAstAdapter(adapter_id="python-ast"))
             self.register(JavaAdapter(adapter_id="java"))
             self._aliases["clang++"] = "clang"
             self._aliases["g++"] = "gcc"
@@ -124,11 +130,13 @@ class CompilerRegistry:
             self._aliases["clang-ir"] = "llvm-ir"
             self._aliases["mca"] = "llvm-mca"
             self._aliases["disasm"] = "objdump"
+            self._aliases["wat"] = "wasm"
             self._aliases["rust"] = "rustc"
             self._aliases["cl"] = "msvc"
             self._aliases["python"] = "python-dis"
             self._aliases["py"] = "python-dis"
             self._aliases["dis"] = "python-dis"
+            self._aliases["ast"] = "python-ast"
             self._aliases["javac"] = "java"
             self._aliases["javap"] = "java"
             self._aliases["jvm"] = "java"
