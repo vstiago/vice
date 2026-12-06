@@ -19,9 +19,11 @@ from vice_core.adapters.llvm_ir import LlvmIrAdapter
 from vice_core.adapters.llvm_mca import LlvmMcaAdapter
 from vice_core.adapters.msvc import MsvcAdapter
 from vice_core.adapters.objdump import ObjdumpAdapter
+from vice_core.adapters.preprocess import PreprocessAdapter
 from vice_core.adapters.python_ast import PythonAstAdapter
 from vice_core.adapters.python_dis import PythonDisAdapter
 from vice_core.adapters.rust import RustcAdapter
+from vice_core.adapters.sqlite_vdbe import SqliteVdbeAdapter
 from vice_core.adapters.wasm import WasmAdapter
 from vice_core.adapters.zig import ZigAdapter
 from vice_core.compile_db import lookup_compile_flags
@@ -43,7 +45,7 @@ from vice_core.schema import (
 )
 
 _AUXILIARY_ANALYSIS_IDS: frozenset[str] = frozenset(
-    {"llvm-ir", "llvm-mca", "objdump", "python-ast", "wasm"}
+    {"llvm-ir", "llvm-mca", "objdump", "preprocess", "python-ast", "wasm"}
 )
 
 _FILETYPE_TO_LANG: dict[str, str] = {
@@ -60,6 +62,7 @@ _FILETYPE_TO_LANG: dict[str, str] = {
     "go": "go",
     "golang": "go",
     "zig": "zig",
+    "sql": "sql",
 }
 
 _EXT_TO_LANG: dict[str, str] = {
@@ -77,6 +80,7 @@ _EXT_TO_LANG: dict[str, str] = {
     ".rs": "rust",
     ".go": "go",
     ".zig": "zig",
+    ".sql": "sql",
 }
 
 
@@ -128,6 +132,8 @@ class CompilerRegistry:
             self.register(PythonDisAdapter(adapter_id="python-dis"))
             self.register(PythonAstAdapter(adapter_id="python-ast"))
             self.register(JavaAdapter(adapter_id="java"))
+            self.register(PreprocessAdapter(adapter_id="preprocess", demangler=demangler))
+            self.register(SqliteVdbeAdapter(adapter_id="sqlite"))
             self._aliases["clang++"] = "clang"
             self._aliases["g++"] = "gcc"
             self._aliases["ir"] = "llvm-ir"
@@ -144,6 +150,10 @@ class CompilerRegistry:
             self._aliases["javac"] = "java"
             self._aliases["javap"] = "java"
             self._aliases["jvm"] = "java"
+            self._aliases["pp"] = "preprocess"
+            self._aliases["cpp-e"] = "preprocess"
+            self._aliases["sql"] = "sqlite"
+            self._aliases["vdbe"] = "sqlite"
             if load_plugins:
                 plugin_adapters, plugin_errors = discover_plugin_adapters()
                 self._plugin_errors.extend(plugin_errors)

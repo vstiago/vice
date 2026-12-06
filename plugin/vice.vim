@@ -33,7 +33,7 @@ function! s:cmd_open(fargs) abort
   endif
 endfunction
 
-let s:comp_choices = ['auto', 'clang', 'clang++', 'gcc', 'g++', 'llvm-ir', 'ir', 'llvm-mca', 'mca', 'objdump', 'wasm', 'wat', 'python-dis', 'python', 'python-ast', 'ast', 'java', 'rustc', 'rust', 'msvc', 'cl', 'zig', 'go']
+let s:comp_choices = ['auto', 'clang', 'clang++', 'gcc', 'g++', 'llvm-ir', 'ir', 'llvm-mca', 'mca', 'objdump', 'preprocess', 'wasm', 'wat', 'python-dis', 'python', 'python-ast', 'ast', 'java', 'sqlite', 'sql', 'rustc', 'rust', 'msvc', 'cl', 'zig', 'go']
 let s:flag_choices = ['-O0', '-O1', '-O2', '-O3', '-Os', '-std=c++20', '-std=c++23', '-Wall', '/Od', '/O2']
 
 function! s:filter_prefix(items, arglead) abort
@@ -78,6 +78,8 @@ command! -bang -nargs=? ViceSnapshot
       \ call vice#core#snapshot(<bang>0, <q-args>)
 command! -bang -nargs=* VicePasses
       \ call vice#passes#open(<bang>0, [<f-args>])
+command! -nargs=* VicePreprocess
+      \ call vice#core#open('preprocess', [<f-args>])
 command! -nargs=0 ViceToggleHighlight
       \ call vice#view#toggle_highlights()
 command! -nargs=0 ViceToggleSyntax
@@ -110,6 +112,7 @@ nnoremap <silent> <Plug>(ViceRemarks)         :<C-u>ViceRemarks<CR>
 nnoremap <silent> <Plug>(ViceExplain)         :<C-u>ViceExplain<CR>
 nnoremap <silent> <Plug>(ViceSnapshot)        :<C-u>ViceSnapshot<CR>
 nnoremap <silent> <Plug>(VicePasses)          :<C-u>VicePasses<CR>
+nnoremap <silent> <Plug>(VicePreprocess)      :<C-u>VicePreprocess<CR>
 nnoremap <silent> <Plug>(ViceCompilers)       :<C-u>ViceCompilers<CR>
 nnoremap <silent> <Plug>(ViceCheckHealth)     :<C-u>ViceCheckHealth<CR>
 nnoremap <silent> <Plug>(ViceContext)         :<C-u>ViceContext<CR>

@@ -324,17 +324,46 @@ def sanitize_compile_db_args(
     return tuple(sanitized)
 
 
-def find_compile_commands(start_path: Path) -> Path | None:
-    """Walk upward from ``start_path`` to locate ``compile_commands.json``."""
+_COMPILE_DB_REL_CANDIDATES: tuple[str, ...] = (
+    "compile_commands.json",
+    "build/compile_commands.json",
+    "build-debug/compile_commands.json",
+    "build-release/compile_commands.json",
+    "cmake-build-debug/compile_commands.json",
+    "cmake-build-release/compile_commands.json",
+)
+
+
+def find_all_compile_commands(start_path: Path) -> list[Path]:
+    """Walk upward from ``start_path`` to locate all ``compile_commands.json`` files."""
     cur = start_path.resolve()
     if cur.is_file():
         cur = cur.parent
+    found: list[Path] = []
+    seen: set[str] = set()
+
+    def _add(cand: Path) -> None:
+        if cand.is_file():
+            key = canonical_key(cand)
+            if key not in seen:
+                seen.add(key)
+                found.append(cand)
+
     for parent in (cur, *cur.parents):
-        for rel in ("compile_commands.json", "build/compile_commands.json"):
-            candidate = parent / rel
-            if candidate.is_file():
-                return candidate
-    return None
+        for rel in _COMPILE_DB_REL_CANDIDATES:
+            _add(parent / rel)
+        out_build = parent / "out" / "build"
+        if out_build.is_dir():
+            for child in sorted(out_build.iterdir()):
+                if child.is_dir():
+                    _add(child / "compile_commands.json")
+    return found
+
+
+def find_compile_commands(start_path: Path) -> Path | None:
+    """Walk upward from ``start_path`` to locate the nearest ``compile_commands.json``."""
+    matches = find_all_compile_commands(start_path)
+    return matches[0] if matches else None
 
 
 def _load_cached_db(db_path: Path, trusted_bytes: bytes) -> dict[str, dict[str, Any]]:

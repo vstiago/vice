@@ -62,6 +62,7 @@ function M.setup(opts)
       explain = "<Plug>(ViceExplain)",
       snapshot = "<Plug>(ViceSnapshot)",
       passes = "<Plug>(VicePasses)",
+      preprocess = "<Plug>(VicePreprocess)",
       compilers = "<Plug>(ViceCompilers)",
       check_health = "<Plug>(ViceCheckHealth)",
       context = "<Plug>(ViceContext)",
@@ -129,6 +130,10 @@ end
 
 function M.passes(args, include_all)
   return vim.fn["vice#passes#open"](include_all and 1 or 0, args or {})
+end
+
+function M.preprocess(extra_args)
+  return vim.fn["vice#core#open"]("preprocess", extra_args or {})
 end
 
 function M.trust(path)
