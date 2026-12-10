@@ -101,7 +101,7 @@ Key schema invariants:
 - `source_file_id`, `source_line`, and `source_col` are `null` when unmapped (never magic `0`).
 - `kind` is one of `"label" | "instruction" | "directive" | "data" | "comment"`.
 - `severity` is one of `"error" | "warning" | "note"` (Clang optimization remarks map to `"note"`).
-- `error_kind` is `null` when `ok: true`, or `"compile_error" | "compiler_not_found" | "timeout" | "internal_error"`.
+- `error_kind` is `null` when `ok: true`, or `"compile_error" | "compiler_not_found" | "timeout" | "internal_error" | "cancelled"` (`"cancelled"` added in Schema v1.x when a run is superseded or explicitly cancelled).
 
 ### 2.4 Compilation, Cross-Platform Parsing & Batched Demangling
 - **Stdin compilation**: Prefer piping unsaved buffers via `stdin` (`-x <lang> - -o -`) with `-iquote <source_dir>` and `cwd` set to `compile_commands.json`'s `directory` (or `<source_dir>`). This preserves relative `#include "..."` resolution, avoids temp-file leaks and Windows file-locking bugs, and makes primary-file vs header isolation straightforward. When a compiler requires a file path, write inside a `TemporaryDirectory` and close the handle before spawning.

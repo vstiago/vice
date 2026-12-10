@@ -382,6 +382,18 @@ def compile_source(
             compile_ms=run_res.compile_ms,
         )
 
+    if run_res.cancelled:
+        return CompilationResult.failure(
+            compiler=comp_info,
+            error_kind="cancelled",
+            exit_code=run_res.exit_code,
+            raw_stderr=run_res.stderr or "Compilation cancelled",
+            diagnostics=all_diags,
+            request_id=req.request_id,
+            buffer_tick=req.buffer_tick,
+            compile_ms=run_res.compile_ms,
+        )
+
     if run_res.timed_out:
         return CompilationResult.failure(
             compiler=comp_info,

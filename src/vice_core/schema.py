@@ -16,7 +16,7 @@ SCHEMA_VERSION: int = 1
 
 LineKind = Literal["label", "instruction", "directive", "data", "comment"]
 Severity = Literal["error", "warning", "note"]
-ErrorKind = Literal["compile_error", "compiler_not_found", "timeout", "internal_error"]
+ErrorKind = Literal["compile_error", "compiler_not_found", "timeout", "internal_error", "cancelled"]
 InputMode = Literal["stdin", "file"]
 OutputMode = Literal["stdout", "file"]
 SyntaxFlavor = Literal["intel", "att", "auto"]
@@ -27,7 +27,7 @@ VALID_LINE_KINDS: frozenset[str] = frozenset(
 )
 VALID_SEVERITIES: frozenset[str] = frozenset({"error", "warning", "note"})
 VALID_ERROR_KINDS: frozenset[str] = frozenset(
-    {"compile_error", "compiler_not_found", "timeout", "internal_error"}
+    {"compile_error", "compiler_not_found", "timeout", "internal_error", "cancelled"}
 )
 VALID_INPUT_MODES: frozenset[str] = frozenset({"stdin", "file"})
 VALID_OUTPUT_MODES: frozenset[str] = frozenset({"stdout", "file"})

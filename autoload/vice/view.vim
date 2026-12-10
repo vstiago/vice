@@ -506,6 +506,10 @@ function! vice#view#on_compile_response(src_bufnr, pane_id, sent_tick, err, res)
     call vice#view#render_highlights(l:sess)
     call vice#view#render_metrics(l:sess)
     call vice#view#refresh_semantic_diff(l:sess)
+  elseif get(a:res, 'error_kind', '') ==# 'cancelled'
+    " Schema v1.x: a cancelled run was superseded by a newer request; leave the
+    " pane content as-is instead of rendering a failure.
+    return
   else
     let l:pane.stale = 1
     let l:err_kind = get(a:res, 'error_kind', 'compile_error')

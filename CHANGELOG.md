@@ -2,6 +2,12 @@
 
 All notable changes to `vice` are documented in this file.
 
+## [Unreleased]
+
+### Fixed & Hardened (M10)
+- **RPC engine robustness**: Unexpected exceptions in any `vice serve` handler now return `-32603` instead of terminating the server; JSON-RPC notifications (no `id`) never receive a response; boolean params are validated strictly (`"false"` is rejected); `health` / `list_compilers` probe adapters off the reader thread and honour `cancel`; shutdown joins all workers against one shared deadline.
+- **Schema v1.x**: New additive `error_kind = "cancelled"` for cancelled runs (previously reported as `compile_error`).
+
 ## [0.3.0] — M7 + M8 + M9 Release
 
 ### Added
