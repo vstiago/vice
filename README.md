@@ -11,17 +11,17 @@ No web APIs, no uploading private code, no embedded `+python3` build headaches, 
 ### Live Compilation & Bidirectional Source↔Assembly Sync
 Type in your buffer and watch demangled assembly update asynchronously with color-coded line mappings (`:ViceOpen clang -O2`):
 
-![Live C++ compilation and bidirectional highlight sync in vice](docs/assets/demo-live-sync.gif)
+![Live C++ compilation and bidirectional highlight sync in vice](https://raw.githubusercontent.com/vstiago/vice/main/docs/assets/demo-live-sync.gif)
 
 ### Side-by-Side Optimization Comparison with Semantic Diff Cues
 Compare flags or compilers side-by-side (`:ViceCompare clang -O0 vs clang -O2`) with label-normalized `+`/`-`/`~` gutter diff cues:
 
-![Side-by-side clang -O0 vs -O2 comparison with semantic diff cues](docs/assets/demo-compare.gif)
+![Side-by-side clang -O0 vs -O2 comparison with semantic diff cues](https://raw.githubusercontent.com/vstiago/vice/main/docs/assets/demo-compare.gif)
 
 ### Zero-Install Python Bytecode (`auto` Routing)
 Open any `.py` file and run `:ViceOpen` with zero external compiler installs — or compare `-O0` vs `-O1` to watch `assert` bytecode disappear:
 
-![Python bytecode disassembly and -O0 vs -O1 comparison](docs/assets/demo-bytecode.gif)
+![Python bytecode disassembly and -O0 vs -O1 comparison](https://raw.githubusercontent.com/vstiago/vice/main/docs/assets/demo-bytecode.gif)
 
 > *All demos above are reproducibly generated from live `vice-core` output via [`scripts/demos/generate_gifs.py`](scripts/demos/generate_gifs.py).*
 
@@ -127,7 +127,7 @@ See `:help vice` ([doc/vice.txt](doc/vice.txt)) for full documentation.
 
 ## Standalone CLI (Scripts, CI & AI Agents)
 
-`vice-core` also runs directly as a CLI (install with `pipx install .` or run zero-install via `PYTHONPATH=src python -m vice_core`):
+`vice-core` also runs directly as a CLI (install with `pipx install vice-core` once published to PyPI, `pipx install git+https://github.com/vstiago/vice`, or run zero-install via `PYTHONPATH=src python -m vice_core`):
 
 ```bash
 # Emit normalized Schema v1 JSON (lines, source_to_asm, asm_to_source, diagnostics)
