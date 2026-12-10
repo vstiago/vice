@@ -1,16 +1,50 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "vice-core"
-version = "0.3.0"
+# Single-sourced from ``vice_core.__version__`` (src/vice_core/__init__.py).
+dynamic = ["version"]
 description = "Local-first Compiler Explorer engine for Vim and Neovim"
 readme = "README.md"
-license = { file = "LICENSE" }
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 authors = [
     { name = "Tiago Vieira da Silva" },
+]
+keywords = [
+    "compiler-explorer",
+    "assembly",
+    "disassembly",
+    "llvm",
+    "llvm-ir",
+    "llvm-mca",
+    "bytecode",
+    "vim",
+    "neovim",
+    "mcp",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Assembly",
+    "Programming Language :: C",
+    "Programming Language :: C++",
+    "Topic :: Software Development :: Compilers",
+    "Topic :: Software Development :: Disassemblers",
+    "Topic :: Text Editors",
+    "Typing :: Typed",
 ]
 # Intentionally empty: vice-core MUST remain Python 3.11+ stdlib-only at runtime
 # so Vim and Neovim plugins can launch it directly without pip/venv setup.
@@ -30,13 +64,20 @@ vice = "vice_core.cli:main"
 Homepage = "https://github.com/vstiago/vice"
 Repository = "https://github.com/vstiago/vice"
 Issues = "https://github.com/vstiago/vice/issues"
+Changelog = "https://github.com/vstiago/vice/blob/main/CHANGELOG.md"
+
+[tool.setuptools.dynamic]
+version = { attr = "vice_core.__version__" }
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
+# The wheel ships only the stdlib-only ``vice_core`` engine (CLI ``vice``,
+# ``vice serve`` RPC and ``vice mcp``). The Vim/Neovim runtime (plugin/,
+# autoload/, lua/, doc/) is installed by the editor plugin manager from the git
+# repository and is only included in the sdist (see MANIFEST.in).
 [tool.setuptools.package-data]
 vice_core = ["py.typed", "data/*.json"]
-"vice_core.data" = ["*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

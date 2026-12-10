@@ -1,13 +1,9 @@
 version: 2
+# Only GitHub Actions are tracked: vice-core intentionally has
+# ``dependencies = []`` (stdlib-only runtime), and the unpinned dev extras
+# (pytest/ruff/mypy) give the pip ecosystem nothing to bump.
 updates:
   - package-ecosystem: "github-actions"
-    directory: "/"
-    schedule:
-      interval: "weekly"
-    labels:
-      - "area:ci"
-
-  - package-ecosystem: "pip"
     directory: "/"
     schedule:
       interval: "weekly"

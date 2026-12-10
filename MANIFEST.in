@@ -1,0 +1,19 @@
+# Source distribution contents.
+#
+# The wheel only ships the stdlib-only ``vice_core`` engine (``vice`` CLI,
+# ``vice serve`` JSON-RPC and ``vice mcp``). The sdist additionally carries the
+# Vim/Neovim runtime, documentation and the offline golden-fixture test suite so
+# downstream packagers can rebuild and run the tests without a git checkout.
+include LICENSE README.md CHANGELOG.md SECURITY.md AGENTS.md
+include src/vice_core/py.typed
+recursive-include src/vice_core/data *.json
+recursive-include plugin *.vim
+recursive-include autoload *.vim
+recursive-include lua *.lua
+include doc/vice.txt
+recursive-include docs *.md *.gif
+recursive-include tests *.py
+recursive-include tests/fixtures *
+recursive-include scripts *.py
+global-exclude __pycache__ *.py[cod] .DS_Store
+prune docs/_build
