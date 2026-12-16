@@ -7,6 +7,7 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -16,6 +17,11 @@ from pathlib import Path
 import pytest
 
 from vice_core.adapters.java import JavaAdapter
+from vice_core.adapters.sqlite_vdbe import (
+    SqliteVdbeAdapter,
+    _sandboxed_connection,
+    explain_sql_to_vdbe,
+)
 from vice_core.compile_db import (
     clear_compile_db_cache,
     compile_db_rsp_roots,
@@ -391,3 +397,87 @@ def test_orphan_holding_pipes_does_not_hang_runner(tmp_path: Path) -> None:
     assert res.exit_code == 0
     assert time.monotonic() - started < 15
     assert _wait_dead(_read_pid(pid_file)), "orphaned grandchild left running"
+
+
+# ---------------------------------------------------------------------------
+# SQLite VDBE sandbox
+# ---------------------------------------------------------------------------
+
+_RECURSIVE = "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c) SELECT x FROM c"
+
+
+@pytest.mark.parametrize(
+    "ddl",
+    [
+        f"CREATE TABLE t AS {_RECURSIVE};",
+        "create temp table if not exists main.t as select 1;",
+        'CREATE TABLE "a b" /* c */ AS VALUES (1);',
+    ],
+)
+def test_sqlite_rejects_create_table_as_select(ddl: str) -> None:
+    started = time.monotonic()
+    ok, _out, err = explain_sql_to_vdbe(ddl, timeout_ms=5000)
+    assert not ok
+    assert "AS SELECT" in err
+    assert time.monotonic() - started < 2
+
+
+def test_sqlite_progress_handler_enforces_deadline_and_cancel() -> None:
+    abort: list[str] = []
+    conn = _sandboxed_connection(time.monotonic() + 0.2, None, abort)
+    try:
+        with pytest.raises(sqlite3.OperationalError):
+            conn.execute(f"SELECT count(*) FROM ({_RECURSIVE})").fetchall()
+    finally:
+        conn.close()
+    assert abort and abort[0] == "timed_out"
+
+    cancel = threading.Event()
+    abort = []
+    conn = _sandboxed_connection(None, cancel, abort)
+    threading.Timer(0.2, cancel.set).start()
+    try:
+        with pytest.raises(sqlite3.OperationalError):
+            conn.execute(f"SELECT count(*) FROM ({_RECURSIVE})").fetchall()
+    finally:
+        conn.close()
+    assert abort and abort[0] == "cancelled"
+
+
+def test_sqlite_authorizer_and_limits() -> None:
+    conn = _sandboxed_connection(None, None, [])
+    try:
+        for sql in (
+            "ATTACH ':memory:' AS other",
+            "PRAGMA table_info(sqlite_master)",
+            "SELECT randomblob(2000000000)",
+            "SELECT zeroblob(10)",
+            "SELECT load_extension('x')",
+        ):
+            with pytest.raises(sqlite3.DatabaseError):
+                conn.execute(sql).fetchall()
+        big = "SELECT replace(printf('%.*c', 2000, 'x'), 'x', printf('%.*c', 2000, 'y'))"
+        with pytest.raises(sqlite3.DataError):
+            conn.execute(big).fetchall()
+        assert conn.execute("SELECT json_extract('[1,2]', '$[1]'), abs(-3)").fetchall() == [(2, 3)]
+    finally:
+        conn.close()
+
+
+def test_sqlite_multi_statement_line_yields_diagnostic() -> None:
+    ok, _out, err = explain_sql_to_vdbe("CREATE TABLE t(x); CREATE TABLE u(y);\n")
+    assert not ok
+    assert err.startswith("<stdin>:1:1: error:")
+    ok, _out, err = explain_sql_to_vdbe("SELECT 1; SELECT 2;\n")
+    assert not ok
+
+
+def test_sqlite_adapter_reports_timeout_and_cancel() -> None:
+    adapter = SqliteVdbeAdapter()
+    req = CompileRequest(source_text="CREATE TABLE t(x);\nSELECT * FROM t;\n", filetype="sql")
+    spec = adapter.build_command(req)
+    res = adapter.execute(req, spec)
+    assert res.exit_code == 0 and not res.timed_out
+    cancel = threading.Event()
+    cancel.set()
+    assert adapter.execute(req, spec, cancel_event=cancel).cancelled
