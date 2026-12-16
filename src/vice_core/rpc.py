@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any, BinaryIO
 
 from vice_core import __version__
-from vice_core.config import WorkspaceTrustStore
+from vice_core.config import SecurityBoundaryError, WorkspaceTrustStore
 from vice_core.demangle import get_default_demangler
 from vice_core.diff import semantic_diff
 from vice_core.opcodes import explain_opcode
@@ -435,7 +435,7 @@ class RpcServer:
                 return True
             try:
                 digest = self._trust_store.trust(Path(raw_path))
-            except FileNotFoundError as exc:
+            except (FileNotFoundError, SecurityBoundaryError) as exc:
                 self._send_error(out, req_id, ERR_INVALID_PARAMS, str(exc))
                 return True
             self._send_result(out, req_id, {"trusted": True, "path": raw_path, "sha256": digest})

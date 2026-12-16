@@ -4,6 +4,8 @@ Key guarantees:
 - NEVER applies POSIX ``shlex.split(..., posix=True)`` to Windows paths (which
   would strip backslashes from ``-IC:\\proj\\inc``).
 - Expands ``@response.rsp`` files safely relative to entry ``directory``.
+- Drops code-loading / output-redirecting flags (``-fplugin``, ``-B``, ``-specs``,
+  ``--config``, ``-wrapper``, ``--output``; see ``flag_policy.GNU_CC_PROJECT_DENIED``).
 - Strips build-only / assembly-breaking flags (``-c``, ``-o``, ``-MF/-MD/-MMD``,
   ``-flto``, ``-Werror``, ``-g0``, ``-save-temps``).
 - Caches parsed compilation databases by ``(canonical_path, st_mtime_ns, st_size)``
@@ -23,7 +25,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from vice_core.config import WorkspaceTrustStore, canonical_key
+from vice_core.config import WorkspaceTrustStore, canonical_key, is_symlink_path
+from vice_core.flag_policy import GNU_CC_PROJECT_DENIED, match_denied_flag
 
 MAX_RSP_BYTES: int = 1 * 1024 * 1024
 MAX_DB_CACHE_ENTRIES: int = 64
@@ -310,6 +313,12 @@ def sanitize_compile_db_args(
     while idx < n:
         tok = tokens[idx]
 
+        # Defence in depth: drop flags that load code or redirect outputs/helpers.
+        denied_len = match_denied_flag(tokens, idx, GNU_CC_PROJECT_DENIED)
+        if denied_len:
+            idx += denied_len
+            continue
+
         if tok in _FLAGS_WITH_ARG:
             idx += 2
             continue
@@ -420,6 +429,9 @@ def _load_trusted_index(
     are unchanged since the last successful load, the cached index is reused without
     re-reading or re-hashing the file.
     """
+    if is_symlink_path(db_path):
+        # A symlinked DB would borrow the trust (and cache entry) of its target.
+        return None
     key = canonical_key(db_path)
     st = db_path.stat()
     if st.st_size > MAX_DB_BYTES:
@@ -464,6 +476,28 @@ def _lookup_keys(source_path: Path) -> list[str]:
         if resolved not in keys:
             keys.append(resolved)
     return keys
+
+
+def compile_db_rsp_roots(db_path: Path) -> tuple[Path, ...]:
+    """Directories that may contain ``@file.rsp`` response files for ``db_path``.
+
+    Only the database's own directory and the project root it was discovered from
+    (e.g. ``proj`` for ``proj/build/compile_commands.json``) qualify. The entry's
+    ``directory`` field is deliberately NOT a root: it is controlled by the DB
+    content and could name ``/``.
+    """
+    parent = db_path.parent
+    roots = [parent]
+    posix = db_path.as_posix()
+    for rel in _COMPILE_DB_REL_CANDIDATES:
+        if "/" in rel and posix.endswith("/" + rel):
+            root = db_path
+            for _ in rel.split("/"):
+                root = root.parent
+            if root not in roots:
+                roots.append(root)
+            break
+    return tuple(roots)
 
 
 def lookup_compile_flags(
@@ -528,7 +562,7 @@ def _match_from_entry(
         source_file=str(entry["file"]),
         directory=directory,
         trust_store=store,
-        allowed_roots=(directory, resolved_db.parent),
+        allowed_roots=compile_db_rsp_roots(resolved_db),
         untrusted_out=untrusted_rsps,
     )
     if untrusted_rsps:

@@ -13,7 +13,8 @@ from pathlib import Path
 
 from vice_core.adapters.base import CompilerDescriptor
 from vice_core.adapters.c_cpp import _probe_compiler
-from vice_core.flag_policy import JAVAC_POLICY, FlagPolicy
+from vice_core.config import SecurityBoundaryError
+from vice_core.flag_policy import JAVAC_POLICY, JAVAC_PROJECT_DENIED, FlagPolicy, find_denied_flag
 from vice_core.parsers.diagnostics import parse_diagnostics as parse_stderr_diagnostics
 from vice_core.parsers.gas import ParsedAssembly
 from vice_core.parsers.javap import parse_javap_bytecode
@@ -39,8 +40,28 @@ _JAVA_PROJECT_CLASSPATH_DIRS: tuple[str, ...] = (
 
 def discover_java_classpath(source_path: str | None) -> tuple[Path, ...]:
     """Walk upward from ``source_path`` to detect Maven/Gradle compiled class directories."""
+    return discover_java_project(source_path)[1]
+
+
+def _is_trusted_root(project_root: Path, trusted_root: Path | None) -> bool:
+    """True iff ``project_root`` is ``trusted_root`` or lies inside it."""
+    if trusted_root is None:
+        return False
+    try:
+        project_root.resolve().relative_to(trusted_root.resolve())
+    except (ValueError, OSError):
+        return False
+    return True
+
+
+def discover_java_project(source_path: str | None) -> tuple[Path | None, tuple[Path, ...]]:
+    """Return ``(project_root, class_dirs)`` for the nearest Maven/Gradle project.
+
+    ``project_root`` is the directory holding the compiled class directories (or
+    ``None`` when nothing was found).
+    """
     if not source_path:
-        return ()
+        return None, ()
     cur = Path(source_path).resolve()
     if cur.is_file() or cur.suffix:
         cur = cur.parent
@@ -57,10 +78,10 @@ def discover_java_classpath(source_path: str | None) -> tuple[Path, ...]:
         )
         found = [parent / rel for rel in _JAVA_PROJECT_CLASSPATH_DIRS if (parent / rel).is_dir()]
         if found:
-            return tuple(found)
+            return parent, tuple(found)
         if has_marker:
-            return ()
-    return ()
+            return None, ()
+    return None, ()
 
 
 def detect_java_filename(source_text: str, source_path: str | None = None) -> str:
@@ -140,7 +161,21 @@ class JavaAdapter:
         *,
         project_args: Sequence[str] = (),
         cwd_override: str | None = None,
+        trusted_root: Path | None = None,
     ) -> CommandSpec:
+        """Build the ``javac`` step.
+
+        Annotation processing is always disabled (``-proc:none`` comes after every
+        user/project flag), project flags that would load code into javac are
+        rejected, and the auto-discovered Maven/Gradle classpath is only used when
+        the project lies under ``trusted_root`` (the directory of a trusted ``.vice.toml``).
+        """
+        denied = find_denied_flag(project_args, JAVAC_PROJECT_DENIED)
+        if denied is not None:
+            raise SecurityBoundaryError(
+                f"Project javac flag not allowed: {denied!r} "
+                "(annotation processors, plugins, JVM options and @argfiles are disabled)"
+            )
         javac = self._resolve_javac() or "javac"
         filename = detect_java_filename(req.source_text, req.source_path)
         combined = [*project_args, *req.extra_args]
@@ -150,10 +185,11 @@ class JavaAdapter:
         if not has_g:
             argv.append("-g")
         if not has_cp:
-            cp_dirs = discover_java_classpath(req.source_path)
-            if cp_dirs:
+            cp_root, cp_dirs = discover_java_project(req.source_path)
+            if cp_root is not None and cp_dirs and _is_trusted_root(cp_root, trusted_root):
                 argv.extend(["-cp", os.pathsep.join(str(p) for p in cp_dirs)])
         argv.extend(combined)
+        argv.append("-proc:none")
         argv.extend(["-d", "{outdir}", "{input}"])
         return CommandSpec(
             argv=tuple(argv),
@@ -162,6 +198,29 @@ class JavaAdapter:
             cwd=cwd_override or req.cwd,
             stdin_filename=filename,
             temp_suffix=".java",
+        )
+
+    def project_notices(
+        self, req: CompileRequest, *, trusted_root: Path | None = None
+    ) -> tuple[Diagnostic, ...]:
+        """Explain why an auto-discovered classpath was skipped (untrusted project)."""
+        combined = [*req.extra_args]
+        if any(a in ("-cp", "-classpath", "--class-path") for a in combined):
+            return ()
+        cp_root, cp_dirs = discover_java_project(req.source_path)
+        if cp_root is None or not cp_dirs or _is_trusted_root(cp_root, trusted_root):
+            return ()
+        return (
+            Diagnostic(
+                file=str(req.source_path or ""),
+                line=None,
+                col=None,
+                severity="note",
+                message=(
+                    f"Project classpath not used for untrusted project {cp_root}. "
+                    "Add a .vice.toml at the project root and run :ViceTrust to enable it."
+                ),
+            ),
         )
 
     def execute(

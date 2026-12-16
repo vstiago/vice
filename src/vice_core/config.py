@@ -15,6 +15,7 @@ import contextlib
 import hashlib
 import json
 import os
+import stat
 import sys
 import tempfile
 import tomllib
@@ -101,6 +102,58 @@ def file_sha256(path: Path) -> str:
     return h.hexdigest()
 
 
+def is_symlink_path(path: Path) -> bool:
+    """True if the final component of ``path`` is a symbolic link (``lstat``)."""
+    try:
+        return stat.S_ISLNK(os.lstat(path).st_mode)
+    except OSError:
+        return False
+
+
+def read_regular_file_nofollow(path: Path, *, max_bytes: int) -> bytes | None:
+    """Read ``path`` only if it is a regular, non-symlinked file of at most ``max_bytes``.
+
+    The final component is checked with ``lstat`` and opened with ``O_NOFOLLOW``
+    where the platform provides it; the opened descriptor must be the same file
+    that was ``lstat``-ed, so it cannot be swapped for a link in between. On
+    Windows (no ``O_NOFOLLOW``) the ``lstat`` check rejects symlinks; directory
+    junctions above the file are resolved like any other parent directory.
+    Returns ``None`` on any error.
+    """
+    try:
+        lst = os.lstat(path)
+    except OSError:
+        return None
+    if not stat.S_ISREG(lst.st_mode) or lst.st_size > max_bytes:
+        return None
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError:
+        return None
+    try:
+        fst = os.fstat(fd)
+        if not stat.S_ISREG(fst.st_mode):
+            return None
+        if lst.st_ino and fst.st_ino and (lst.st_ino, lst.st_dev) != (fst.st_ino, fst.st_dev):
+            return None
+        chunks: list[bytes] = []
+        total = 0
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_bytes:
+                return None
+            chunks.append(chunk)
+        return b"".join(chunks)
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+
+
 def canonical_key(path: Path) -> str:
     """Canonical path string for stable cross-platform trust map keys."""
     resolved = str(path.resolve())
@@ -157,21 +210,16 @@ class WorkspaceTrustStore:
     ) -> bytes | None:
         """Read ``config_file`` once and return its exact bytes ONLY if its SHA-256 is trusted.
 
-        Eliminates TOCTOU windows between trust verification and parsing.
+        Eliminates TOCTOU windows between trust verification and parsing. Symlinked
+        files are refused (see :func:`read_regular_file_nofollow`), so a repository
+        cannot borrow the trust of a config file that lives elsewhere.
         """
-        if not config_file.is_file():
-            return None
         entries = self._load()
         expected = entries.get(canonical_key(config_file))
         if not expected:
             return None
-        try:
-            if config_file.stat().st_size > max_bytes:
-                return None
-            data = config_file.read_bytes()
-        except OSError:
-            return None
-        if bytes_sha256(data) != expected:
+        data = read_regular_file_nofollow(config_file, max_bytes=max_bytes)
+        if data is None or bytes_sha256(data) != expected:
             return None
         return data
 
@@ -185,6 +233,11 @@ class WorkspaceTrustStore:
 
     def trust(self, config_file: Path) -> str:
         """Record ``config_file``'s current SHA-256 hash as trusted and return the digest."""
+        if is_symlink_path(config_file):
+            raise SecurityBoundaryError(
+                f"Refusing to trust a symlinked config file: {config_file} "
+                "(trust the real file instead)"
+            )
         if not config_file.is_file():
             raise FileNotFoundError(f"Cannot trust missing file: {config_file}")
         digest = file_sha256(config_file)
