@@ -8,12 +8,14 @@ model (avoiding Windows ``asyncio`` ``ProactorEventLoop`` stdin pipe limitations
 from __future__ import annotations
 
 import contextlib
+import io
 import json
 import platform
 import subprocess
 import sys
 import threading
-from collections.abc import Mapping
+import time
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, BinaryIO
@@ -37,11 +39,40 @@ ERR_INVALID_PARAMS = -32602
 ERR_INTERNAL = -32603
 ERR_CANCELLED = -32800
 
+#: Total wall-clock budget for joining all worker threads on shutdown/EOF.
+SHUTDOWN_JOIN_DEADLINE_S = 2.0
+#: Longer budget for non-cancellable ``finish_on_shutdown`` jobs (health /
+#: list_compilers probes, which can be slow on cold Windows runners) so their
+#: replies are not lost when EOF or ``shutdown`` arrives right after the request.
+SHUTDOWN_FINISH_DEADLINE_S = 30.0
+
+
+class _ParamsError(ValueError):
+    """Raised for invalid request params (mapped to ``ERR_INVALID_PARAMS``)."""
+
+
+class _NullSink(io.BytesIO):
+    """Discarding output stream used for JSON-RPC notifications (no response allowed)."""
+
+    def write(self, data: Any) -> int:
+        return len(data)
+
+
+def _param_bool(params: Mapping[str, Any], name: str, default: bool) -> bool:
+    """Strictly read a JSON boolean param (``"false"`` must not become ``True``)."""
+    value = params.get(name, default)
+    if not isinstance(value, bool):
+        raise _ParamsError(f"{name} must be a boolean")
+    return value
+
 
 @dataclass
 class _ActiveJob:
     request_id: int | str | None
     pane_id: str
+    #: In-process probe jobs (health/list_compilers) spawn no long-running compile and are
+    #: allowed to finish (and reply) during shutdown instead of being cancelled.
+    finish_on_shutdown: bool = False
     cancel_event: threading.Event = field(default_factory=threading.Event)
     process: subprocess.Popen[bytes] | None = None
     lock: threading.Lock = field(default_factory=threading.Lock)
@@ -81,6 +112,7 @@ class RpcServer:
         self._active_by_pane: dict[str, _ActiveJob] = {}
         self._active_by_id: dict[int | str, _ActiveJob] = {}
         self._threads: set[threading.Thread] = set()
+        self._finishing_threads: set[threading.Thread] = set()
         self._shutdown = threading.Event()
 
     def _write_message(self, out: BinaryIO, payload: dict[str, Any]) -> None:
@@ -137,9 +169,11 @@ class RpcServer:
 
     def _cancel_all(self) -> None:
         with self._jobs_lock:
-            jobs = list(self._active_by_pane.values())
-            self._active_by_pane.clear()
-            self._active_by_id.clear()
+            jobs = [j for j in self._active_by_pane.values() if not j.finish_on_shutdown]
+            for job in jobs:
+                self._active_by_pane.pop(job.pane_id, None)
+                if job.request_id is not None and self._active_by_id.get(job.request_id) is job:
+                    self._active_by_id.pop(job.request_id, None)
         for job in jobs:
             job.cancel()
 
@@ -180,33 +214,53 @@ class RpcServer:
             self._send_error(out, req_id, ERR_INVALID_PARAMS, str(exc))
             return
 
-        job = _ActiveJob(request_id=req_id, pane_id=pane_id)
+        def _run(job: _ActiveJob) -> Any:
+            return compile_source(
+                compile_req,
+                registry=self._registry,
+                trust_store=self._trust_store,
+                cancel_event=job.cancel_event,
+                on_process_start=job.attach_process,
+            ).to_dict()
+
+        self._spawn_job(out, req_id, pane_id, _run, "Compilation cancelled")
+
+    def _spawn_job(
+        self,
+        out: BinaryIO,
+        req_id: int | str | None,
+        pane_id: str,
+        run: Callable[[_ActiveJob], Any],
+        cancelled_message: str,
+        *,
+        finish_on_shutdown: bool = False,
+    ) -> None:
+        """Run ``run(job)`` on a cancellable worker thread and reply with its result."""
+        job = _ActiveJob(request_id=req_id, pane_id=pane_id, finish_on_shutdown=finish_on_shutdown)
         self._register_job(job)
 
         def _worker() -> None:
             try:
-                result = compile_source(
-                    compile_req,
-                    registry=self._registry,
-                    trust_store=self._trust_store,
-                    cancel_event=job.cancel_event,
-                    on_process_start=job.attach_process,
-                )
+                result = run(job)
                 if job.cancel_event.is_set():
                     if req_id is not None:
-                        self._send_error(out, req_id, ERR_CANCELLED, "Compilation cancelled")
+                        self._send_error(out, req_id, ERR_CANCELLED, cancelled_message)
                 else:
-                    self._send_result(out, req_id, result.to_dict())
-            except Exception as exc:  # pragma: no cover - defensive RPC boundary
-                self._send_error(out, req_id, ERR_INTERNAL, str(exc))
+                    self._send_result(out, req_id, result)
+            except Exception as exc:  # defensive RPC boundary
+                with contextlib.suppress(Exception):
+                    self._send_error(out, req_id, ERR_INTERNAL, f"{type(exc).__name__}: {exc}")
             finally:
                 self._finish_job(job)
                 with self._jobs_lock:
                     self._threads.discard(threading.current_thread())
+                    self._finishing_threads.discard(threading.current_thread())
 
         worker = threading.Thread(target=_worker, daemon=True)
         with self._jobs_lock:
             self._threads.add(worker)
+            if finish_on_shutdown:
+                self._finishing_threads.add(worker)
         worker.start()
 
     def _handle_opt_pipeline_async(
@@ -228,9 +282,9 @@ class RpcServer:
         if not isinstance(raw_args, list) or not all(isinstance(x, str) for x in raw_args):
             self._send_error(out, req_id, ERR_INVALID_PARAMS, "extra_args must be a string list")
             return
-        changed_only = bool(params.get("changed_only", True))
-        strip_metadata = bool(params.get("strip_metadata", True))
-        demangle = bool(params.get("demangle", True))
+        changed_only = _param_bool(params, "changed_only", True)
+        strip_metadata = _param_bool(params, "strip_metadata", True)
+        demangle = _param_bool(params, "demangle", True)
         max_passes_raw = params.get("max_passes", 200)
         max_passes = (
             max_passes_raw if isinstance(max_passes_raw, int) and max_passes_raw > 0 else 200
@@ -239,41 +293,38 @@ class RpcServer:
         timeout_ms = timeout_raw if isinstance(timeout_raw, int) and timeout_raw > 0 else 15_000
         pane_id = str(params.get("pane_id", "__opt_pipeline__"))
 
-        job = _ActiveJob(request_id=req_id, pane_id=pane_id)
-        self._register_job(job)
+        def _run(job: _ActiveJob) -> Any:
+            return run_opt_pipeline(
+                source_text=source_text,
+                source_path=source_path,
+                filetype=filetype,
+                extra_args=raw_args,
+                changed_only=changed_only,
+                strip_metadata=strip_metadata,
+                demangle=demangle,
+                max_passes=max_passes,
+                timeout_ms=timeout_ms,
+                trust_store=self._trust_store,
+                cancel_event=job.cancel_event,
+                on_process_start=job.attach_process,
+            ).to_dict()
 
-        def _worker() -> None:
-            try:
-                result = run_opt_pipeline(
-                    source_text=source_text,
-                    source_path=source_path,
-                    filetype=filetype,
-                    extra_args=raw_args,
-                    changed_only=changed_only,
-                    strip_metadata=strip_metadata,
-                    demangle=demangle,
-                    max_passes=max_passes,
-                    timeout_ms=timeout_ms,
-                    trust_store=self._trust_store,
-                    cancel_event=job.cancel_event,
-                    on_process_start=job.attach_process,
-                )
-                if job.cancel_event.is_set():
-                    if req_id is not None:
-                        self._send_error(out, req_id, ERR_CANCELLED, "Optimization dump cancelled")
-                else:
-                    self._send_result(out, req_id, result.to_dict())
-            except Exception as exc:  # pragma: no cover - defensive RPC boundary
-                self._send_error(out, req_id, ERR_INTERNAL, str(exc))
-            finally:
-                self._finish_job(job)
-                with self._jobs_lock:
-                    self._threads.discard(threading.current_thread())
+        self._spawn_job(out, req_id, pane_id, _run, "Optimization dump cancelled")
 
-        worker = threading.Thread(target=_worker, daemon=True)
-        with self._jobs_lock:
-            self._threads.add(worker)
-        worker.start()
+    def _health_payload(self) -> dict[str, Any]:
+        return {
+            "version": __version__,
+            "schema_version": SCHEMA_VERSION,
+            "python": platform.python_version(),
+            "platform": sys.platform,
+            "compilers": [c.to_dict() for c in self._registry.list_compilers()],
+            "demanglers": get_default_demangler().available_tools,
+            "plugin_errors": [e.to_dict() for e in self._registry.plugin_errors],
+            "config_errors": list(self._registry.config_errors),
+        }
+
+    def _list_compilers_payload(self) -> dict[str, Any]:
+        return {"compilers": [c.to_dict() for c in self._registry.list_compilers()]}
 
     def handle_line(self, raw_line: bytes, out: BinaryIO) -> bool:
         """Process one NDJSON line. Returns False when server should stop."""
@@ -301,11 +352,33 @@ class RpcServer:
             self._send_error(out, req_id, ERR_INVALID_REQUEST, "method must be a non-empty string")
             return True
 
+        # JSON-RPC 2.0 notifications (no "id" member) MUST NOT receive any response,
+        # not even an error: route all of their output to a discarding sink.
+        if "id" not in msg:
+            out = _NullSink()
+
         params_raw = msg.get("params", {})
         if not isinstance(params_raw, Mapping):
             self._send_error(out, req_id, ERR_INVALID_PARAMS, "params must be a JSON object")
             return True
 
+        try:
+            return self._dispatch(method, req_id, params_raw, out)
+        except _ParamsError as exc:
+            self._send_error(out, req_id, ERR_INVALID_PARAMS, str(exc))
+            return True
+        except Exception as exc:  # defensive RPC boundary: keep serving
+            self._send_error(out, req_id, ERR_INTERNAL, f"{type(exc).__name__}: {exc}")
+            return True
+
+    def _dispatch(
+        self,
+        method: str,
+        req_id: int | str | None,
+        params_raw: Mapping[str, Any],
+        out: BinaryIO,
+    ) -> bool:
+        """Route one validated request. Returns False when the server should stop."""
         if method == "ping":
             self._send_result(
                 out,
@@ -314,28 +387,26 @@ class RpcServer:
             )
             return True
 
+        # Adapter probing can spawn compilers: never block the reader thread on it.
         if method == "health":
-            self._send_result(
+            self._spawn_job(
                 out,
                 req_id,
-                {
-                    "version": __version__,
-                    "schema_version": SCHEMA_VERSION,
-                    "python": platform.python_version(),
-                    "platform": sys.platform,
-                    "compilers": [c.to_dict() for c in self._registry.list_compilers()],
-                    "demanglers": get_default_demangler().available_tools,
-                    "plugin_errors": [e.to_dict() for e in self._registry.plugin_errors],
-                    "config_errors": list(self._registry.config_errors),
-                },
+                f"__health__:{req_id!r}",
+                lambda _job: self._health_payload(),
+                "health cancelled",
+                finish_on_shutdown=True,
             )
             return True
 
         if method == "list_compilers":
-            self._send_result(
+            self._spawn_job(
                 out,
                 req_id,
-                {"compilers": [c.to_dict() for c in self._registry.list_compilers()]},
+                f"__list_compilers__:{req_id!r}",
+                lambda _job: self._list_compilers_payload(),
+                "list_compilers cancelled",
+                finish_on_shutdown=True,
             )
             return True
 
@@ -451,8 +522,19 @@ class RpcServer:
             self._cancel_all()
             with self._jobs_lock:
                 threads = list(self._threads)
+                finishing = set(self._finishing_threads)
+            # One shared deadline per class of job (not N sequential per-thread
+            # timeouts): cancelled jobs get a short budget, finish_on_shutdown
+            # jobs a longer one so their replies are still delivered.
+            start = time.monotonic()
             for thread in threads:
-                thread.join(timeout=1.0)
+                budget = (
+                    SHUTDOWN_FINISH_DEADLINE_S if thread in finishing else SHUTDOWN_JOIN_DEADLINE_S
+                )
+                remaining = start + budget - time.monotonic()
+                if remaining <= 0:
+                    continue
+                thread.join(timeout=remaining)
         return 0
 
     def serve_stdio(self) -> int:

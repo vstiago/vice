@@ -5,8 +5,10 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -15,6 +17,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 SAMPLE_CPP = REPO_ROOT / "tests/fixtures/sources/math_cpp.cpp"
 SAMPLE_PY = REPO_ROOT / "tests/fixtures/python/math_py.py"
 SAMPLE_SQL = REPO_ROOT / "tests/fixtures/sql/orders.sql"
+FAKE_WORKER = Path(__file__).resolve().parent / "fake_worker.py"
 
 
 def _find_editor(name: str) -> str | None:
@@ -41,6 +44,7 @@ def _run_editor_script(
     out_json: Path,
     *,
     source_file: Path = SAMPLE_CPP,
+    extra_env: dict[str, str] | None = None,
 ) -> dict[str, object]:
     exe = _find_editor(editor)
     if exe is None:
@@ -51,6 +55,9 @@ def _run_editor_script(
     env["VICE_TEST_SRC"] = str(source_file)
     env["VICE_TEST_OUT"] = str(out_json)
     env["VICE_TEST_PYTHON"] = sys.executable
+    env["VICE_TEST_FAKE_WORKER"] = str(FAKE_WORKER)
+    if extra_env:
+        env.update(extra_env)
 
     if editor == "nvim":
         cmd = [exe, "--headless", "-u", "NONE", "-i", "NONE", "-S", str(script_path)]
@@ -870,3 +877,163 @@ qall!
     joined = "\n".join(str(x) for x in lines)
     assert "ResultRow" in joined
     assert "idx_orders_customer" in joined
+
+
+_FAKE_WORKER_PRELUDE = r"""
+set nocompatible
+set nomore
+let s:repo = $VICE_TEST_REPO
+let &runtimepath = s:repo . ',' . &runtimepath
+let g:vice_python_cmd = [$VICE_TEST_PYTHON, $VICE_TEST_FAKE_WORKER]
+runtime plugin/vice.vim
+
+function! s:wait(expr, ms) abort
+  let l:waited = 0
+  while !eval(a:expr) && l:waited < a:ms
+    sleep 20m
+    let l:waited += 20
+  endwhile
+  return eval(a:expr)
+endfunction
+"""
+
+
+@pytest.mark.parametrize("editor", ["nvim", "vim"])
+def test_headless_editor_rpc_client_robustness_with_fake_worker(
+    editor: str, tmp_path: Path
+) -> None:
+    out_json = tmp_path / f"{editor}_rpc_robustness.json"
+    script_path = tmp_path / f"run_{editor}_rpc_robustness.vim"
+    script_path.write_text(
+        _FAKE_WORKER_PRELUDE
+        + r"""
+let s:r = {}
+let s:got = {}
+
+function! s:Store(name, err, res) abort
+  let s:got[a:name] = {'err': a:err, 'res': a:res}
+endfunction
+
+function! s:Throwing(err, res) abort
+  let s:got.thrower_called = 1
+  throw 'vice-test: callback exploded'
+endfunction
+
+" 1. Response split across several partial NDJSON chunks.
+call vice#rpc#request('split', {}, function('s:Store', ['split']))
+call s:wait('has_key(s:got, "split")', 5000)
+let s:r.split_ok = has_key(s:got, 'split') && type(s:got.split.res) == v:t_dict && get(s:got.split.res, 'split', 0)
+
+" 2. Garbage lines are skipped without losing the real response.
+call vice#rpc#request('garbage', {}, function('s:Store', ['garbage']))
+call s:wait('has_key(s:got, "garbage")', 5000)
+let s:r.garbage_ok = has_key(s:got, 'garbage') && type(s:got.garbage.res) == v:t_dict && get(s:got.garbage.res, 'after_garbage', 0)
+
+" 3. A throwing callback must not swallow the next response in the same chunk.
+call vice#rpc#request('hold', {}, function('s:Throwing'))
+call vice#rpc#request('flush', {}, function('s:Store', ['flush']))
+call s:wait('has_key(s:got, "flush")', 5000)
+let s:r.thrower_called = get(s:got, 'thrower_called', 0)
+let s:r.after_throw_ok = has_key(s:got, 'flush') && type(s:got.flush.res) == v:t_dict && get(s:got.flush.res, 'flushed', 0)
+
+" 4. Hung worker: client-side timeout produces a synthetic -32002 error.
+let g:vice_rpc_timeout_ms = 300
+call vice#rpc#request('hang', {}, function('s:Store', ['hang']))
+let g:vice_rpc_timeout_ms = 0
+call s:wait('has_key(s:got, "hang")', 5000)
+let s:r.timeout_code = has_key(s:got, 'hang') && type(s:got.hang.err) == v:t_dict ? get(s:got.hang.err, 'code', 0) : 0
+call vice#rpc#request('pid', {}, function('s:Store', ['pid1']))
+call s:wait('has_key(s:got, "pid1")', 5000)
+let s:pid1 = has_key(s:got, 'pid1') && type(s:got.pid1.res) == v:t_dict ? s:got.pid1.res.pid : -1
+let s:r.alive_after_timeout = s:pid1 > 0
+
+" 5. Repeated timeouts restart the worker.
+let g:vice_rpc_timeout_ms = 200
+for s:i in range(3)
+  call vice#rpc#request('hang', {}, function('s:Store', ['hang_' . s:i]))
+endfor
+let g:vice_rpc_timeout_ms = 0
+call s:wait('has_key(s:got, "hang_2")', 5000)
+call vice#rpc#request('pid', {}, function('s:Store', ['pid2']))
+call s:wait('has_key(s:got, "pid2")', 5000)
+let s:pid2 = has_key(s:got, 'pid2') && type(s:got.pid2.res) == v:t_dict ? s:got.pid2.res.pid : -1
+let s:r.restarted = s:pid2 > 0 && s:pid2 != s:pid1
+
+" 6. Worker crash fails in-flight requests with -32000; next request respawns it.
+call vice#rpc#request('crash', {}, function('s:Store', ['crash']))
+call s:wait('has_key(s:got, "crash")', 5000)
+let s:r.crash_code = has_key(s:got, 'crash') && type(s:got.crash.err) == v:t_dict ? get(s:got.crash.err, 'code', 0) : 0
+call s:wait('!vice#rpc#is_running()', 2000)
+call vice#rpc#request('ping', {}, function('s:Store', ['ping']))
+call s:wait('has_key(s:got, "ping")', 5000)
+let s:r.ping_after_crash = has_key(s:got, 'ping') && type(s:got.ping.res) == v:t_dict && get(s:got.ping.res, 'pong', 0)
+
+call writefile([json_encode(s:r)], $VICE_TEST_OUT)
+qa!
+""",
+        encoding="utf-8",
+    )
+    res = _run_editor_script(editor, script_path, out_json)
+    assert res["split_ok"], res
+    assert res["garbage_ok"], res
+    assert res["thrower_called"], res
+    assert res["after_throw_ok"], res
+    assert res["timeout_code"] == -32002, res
+    assert res["alive_after_timeout"], res
+    assert res["restarted"], res
+    assert res["crash_code"] == -32000, res
+    assert res["ping_after_crash"], res
+
+
+def _pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signal semantics (SIGTERM ignored)")
+@pytest.mark.parametrize("editor", ["nvim", "vim"])
+def test_headless_editor_passes_only_session_leaves_no_orphan_worker(
+    editor: str, tmp_path: Path
+) -> None:
+    out_json = tmp_path / f"{editor}_orphan.json"
+    script_path = tmp_path / f"run_{editor}_orphan.vim"
+    script_path.write_text(
+        _FAKE_WORKER_PRELUDE
+        + r"""
+execute 'edit ' . fnameescape($VICE_TEST_SRC)
+let s:r = {'pid': -1}
+" :VicePasses alone (no mirror pane) starts the worker.
+VicePasses
+let s:got = {}
+function! s:OnPid(err, res) abort
+  let s:got.pid = a:res
+endfunction
+call vice#rpc#request('pid', {}, function('s:OnPid'))
+call s:wait('has_key(s:got, "pid")', 5000)
+if has_key(s:got, 'pid') && type(s:got.pid) == v:t_dict
+  let s:r.pid = s:got.pid.pid
+endif
+call writefile([json_encode(s:r)], $VICE_TEST_OUT)
+qa!
+""",
+        encoding="utf-8",
+    )
+    # The fake worker ignores SIGTERM and stdin EOF: only an explicit `shutdown`
+    # request (sent by the VimLeavePre cleanup) makes it exit.
+    res = _run_editor_script(
+        editor, script_path, out_json, extra_env={"VICE_FAKE_IGNORE_TERM": "1"}
+    )
+    pid = int(str(res["pid"]))
+    assert pid > 0, res
+    deadline = time.monotonic() + 3.0
+    while _pid_alive(pid) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    alive = _pid_alive(pid)
+    if alive:
+        os.kill(pid, signal.SIGKILL)
+    assert not alive, "vice worker was orphaned after editor exit"

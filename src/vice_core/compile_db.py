@@ -6,13 +6,16 @@ Key guarantees:
 - Expands ``@response.rsp`` files safely relative to entry ``directory``.
 - Strips build-only / assembly-breaking flags (``-c``, ``-o``, ``-MF/-MD/-MMD``,
   ``-flto``, ``-Werror``, ``-g0``, ``-save-temps``).
-- Caches parsed compilation databases by ``(canonical_path, mtime_ns)``.
+- Caches parsed compilation databases by ``(canonical_path, st_mtime_ns, st_size)``
+  plus the trusted digest, so unchanged databases are not re-read or re-hashed.
 - Enforces :class:`WorkspaceTrustStore` before returning flags.
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
+import os
 import shlex
 import sys
 import threading
@@ -20,10 +23,25 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from vice_core.config import WorkspaceTrustStore, bytes_sha256, canonical_key
+from vice_core.config import WorkspaceTrustStore, canonical_key
 
 MAX_RSP_BYTES: int = 1 * 1024 * 1024
 MAX_DB_CACHE_ENTRIES: int = 64
+#: Upper bound for a trusted ``compile_commands.json`` (large monorepo DBs are legitimate).
+MAX_DB_BYTES: int = 256 * 1024 * 1024
+
+
+class CompileDbTooLargeError(ValueError):
+    """Raised when a ``compile_commands.json`` exceeds :data:`MAX_DB_BYTES`."""
+
+    def __init__(self, db_path: Path, size: int) -> None:
+        self.db_path = db_path
+        self.size = size
+        super().__init__(
+            f"compile_commands.json too large ({size / (1024 * 1024):.1f} MiB > "
+            f"{MAX_DB_BYTES // (1024 * 1024)} MiB limit): {db_path}"
+        )
+
 
 # Flags that take a separate argument whose value must NOT be mistaken for a source file.
 _KEEP_FLAGS_WITH_ARG: frozenset[str] = frozenset(
@@ -101,6 +119,8 @@ class CompileDbMatch:
 
 @dataclass
 class _CachedDb:
+    mtime_ns: int
+    size: int
     content_hash: str
     entries_by_file: dict[str, dict[str, Any]]
 
@@ -366,14 +386,15 @@ def find_compile_commands(start_path: Path) -> Path | None:
     return matches[0] if matches else None
 
 
-def _load_cached_db(db_path: Path, trusted_bytes: bytes) -> dict[str, dict[str, Any]]:
-    key = canonical_key(db_path)
-    content_hash = bytes_sha256(trusted_bytes)
-    with _DB_CACHE_LOCK:
-        cached = _DB_CACHE.get(key)
-        if cached is not None and cached.content_hash == content_hash:
-            return cached.entries_by_file
+def _lexical_key(path_str: str, base_dir: str) -> str:
+    """Cheap lexical (no filesystem I/O) normalized key for index lookups."""
+    norm = os.path.normpath(os.path.join(base_dir, path_str)).replace("\\", "/")
+    if sys.platform == "win32":
+        return norm.lower()
+    return norm
 
+
+def _build_index(trusted_bytes: bytes) -> dict[str, dict[str, Any]]:
     raw = json.loads(trusted_bytes.decode("utf-8"))
     if not isinstance(raw, list):
         raise ValueError("compile_commands.json root must be a JSON array")
@@ -386,14 +407,63 @@ def _load_cached_db(db_path: Path, trusted_bytes: bytes) -> dict[str, dict[str, 
         dir_val = entry.get("directory")
         if not isinstance(file_val, str) or not isinstance(dir_val, str):
             continue
-        norm_key = _norm_compare(file_val, Path(dir_val))
-        index[norm_key] = entry
-
-    with _DB_CACHE_LOCK:
-        if len(_DB_CACHE) >= MAX_DB_CACHE_ENTRIES:
-            _DB_CACHE.clear()
-        _DB_CACHE[key] = _CachedDb(content_hash=content_hash, entries_by_file=index)
+        index[_lexical_key(file_val, dir_val)] = entry
     return index
+
+
+def _load_trusted_index(
+    db_path: Path, store: WorkspaceTrustStore
+) -> dict[str, dict[str, Any]] | None:
+    """Return the parsed index of a TRUSTED database, or ``None`` when untrusted.
+
+    Fast path: when ``(path, st_mtime_ns, st_size)`` and the recorded trusted digest
+    are unchanged since the last successful load, the cached index is reused without
+    re-reading or re-hashing the file.
+    """
+    key = canonical_key(db_path)
+    st = db_path.stat()
+    if st.st_size > MAX_DB_BYTES:
+        raise CompileDbTooLargeError(db_path, st.st_size)
+    expected = store.trusted_digest(db_path)
+    if not expected:
+        return None
+    with _DB_CACHE_LOCK:
+        cached = _DB_CACHE.get(key)
+    if (
+        cached is not None
+        and cached.mtime_ns == st.st_mtime_ns
+        and cached.size == st.st_size
+        and cached.content_hash == expected
+    ):
+        return cached.entries_by_file
+
+    trusted_bytes = store.read_trusted_bytes(db_path, max_bytes=MAX_DB_BYTES)
+    if trusted_bytes is None:
+        return None
+    index = _build_index(trusted_bytes)
+    # Only cache under ``expected`` if the trust record did not change mid-read.
+    if store.trusted_digest(db_path) == expected:
+        with _DB_CACHE_LOCK:
+            if len(_DB_CACHE) >= MAX_DB_CACHE_ENTRIES:
+                _DB_CACHE.clear()
+            _DB_CACHE[key] = _CachedDb(
+                mtime_ns=st.st_mtime_ns,
+                size=st.st_size,
+                content_hash=expected,
+                entries_by_file=index,
+            )
+    return index
+
+
+def _lookup_keys(source_path: Path) -> list[str]:
+    """Lexical key for ``source_path`` plus its resolved form (only the lookup path is resolved)."""
+    absolute = source_path if source_path.is_absolute() else Path.cwd() / source_path
+    keys = [_lexical_key(str(absolute), "")]
+    with contextlib.suppress(OSError, RuntimeError):
+        resolved = _lexical_key(str(source_path.resolve()), "")
+        if resolved not in keys:
+            keys.append(resolved)
+    return keys
 
 
 def lookup_compile_flags(
@@ -406,22 +476,44 @@ def lookup_compile_flags(
 
     Returns ``(match, untrusted_path)``. Any referenced ``@file.rsp`` response
     files must also reside inside the project/build directory and be trusted.
+
+    Without an explicit ``db_path`` every database from
+    :func:`find_all_compile_commands` is searched (nearest first) until one
+    contains an entry for ``source_path``. If none matches, the first problem
+    encountered is reported: an untrusted database is returned as
+    ``untrusted_path``; an oversized (:class:`CompileDbTooLargeError`) or
+    malformed database is raised.
     """
-    resolved_db = db_path or find_compile_commands(source_path)
-    if resolved_db is None or not resolved_db.is_file():
-        return None, None
-
+    candidates = [db_path] if db_path is not None else find_all_compile_commands(source_path)
     store = trust_store or WorkspaceTrustStore()
-    trusted_bytes = store.read_trusted_bytes(resolved_db)
-    if trusted_bytes is None:
-        return None, resolved_db.resolve()
+    lookup_keys = _lookup_keys(source_path)
+    first_issue: Path | Exception | None = None
 
-    entries = _load_cached_db(resolved_db, trusted_bytes)
-    lookup_key = _norm_compare(str(source_path), source_path.parent)
-    entry = entries.get(lookup_key)
-    if entry is None:
-        return None, None
+    for cand in candidates:
+        if not cand.is_file():
+            continue
+        try:
+            entries = _load_trusted_index(cand, store)
+        except (OSError, ValueError) as exc:  # includes JSON errors and too-large DBs
+            if first_issue is None:
+                first_issue = exc
+            continue
+        if entries is None:
+            if first_issue is None:
+                first_issue = cand.resolve()
+            continue
+        entry = next((entries[k] for k in lookup_keys if k in entries), None)
+        if entry is not None:
+            return _match_from_entry(entry, cand, store)
 
+    if isinstance(first_issue, Exception):
+        raise first_issue
+    return None, first_issue
+
+
+def _match_from_entry(
+    entry: dict[str, Any], resolved_db: Path, store: WorkspaceTrustStore
+) -> tuple[CompileDbMatch | None, Path | None]:
     directory = Path(str(entry["directory"]))
     if isinstance(entry.get("arguments"), list):
         raw_args = [str(a) for a in entry["arguments"]]

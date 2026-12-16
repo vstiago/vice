@@ -177,6 +177,10 @@ class WorkspaceTrustStore:
         """Return True iff ``config_file`` exists and its exact SHA-256 hash is trusted."""
         return self.read_trusted_bytes(config_file) is not None
 
+    def trusted_digest(self, config_file: Path) -> str | None:
+        """Return the recorded trusted SHA-256 for ``config_file`` (without reading it)."""
+        return self._load().get(canonical_key(config_file))
+
     def trust(self, config_file: Path) -> str:
         """Record ``config_file``'s current SHA-256 hash as trusted and return the digest."""
         if not config_file.is_file():

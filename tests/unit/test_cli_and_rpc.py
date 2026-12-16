@@ -48,26 +48,23 @@ def test_rpc_ping_health_list_and_errors(tmp_path: Path) -> None:
     raw_bytes = out.getvalue()
     # Strict NDJSON LF framing (no Windows CRLF corruption).
     assert b"\r\n" not in raw_bytes
-    responses = [json.loads(line) for line in raw_bytes.decode("utf-8").splitlines()]
-    assert len(responses) == 6
+    messages = [json.loads(line) for line in raw_bytes.decode("utf-8").splitlines()]
+    assert len(messages) == 6
+    # health/list_compilers reply from worker threads, so key responses by id.
+    responses = {msg["id"]: msg for msg in messages}
 
-    assert responses[0]["id"] == 1
-    assert responses[0]["result"]["pong"] is True
-    assert responses[0]["result"]["schema_version"] == SCHEMA_VERSION
+    assert responses[1]["result"]["pong"] is True
+    assert responses[1]["result"]["schema_version"] == SCHEMA_VERSION
 
-    assert responses[1]["id"] == 2
-    assert "compilers" in responses[1]["result"]
-    assert "demanglers" in responses[1]["result"]
+    assert "compilers" in responses[2]["result"]
+    assert "demanglers" in responses[2]["result"]
 
-    assert responses[2]["id"] == 3
-    assert isinstance(responses[2]["result"]["compilers"], list)
+    assert isinstance(responses[3]["result"]["compilers"], list)
 
-    assert responses[3]["id"] == 4
-    assert responses[3]["error"]["code"] == ERR_METHOD_NOT_FOUND
+    assert responses[4]["error"]["code"] == ERR_METHOD_NOT_FOUND
 
-    assert responses[4]["error"]["code"] == ERR_PARSE
+    assert responses[None]["error"]["code"] == ERR_PARSE
 
-    assert responses[5]["id"] == 5
     assert responses[5]["result"]["ok"] is True
 
 
@@ -145,7 +142,7 @@ def test_zero_install_cli_and_serve_subprocess_e2e() -> None:
         [sys.executable, "-m", "vice_core", "list-compilers", "--format", "json"],
         env=_subprocess_env(),
         capture_output=True,
-        timeout=5.0,
+        timeout=30.0,
     )
     assert proc.returncode == 0, proc.stderr.decode("utf-8", errors="replace")
     data = json.loads(proc.stdout.decode("utf-8"))

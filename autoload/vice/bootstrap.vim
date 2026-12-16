@@ -3,6 +3,12 @@
 
 let s:script_dir = expand('<sfile>:p:h')
 let s:cached_engine = {}
+" Negative cache: a failed discovery is remembered for g:vice_bootstrap_retry_s
+" seconds (keyed by the relevant settings) so broken setups do not re-run blocking
+" system() probes on every debounce tick.
+let s:failed_engine = {}
+let s:failed_key = ''
+let s:failed_until = 0
 
 function! vice#bootstrap#plugin_root() abort
   return fnamemodify(s:script_dir, ':h:h')
@@ -15,6 +21,9 @@ endfunction
 
 function! vice#bootstrap#reset_cache() abort
   let s:cached_engine = {}
+  let s:failed_engine = {}
+  let s:failed_key = ''
+  let s:failed_until = 0
 endfunction
 
 function! vice#bootstrap#is_ms_store_stub(exe_path) abort
@@ -81,10 +90,30 @@ function! s:build_pythonpath_env() abort
   return {'PYTHONPATH': l:pp}
 endfunction
 
+function! s:engine_settings_key() abort
+  return string(get(g:, 'vice_python_cmd', '')) . '|' . string(get(g:, 'vice_prefer_bundled_core', 1))
+endfunction
+
 function! vice#bootstrap#resolve_engine() abort
   if !empty(s:cached_engine)
     return copy(s:cached_engine)
   endif
+  let l:key = s:engine_settings_key()
+  if !empty(s:failed_engine) && s:failed_key ==# l:key && localtime() < s:failed_until
+    return copy(s:failed_engine)
+  endif
+  let l:engine = s:resolve_engine_uncached()
+  if get(l:engine, 'ok', 0)
+    let s:failed_engine = {}
+  else
+    let s:failed_engine = l:engine
+    let s:failed_key = l:key
+    let s:failed_until = localtime() + max([1, get(g:, 'vice_bootstrap_retry_s', 30)])
+  endif
+  return copy(l:engine)
+endfunction
+
+function! s:resolve_engine_uncached() abort
 
   let l:notes = []
 

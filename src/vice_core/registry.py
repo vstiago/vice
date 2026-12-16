@@ -26,7 +26,7 @@ from vice_core.adapters.rust import RustcAdapter
 from vice_core.adapters.sqlite_vdbe import SqliteVdbeAdapter
 from vice_core.adapters.wasm import WasmAdapter
 from vice_core.adapters.zig import ZigAdapter
-from vice_core.compile_db import lookup_compile_flags
+from vice_core.compile_db import CompileDbTooLargeError, lookup_compile_flags
 from vice_core.config import (
     SecurityBoundaryError,
     WorkspaceTrustStore,
@@ -304,6 +304,18 @@ def compile_source(
 
         try:
             db_match, untrusted_db = lookup_compile_flags(src_path, trust_store=store)
+        except CompileDbTooLargeError as exc:
+            db_match = None
+            untrusted_db = None
+            untrusted_notices.append(
+                Diagnostic(
+                    file=str(exc.db_path),
+                    line=None,
+                    col=None,
+                    severity="warning",
+                    message=f"Oversized compile_commands.json ignored: {exc}",
+                )
+            )
         except (OSError, json.JSONDecodeError, ValueError) as exc:
             db_match = None
             untrusted_db = None
@@ -376,6 +388,18 @@ def compile_source(
             error_kind="compiler_not_found",
             exit_code=run_res.exit_code,
             raw_stderr=run_res.stderr,
+            diagnostics=all_diags,
+            request_id=req.request_id,
+            buffer_tick=req.buffer_tick,
+            compile_ms=run_res.compile_ms,
+        )
+
+    if run_res.cancelled:
+        return CompilationResult.failure(
+            compiler=comp_info,
+            error_kind="cancelled",
+            exit_code=run_res.exit_code,
+            raw_stderr=run_res.stderr or "Compilation cancelled",
             diagnostics=all_diags,
             request_id=req.request_id,
             buffer_tick=req.buffer_tick,
