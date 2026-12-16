@@ -13,6 +13,7 @@ from pathlib import Path
 
 from vice_core.adapters.base import CompilerDescriptor
 from vice_core.adapters.c_cpp import _probe_compiler
+from vice_core.flag_policy import JAVAC_POLICY, FlagPolicy
 from vice_core.parsers.diagnostics import parse_diagnostics as parse_stderr_diagnostics
 from vice_core.parsers.gas import ParsedAssembly
 from vice_core.parsers.javap import parse_javap_bytecode
@@ -128,6 +129,10 @@ class JavaAdapter:
             target="jvm",
             source="builtin",
         )
+
+    def flag_policy(self) -> FlagPolicy:
+        """Allowlist for flags from untrusted callers (see vice_core.flag_policy)."""
+        return JAVAC_POLICY
 
     def build_command(
         self,

@@ -34,6 +34,7 @@ from vice_core.config import (
     load_user_compilers,
 )
 from vice_core.demangle import Demangler
+from vice_core.flag_policy import FlagPolicy, adapter_flag_policy
 from vice_core.plugins import PluginLoadError, discover_plugin_adapters
 from vice_core.runner import run_command_spec
 from vice_core.schema import (
@@ -239,8 +240,14 @@ def compile_source(
     trust_store: WorkspaceTrustStore | None = None,
     cancel_event: threading.Event | None = None,
     on_process_start: Callable[[subprocess.Popen[bytes]], None] | None = None,
+    validate_extra_args: Callable[[tuple[str, ...], FlagPolicy | None], None] | None = None,
 ) -> CompilationResult:
-    """Execute an end-to-end compilation and return a validated Schema v1 result."""
+    """Execute an end-to-end compilation and return a validated Schema v1 result.
+
+    ``validate_extra_args`` lets untrusted front-ends (MCP) check ``req.extra_args``
+    against the flag allowlist of the adapter that will actually run (after
+    ``auto`` / project ``default_compiler`` resolution). It must raise to reject.
+    """
     reg = registry or CompilerRegistry()
     store = trust_store or WorkspaceTrustStore()
 
@@ -356,6 +363,9 @@ def compile_source(
             request_id=req.request_id,
             buffer_tick=req.buffer_tick,
         )
+
+    if validate_extra_args is not None:
+        validate_extra_args(req.extra_args, adapter_flag_policy(adapter))
 
     spec = adapter.build_command(req, project_args=project_args, cwd_override=cwd_override)
     comp_info = adapter.compiler_info(spec)

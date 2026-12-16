@@ -9,6 +9,7 @@ from pathlib import Path
 from vice_core.adapters.base import CompilerDescriptor
 from vice_core.config import CustomCompilerConfig
 from vice_core.demangle import Demangler
+from vice_core.flag_policy import FlagPolicy, policy_from_user_allowlist
 from vice_core.parsers.diagnostics import parse_diagnostics as parse_stderr_diagnostics
 from vice_core.parsers.gas import ParsedAssembly, parse_gas_assembly
 from vice_core.parsers.llvm_ir import parse_llvm_ir
@@ -76,6 +77,13 @@ class CustomAdapter:
             target=self._config.target,
             source="user",
         )
+
+    def flag_policy(self) -> FlagPolicy | None:
+        """Flags untrusted callers may pass: only the user's ``mcp_allowed_args`` opt-in."""
+        allowed = self._config.mcp_allowed_args
+        if allowed is None:
+            return None
+        return policy_from_user_allowlist(f"{self._config.id} mcp_allowed_args", allowed)
 
     def build_command(
         self,

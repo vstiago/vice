@@ -8,6 +8,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from vice_core.adapters.base import CompilerDescriptor
+from vice_core.flag_policy import GO_POLICY, FlagPolicy
 from vice_core.parsers.gas import ParsedAssembly
 from vice_core.parsers.plan9 import parse_plan9_assembly
 from vice_core.schema import CommandSpec, CompileRequest, CompilerInfo, Diagnostic
@@ -53,6 +54,10 @@ class GoAdapter:
             target="",
             source="builtin",
         )
+
+    def flag_policy(self) -> FlagPolicy:
+        """Allowlist for flags from untrusted callers (see vice_core.flag_policy)."""
+        return GO_POLICY
 
     def build_command(
         self,

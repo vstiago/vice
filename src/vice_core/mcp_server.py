@@ -18,6 +18,7 @@ import json
 import re
 import sys
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any, BinaryIO, cast
 
 from vice_core import __version__
@@ -29,6 +30,7 @@ from vice_core.codegen_diff import (
 )
 from vice_core.config import WorkspaceTrustStore
 from vice_core.diff import semantic_diff
+from vice_core.flag_policy import FlagPolicy, check_args
 from vice_core.opcodes import explain_opcode
 from vice_core.registry import CompilerRegistry, compile_source
 from vice_core.schema import CompileRequest, SyntaxFlavor
@@ -37,37 +39,7 @@ MCP_PROTOCOL_VERSION = "2024-11-05"
 SUPPORTED_MCP_VERSIONS: frozenset[str] = frozenset({"2024-11-05", "2025-03-26", "2025-06-18"})
 JSONRPC_VERSION = "2.0"
 MAX_MCP_LINE_BYTES = 16 * 1024 * 1024
-
-_BLOCKED_MCP_EXACT_FLAGS: frozenset[str] = frozenset(
-    {
-        "-o",
-        "-d",
-        "-Xclang",
-        "-plugin",
-        "--plugin",
-        "-processor",
-        "-processorpath",
-        "--out-dir",
-        "-save-temps",
-        "/Fo",
-        "/Fa",
-        "/Fe",
-        "/Fd",
-    }
-)
-_BLOCKED_MCP_FLAG_PREFIXES: tuple[str, ...] = (
-    "-fplugin",
-    "-specs=",
-    "-femit-bin=",
-    "-femit-asm=",
-    "--out-dir=",
-    "-o",
-    "/Fo",
-    "/Fa",
-    "/Fe",
-    "/Fd",
-    "@",
-)
+MAX_MCP_EXTRA_ARGS = 256
 
 ERR_PARSE = -32700
 ERR_INVALID_REQUEST = -32600
@@ -265,21 +237,21 @@ def _as_str_tuple(raw: Any) -> tuple[str, ...]:
         return ()
     if not isinstance(raw, list) or not all(isinstance(x, str) for x in raw):
         raise ValueError("Expected a list of strings for compiler args")
-    args = tuple(raw)
-    _validate_mcp_extra_args(args)
-    return args
+    if len(raw) > MAX_MCP_EXTRA_ARGS:
+        raise ValueError(f"Too many compiler args (max {MAX_MCP_EXTRA_ARGS})")
+    return tuple(raw)
 
 
-def _validate_mcp_extra_args(args: tuple[str, ...]) -> None:
-    """Block compiler flags that write arbitrary host files or load plugins via MCP."""
-    for arg in args:
-        if arg in _BLOCKED_MCP_EXACT_FLAGS:
-            raise ValueError(f"Disallowed compiler flag in MCP request: {arg!r}")
-        for prefix in _BLOCKED_MCP_FLAG_PREFIXES:
-            if prefix == "-o" and arg.startswith("-obj"):
-                continue
-            if arg.startswith(prefix) and len(arg) > len(prefix):
-                raise ValueError(f"Disallowed compiler flag in MCP request: {arg!r}")
+def _validate_mcp_extra_args(args: tuple[str, ...], policy: FlagPolicy | None) -> None:
+    """Allowlist gate for MCP compiler flags (default = reject).
+
+    ``policy`` is the :class:`~vice_core.flag_policy.FlagPolicy` of the adapter that
+    will actually run (resolved inside :func:`compile_source`). Flags not explicitly
+    allowed by that adapter are rejected, so unknown driver flags never reach a
+    compiler. Custom compilers only accept flags listed in their user-owned
+    ``mcp_allowed_args`` opt-in (``compilers.toml``).
+    """
+    check_args(args, policy, source="MCP request")
 
 
 def _as_bool(raw: Any, *, default: bool = True, field_name: str = "flag") -> bool:
@@ -324,9 +296,29 @@ class McpServer:
         *,
         registry: CompilerRegistry | None = None,
         trust_store: WorkspaceTrustStore | None = None,
+        workspace_root: str | Path | None = None,
     ) -> None:
         self._registry = registry or CompilerRegistry()
         self._trust_store = trust_store or WorkspaceTrustStore()
+        # When set (``vice mcp`` defaults it to the cwd), client-supplied
+        # ``source_path`` values must resolve inside this directory.
+        self._workspace_root = Path(workspace_root).resolve() if workspace_root else None
+
+    def _as_source_path(self, raw: Any) -> str | None:
+        """Validate a client-controlled ``source_path`` against the workspace root."""
+        if raw is None:
+            return None
+        if not isinstance(raw, str) or not raw or "\x00" in raw:
+            raise ValueError("source_path must be a non-empty string")
+        if self._workspace_root is None:
+            return raw
+        candidate = Path(raw)
+        if not candidate.is_absolute():
+            candidate = self._workspace_root / candidate
+        resolved = candidate.resolve()
+        if not resolved.is_relative_to(self._workspace_root):
+            raise ValueError("source_path is outside the MCP workspace root")
+        return str(resolved)
 
     def _write(self, out: BinaryIO, payload: dict[str, Any]) -> None:
         data = (json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n").encode(
@@ -370,11 +362,7 @@ class McpServer:
                 raise ValueError("compile_code requires string 'source_text'")
             req = CompileRequest(
                 source_text=source_text,
-                source_path=(
-                    str(arguments["source_path"])
-                    if arguments.get("source_path") is not None
-                    else None
-                ),
+                source_path=self._as_source_path(arguments.get("source_path")),
                 filetype=(
                     str(arguments["filetype"]) if arguments.get("filetype") is not None else None
                 ),
@@ -383,7 +371,12 @@ class McpServer:
                 syntax=_as_syntax(arguments.get("syntax")),
                 demangle=_as_bool(arguments.get("demangle"), default=True, field_name="demangle"),
             )
-            res = compile_source(req, registry=self._registry, trust_store=self._trust_store)
+            res = compile_source(
+                req,
+                registry=self._registry,
+                trust_store=self._trust_store,
+                validate_extra_args=_validate_mcp_extra_args,
+            )
             res_dict = res.to_dict()
             return {
                 "content": [{"type": "text", "text": json.dumps(res_dict, indent=2)}],
@@ -395,9 +388,7 @@ class McpServer:
             source_text = arguments.get("source_text")
             if not isinstance(source_text, str):
                 raise ValueError("compare_compilers requires string 'source_text'")
-            src_path = (
-                str(arguments["source_path"]) if arguments.get("source_path") is not None else None
-            )
+            src_path = self._as_source_path(arguments.get("source_path"))
             ft = str(arguments["filetype"]) if arguments.get("filetype") is not None else None
             syntax = _as_syntax(arguments.get("syntax"))
             demangle = _as_bool(arguments.get("demangle"), default=True, field_name="demangle")
@@ -421,10 +412,16 @@ class McpServer:
                 demangle=demangle,
             )
             left_res = compile_source(
-                left_req, registry=self._registry, trust_store=self._trust_store
+                left_req,
+                registry=self._registry,
+                trust_store=self._trust_store,
+                validate_extra_args=_validate_mcp_extra_args,
             )
             right_res = compile_source(
-                right_req, registry=self._registry, trust_store=self._trust_store
+                right_req,
+                registry=self._registry,
+                trust_store=self._trust_store,
+                validate_extra_args=_validate_mcp_extra_args,
             )
             diff_dict = semantic_diff(
                 [line.text for line in left_res.lines],
@@ -473,6 +470,7 @@ class McpServer:
                 fail_on_regression_pct=max_reg,
                 registry=self._registry,
                 trust_store=self._trust_store,
+                validate_extra_args=_validate_mcp_extra_args,
             )
             payload_cmp: dict[str, Any] = {
                 **diff_res.to_dict(),
@@ -488,9 +486,7 @@ class McpServer:
             source_text = arguments.get("source_text")
             if not isinstance(source_text, str):
                 raise ValueError("analyze_performance requires string 'source_text'")
-            src_path = (
-                str(arguments["source_path"]) if arguments.get("source_path") is not None else None
-            )
+            src_path = self._as_source_path(arguments.get("source_path"))
             ft = str(arguments.get("filetype", "cpp"))
             compiler_id = str(arguments.get("compiler_id", "clang"))
             base_args = _as_str_tuple(arguments.get("extra_args", ["-O2"]))
@@ -523,6 +519,7 @@ class McpServer:
                 ),
                 registry=self._registry,
                 trust_store=self._trust_store,
+                validate_extra_args=_validate_mcp_extra_args,
             )
 
             perf_mca_args: tuple[str, ...] = (*base_args, f"-mcpu={mcpu}") if mcpu else base_args
@@ -538,6 +535,7 @@ class McpServer:
                 ),
                 registry=self._registry,
                 trust_store=self._trust_store,
+                validate_extra_args=_validate_mcp_extra_args,
             )
             mca_metrics = (
                 extract_mca_metrics([ln.text for ln in mca_res.lines]) if mca_res.ok else None

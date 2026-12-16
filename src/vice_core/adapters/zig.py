@@ -8,6 +8,7 @@ from pathlib import Path
 
 from vice_core.adapters.base import CompilerDescriptor
 from vice_core.demangle import Demangler
+from vice_core.flag_policy import ZIG_POLICY, FlagPolicy
 from vice_core.parsers.diagnostics import parse_diagnostics as parse_stderr_diagnostics
 from vice_core.parsers.gas import ParsedAssembly, parse_gas_assembly
 from vice_core.schema import CommandSpec, CompileRequest, CompilerInfo, Diagnostic
@@ -51,6 +52,10 @@ class ZigAdapter:
             target="",
             source="builtin",
         )
+
+    def flag_policy(self) -> FlagPolicy:
+        """Allowlist for flags from untrusted callers (see vice_core.flag_policy)."""
+        return ZIG_POLICY
 
     def build_command(
         self,

@@ -10,6 +10,7 @@ import time
 from collections.abc import Callable, Sequence
 
 from vice_core.adapters.base import CompilerDescriptor
+from vice_core.flag_policy import OPT_LEVEL_ONLY_POLICY, FlagPolicy
 from vice_core.parsers.diagnostics import parse_diagnostics as parse_stderr_diagnostics
 from vice_core.parsers.gas import ParsedAssembly
 from vice_core.parsers.python_dis import (
@@ -65,6 +66,10 @@ class PythonDisAdapter:
             target=target,
             source="builtin",
         )
+
+    def flag_policy(self) -> FlagPolicy:
+        """Allowlist for flags from untrusted callers (see vice_core.flag_policy)."""
+        return OPT_LEVEL_ONLY_POLICY
 
     def build_command(
         self,

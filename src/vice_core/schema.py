@@ -33,6 +33,11 @@ VALID_INPUT_MODES: frozenset[str] = frozenset({"stdin", "file"})
 VALID_OUTPUT_MODES: frozenset[str] = frozenset({"stdout", "file"})
 VALID_SYNTAX_FLAVORS: frozenset[str] = frozenset({"intel", "att", "auto"})
 
+#: Upper bounds applied (by clamping) in ``CompileRequest.__post_init__``.
+MAX_TIMEOUT_MS = 120_000
+MAX_OUTPUT_BYTES_LIMIT = 64 * 1024 * 1024
+MAX_LINES_LIMIT = 1_000_000
+
 
 def _require_mapping(value: Any, name: str) -> Mapping[str, Any]:
     if not isinstance(value, Mapping):
@@ -109,6 +114,14 @@ class CompileRequest:
             raise ValueError("max_output_bytes must be positive")
         if self.max_lines <= 0:
             raise ValueError("max_lines must be positive")
+        # Clamp (not reject) oversized limits so Schema v1 callers stay compatible
+        # while untrusted clients (RPC/MCP) cannot request unbounded work.
+        if self.timeout_ms > MAX_TIMEOUT_MS:
+            object.__setattr__(self, "timeout_ms", MAX_TIMEOUT_MS)
+        if self.max_output_bytes > MAX_OUTPUT_BYTES_LIMIT:
+            object.__setattr__(self, "max_output_bytes", MAX_OUTPUT_BYTES_LIMIT)
+        if self.max_lines > MAX_LINES_LIMIT:
+            object.__setattr__(self, "max_lines", MAX_LINES_LIMIT)
         if self.buffer_tick is not None and self.buffer_tick < 0:
             raise ValueError("buffer_tick must be non-negative")
 

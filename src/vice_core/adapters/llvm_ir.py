@@ -12,6 +12,7 @@ from vice_core.adapters.c_cpp import (
     infer_c_cpp_language,
 )
 from vice_core.demangle import Demangler
+from vice_core.flag_policy import GNU_CC_POLICY, FlagPolicy
 from vice_core.parsers.gas import ParsedAssembly
 from vice_core.parsers.llvm_ir import parse_llvm_ir
 from vice_core.schema import CommandSpec, CompileRequest
@@ -39,6 +40,10 @@ class LlvmIrAdapter(ClangAdapter):
             demangler=demangler,
         )
         self._name = "Clang LLVM IR (-emit-llvm)"
+
+    def flag_policy(self) -> FlagPolicy:
+        """Allowlist for flags from untrusted callers (see vice_core.flag_policy)."""
+        return GNU_CC_POLICY
 
     def build_command(
         self,

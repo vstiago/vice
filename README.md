@@ -167,6 +167,8 @@ Point any MCP-compatible AI client (Claude Code, Cursor, Antigravity, etc.) at `
 ```
 Exposes 6 tools: `compile_code`, `compare_compilers`, `compare_implementations`, `analyze_performance`, `explain_opcode`, and `list_compilers`.
 
+MCP compiler flags pass through a per-compiler **allowlist** (unknown flags are rejected), `source_path` must stay inside `--workspace-root` (default: the current directory), and custom `compilers.toml` compilers accept MCP flags only when they declare `mcp_allowed_args = ["-O2", "-march=*"]`. See [SECURITY.md](SECURITY.md).
+
 ---
 
 ## Adding Custom Compilers (`compilers.toml`)

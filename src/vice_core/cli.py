@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -143,8 +144,12 @@ def _cmd_serve(_args: argparse.Namespace) -> int:
     return RpcServer().serve_stdio()
 
 
-def _cmd_mcp(_args: argparse.Namespace) -> int:
-    return McpServer().serve_stdio()
+def _cmd_mcp(args: argparse.Namespace) -> int:
+    root = args.workspace_root or os.getcwd()
+    if not os.path.isdir(root):
+        print(f"vice mcp: --workspace-root is not a directory: {root}", file=sys.stderr)
+        return 2
+    return McpServer(workspace_root=root).serve_stdio()
 
 
 def _cmd_explain(args: argparse.Namespace) -> int:
@@ -323,6 +328,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_mcp = sub.add_parser(
         "mcp", help="Run Model Context Protocol (MCP) stdio server for AI agents"
+    )
+    p_mcp.add_argument(
+        "--workspace-root",
+        default=None,
+        metavar="DIR",
+        help="Reject MCP source_path values outside DIR (default: current directory)",
     )
     p_mcp.set_defaults(handler=_cmd_mcp)
 
