@@ -17,7 +17,7 @@ from vice_core.codegen_diff import (
     format_text_report,
 )
 from vice_core.compile_db import split_command_line
-from vice_core.config import WorkspaceTrustStore
+from vice_core.config import SecurityBoundaryError, WorkspaceTrustStore
 from vice_core.demangle import get_default_demangler
 from vice_core.mcp_server import McpServer
 from vice_core.opcodes import explain_opcode
@@ -135,7 +135,11 @@ def _cmd_trust(args: argparse.Namespace) -> int:
     if not target.is_file():
         print(f"vice trust: file not found: {target}", file=sys.stderr)
         return 2
-    digest = store.trust(target)
+    try:
+        digest = store.trust(target)
+    except SecurityBoundaryError as exc:
+        print(f"vice trust: {exc}", file=sys.stderr)
+        return 2
     sys.stdout.write(f"Trusted {target} (sha256:{digest[:12]})\n")
     return 0
 
