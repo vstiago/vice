@@ -4,7 +4,8 @@ Supports piping unsaved buffers via ``stdin`` (default, preserving relative
 ``#include "..."`` via ``-iquote`` and ``cwd``) as well as temp-directory file
 fallback (closing handles before spawning to avoid Windows file locking).
 Enforces ``shell=False``, Windows ``CREATE_NO_WINDOW``, timeouts, output caps,
-and cooperative cancellation.
+and cooperative cancellation. On timeout, cancellation or output overflow the whole
+process tree is killed (see :mod:`vice_core.proctree`).
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from vice_core.process_utils import creation_flags
+from vice_core.proctree import ProcessTree, popen_creation_flags, popen_new_session
 from vice_core.schema import CommandSpec
 
 
@@ -38,35 +39,50 @@ class RunResult:
     compile_ms: int = 0
 
 
+#: Slice used to re-check ``cancel_event`` while waiting for the child.
+_CANCEL_POLL_S = 0.05
+#: How long reader threads may take to drain pipes after the child exits.
+_READER_JOIN_S = 1.0
+
+
 def _creation_flags() -> int:
-    return creation_flags()
+    return popen_creation_flags()
 
 
-def _terminate_process(proc: subprocess.Popen[bytes]) -> None:
-    if proc.poll() is not None:
-        return
-    try:
-        proc.terminate()
-    except OSError:
-        return
-    try:
-        proc.wait(timeout=0.5)
-    except subprocess.TimeoutExpired:
-        with contextlib.suppress(OSError):
-            proc.kill()
-        with contextlib.suppress(subprocess.TimeoutExpired):
-            proc.wait(timeout=0.5)
+class _Capture:
+    """Thread-safe capped byte sink fed by one reader thread."""
+
+    def __init__(self, max_bytes: int) -> None:
+        self.max_bytes = max_bytes
+        self.lock = threading.Lock()
+        self.chunks: list[bytes] = []
+        self.total = 0
+        self.truncated = False
+
+    def add(self, chunk: bytes) -> bool:
+        """Store ``chunk`` (capped); return True once the cap was exceeded."""
+        with self.lock:
+            remaining = self.max_bytes - self.total
+            if len(chunk) <= remaining:
+                self.chunks.append(chunk)
+                self.total += len(chunk)
+                return False
+            if remaining > 0:
+                self.chunks.append(chunk[:remaining])
+                self.total += remaining
+            self.truncated = True
+            return True
+
+    def snapshot(self) -> tuple[bytes, bool]:
+        with self.lock:
+            return b"".join(self.chunks), self.truncated
 
 
 def _read_stream_capped(
     stream: object,
-    max_bytes: int,
-    chunks: list[bytes],
-    state: dict[str, int | bool],
+    capture: _Capture,
     on_overflow: Callable[[], None] | None = None,
 ) -> None:
-    total = 0
-    truncated = False
     read_fn = getattr(stream, "read", None)
     if read_fn is None:
         return
@@ -75,28 +91,11 @@ def _read_stream_capped(
             chunk: bytes = read_fn(65536)
             if not chunk:
                 break
-            if total < max_bytes:
-                remaining = max_bytes - total
-                if len(chunk) <= remaining:
-                    chunks.append(chunk)
-                    total += len(chunk)
-                else:
-                    chunks.append(chunk[:remaining])
-                    total += remaining
-                    truncated = True
-                    if on_overflow is not None:
-                        on_overflow()
-                        break
-            else:
-                truncated = True
-                if on_overflow is not None:
-                    on_overflow()
-                    break
+            if capture.add(chunk) and on_overflow is not None:
+                on_overflow()
+                break
     except (OSError, ValueError):
         pass
-    finally:
-        state["bytes"] = total
-        state["truncated"] = truncated
 
 
 def _write_stdin(stream: object, data: bytes) -> None:
@@ -172,6 +171,7 @@ def run_command_spec(
                 env=env,
                 shell=False,
                 creationflags=_creation_flags(),
+                start_new_session=popen_new_session(),
             )
         except FileNotFoundError as exc:
             return RunResult(
@@ -191,87 +191,141 @@ def run_command_spec(
                 compile_ms=int((time.monotonic() - start) * 1000),
             )
 
-        if on_process_start is not None:
-            on_process_start(proc)
-
-        stdout_chunks: list[bytes] = []
-        stderr_chunks: list[bytes] = []
-        stdout_state: dict[str, int | bool] = {"bytes": 0, "truncated": False}
-        stderr_state: dict[str, int | bool] = {"bytes": 0, "truncated": False}
-
-        def _on_stdout_overflow() -> None:
-            _terminate_process(proc)
-
-        stdout_thread = threading.Thread(
-            target=_read_stream_capped,
-            args=(proc.stdout, max_output_bytes, stdout_chunks, stdout_state, _on_stdout_overflow),
-            daemon=True,
-        )
-        stderr_thread = threading.Thread(
-            target=_read_stream_capped,
-            args=(proc.stderr, stderr_cap, stderr_chunks, stderr_state, None),
-            daemon=True,
-        )
-        stdout_thread.start()
-        stderr_thread.start()
-
-        stdin_thread: threading.Thread | None = None
-        if spec.input_mode == "stdin" and proc.stdin is not None:
-            stdin_thread = threading.Thread(
-                target=_write_stdin,
-                args=(proc.stdin, source_text.encode("utf-8")),
-                daemon=True,
+        tree = ProcessTree(proc)
+        try:
+            return _supervise(
+                proc,
+                tree,
+                spec=spec,
+                source_text=source_text,
+                start=start,
+                timeout_ms=timeout_ms,
+                max_output_bytes=max_output_bytes,
+                stderr_cap=stderr_cap,
+                max_stderr_bytes=max_stderr_bytes,
+                cancel_event=cancel_event,
+                on_process_start=on_process_start,
+                output_file=output_file,
             )
-            stdin_thread.start()
+        finally:
+            tree.close()
 
-        deadline = start + (timeout_ms / 1000.0)
-        timed_out = False
-        cancelled = False
 
-        while proc.poll() is None:
-            if cancel_event is not None and cancel_event.is_set():
-                cancelled = True
-                _terminate_process(proc)
-                break
-            if time.monotonic() >= deadline:
-                timed_out = True
-                _terminate_process(proc)
-                break
-            time.sleep(0.01)
+def _supervise(
+    proc: subprocess.Popen[bytes],
+    tree: ProcessTree,
+    *,
+    spec: CommandSpec,
+    source_text: str,
+    start: float,
+    timeout_ms: int,
+    max_output_bytes: int,
+    stderr_cap: int,
+    max_stderr_bytes: int | None,
+    cancel_event: threading.Event | None,
+    on_process_start: Callable[[subprocess.Popen[bytes]], None] | None,
+    output_file: Path | None,
+) -> RunResult:
+    if on_process_start is not None:
+        on_process_start(proc)
 
-        if stdin_thread is not None:
-            stdin_thread.join(timeout=0.5)
-        stdout_thread.join(timeout=1.0)
-        stderr_thread.join(timeout=1.0)
+    stdout_cap = _Capture(max_output_bytes)
+    stderr_capture = _Capture(stderr_cap)
+    overflowed = threading.Event()
 
-        for pipe in (proc.stdin, proc.stdout, proc.stderr):
-            if pipe is not None:
-                with contextlib.suppress(OSError):
-                    pipe.close()
+    def _on_stdout_overflow() -> None:
+        overflowed.set()
+        tree.kill()
 
-        truncated = bool(stdout_state["truncated"]) or (
-            max_stderr_bytes is not None and bool(stderr_state["truncated"])
+    stdout_thread = threading.Thread(
+        target=_read_stream_capped,
+        args=(proc.stdout, stdout_cap, _on_stdout_overflow),
+        daemon=True,
+    )
+    stderr_thread = threading.Thread(
+        target=_read_stream_capped,
+        args=(proc.stderr, stderr_capture, None),
+        daemon=True,
+    )
+    stdout_thread.start()
+    stderr_thread.start()
+
+    stdin_thread: threading.Thread | None = None
+    if spec.input_mode == "stdin" and proc.stdin is not None:
+        stdin_thread = threading.Thread(
+            target=_write_stdin,
+            args=(proc.stdin, source_text.encode("utf-8")),
+            daemon=True,
         )
-        if spec.output_mode == "file" and output_file is not None and output_file.is_file():
-            with output_file.open("rb") as fh:
-                raw_out = fh.read(max_output_bytes + 1)
-            if len(raw_out) > max_output_bytes:
-                raw_out = raw_out[:max_output_bytes]
-                truncated = True
-        else:
-            raw_out = b"".join(stdout_chunks)
+        stdin_thread.start()
 
-        raw_err = b"".join(stderr_chunks)
-        elapsed_ms = int((time.monotonic() - start) * 1000)
+    deadline = start + (timeout_ms / 1000.0)
+    timed_out = False
+    cancelled = False
 
-        return RunResult(
-            exit_code=proc.returncode if proc.returncode is not None else -1,
-            stdout=raw_out.decode("utf-8", errors="replace").replace("\r\n", "\n"),
-            stderr=raw_err.decode("utf-8", errors="replace").replace("\r\n", "\n"),
-            raw_bytes=len(raw_out),
-            truncated=truncated,
-            timed_out=timed_out,
-            not_found=False,
-            cancelled=cancelled,
-            compile_ms=elapsed_ms,
-        )
+    # Block in wait(); only slice the wait when a cancel_event must be honoured.
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            timed_out = proc.poll() is None
+            break
+        slice_s = remaining if cancel_event is None else min(remaining, _CANCEL_POLL_S)
+        try:
+            proc.wait(timeout=slice_s)
+            break
+        except subprocess.TimeoutExpired:
+            pass
+        if cancel_event is not None and cancel_event.is_set():
+            break
+    if cancel_event is not None and cancel_event.is_set():
+        cancelled = True
+    if timed_out or cancelled:
+        tree.kill()
+
+    if stdin_thread is not None:
+        stdin_thread.join(timeout=0.5)
+    readers = (stdout_thread, stderr_thread)
+    for thread in readers:
+        thread.join(timeout=_READER_JOIN_S)
+    if any(t.is_alive() for t in readers):
+        # Descendants still hold the pipes open: kill the tree so readers hit EOF.
+        tree.kill()
+        for thread in readers:
+            thread.join(timeout=_READER_JOIN_S)
+    readers_done = not any(t.is_alive() for t in readers)
+
+    for pipe in (proc.stdin, proc.stdout, proc.stderr):
+        # Never close a pipe under a still-running reader thread.
+        if pipe is not None and (readers_done or pipe is proc.stdin):
+            with contextlib.suppress(OSError):
+                pipe.close()
+
+    raw_stdout, stdout_truncated = stdout_cap.snapshot()
+    raw_err, stderr_truncated = stderr_capture.snapshot()
+    truncated = (
+        stdout_truncated
+        or overflowed.is_set()
+        or (max_stderr_bytes is not None and stderr_truncated)
+    )
+    if spec.output_mode == "file" and output_file is not None and output_file.is_file():
+        with output_file.open("rb") as fh:
+            raw_out = fh.read(max_output_bytes + 1)
+        if len(raw_out) > max_output_bytes:
+            raw_out = raw_out[:max_output_bytes]
+            truncated = True
+    else:
+        raw_out = raw_stdout
+
+    elapsed_ms = int((time.monotonic() - start) * 1000)
+
+    return RunResult(
+        exit_code=proc.returncode if proc.returncode is not None else -1,
+        stdout=raw_out.decode("utf-8", errors="replace").replace("\r\n", "\n"),
+        stderr=raw_err.decode("utf-8", errors="replace").replace("\r\n", "\n"),
+        raw_bytes=len(raw_out),
+        truncated=truncated,
+        timed_out=timed_out,
+        not_found=False,
+        cancelled=cancelled,
+        compile_ms=elapsed_ms,
+    )

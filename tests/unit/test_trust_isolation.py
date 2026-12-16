@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
+import os
 import re
 import shutil
 import subprocess
+import sys
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -20,7 +25,8 @@ from vice_core.compile_db import (
 from vice_core.config import SecurityBoundaryError, WorkspaceTrustStore, load_project_config
 from vice_core.flag_policy import JAVAC_PROJECT_DENIED, find_denied_flag
 from vice_core.registry import CompilerRegistry, compile_source
-from vice_core.schema import CompileRequest
+from vice_core.runner import run_command_spec
+from vice_core.schema import CommandSpec, CompileRequest
 
 
 @pytest.mark.parametrize(
@@ -280,3 +286,108 @@ def test_compile_db_sanitizer_drops_dangerous_flags(tmp_path: Path) -> None:
     ]
     out = sanitize_compile_db_args(raw, source_file="main.c", directory=tmp_path)
     assert out == ("-O2", "-Iinc", "-DX=1")
+
+
+# ---------------------------------------------------------------------------
+# Process-tree kill on timeout / cancel
+# ---------------------------------------------------------------------------
+
+_SPAWN_GRANDCHILD = r"""
+import subprocess, sys, time
+child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+with open(sys.argv[1], "w") as fh:
+    fh.write(str(child.pid))
+if sys.argv[2] == "wait":
+    time.sleep(60)
+"""
+
+
+def _pid_alive(pid: int) -> bool:
+    if sys.platform == "win32":
+        import ctypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return False
+        try:
+            code = ctypes.c_ulong()
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return False
+            return code.value == 259  # STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    with contextlib.suppress(OSError):
+        status = Path(f"/proc/{pid}/status").read_text(encoding="utf-8")
+        if "\nState:\tZ" in status:
+            return False
+    return True
+
+
+def _wait_dead(pid: int, timeout_s: float = 5.0) -> bool:
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        if not _pid_alive(pid):
+            return True
+        time.sleep(0.05)
+    return not _pid_alive(pid)
+
+
+def _grandchild_spec(tmp_path: Path, mode: str) -> tuple[CommandSpec, Path]:
+    script = tmp_path / "spawn.py"
+    script.write_text(_SPAWN_GRANDCHILD, encoding="utf-8")
+    pid_file = tmp_path / "grandchild.pid"
+    spec = CommandSpec(
+        argv=(sys.executable, str(script), str(pid_file), mode),
+        input_mode="stdin",
+        output_mode="stdout",
+    )
+    return spec, pid_file
+
+
+def _read_pid(pid_file: Path) -> int:
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        with contextlib.suppress(OSError, ValueError):
+            return int(pid_file.read_text(encoding="utf-8"))
+        time.sleep(0.05)
+    raise AssertionError("grandchild never started")
+
+
+def test_timeout_kills_grandchildren(tmp_path: Path) -> None:
+    spec, pid_file = _grandchild_spec(tmp_path, "wait")
+    started = time.monotonic()
+    res = run_command_spec(spec, "", timeout_ms=3000)
+    assert res.timed_out
+    assert time.monotonic() - started < 15
+    assert _wait_dead(_read_pid(pid_file)), "grandchild survived the timeout"
+
+
+def test_cancel_kills_grandchildren(tmp_path: Path) -> None:
+    spec, pid_file = _grandchild_spec(tmp_path, "wait")
+    cancel = threading.Event()
+
+    def _cancel_when_started() -> None:
+        _read_pid(pid_file)
+        cancel.set()
+
+    threading.Thread(target=_cancel_when_started, daemon=True).start()
+    res = run_command_spec(spec, "", timeout_ms=30_000, cancel_event=cancel)
+    assert res.cancelled
+    assert _wait_dead(_read_pid(pid_file)), "grandchild survived cancellation"
+
+
+def test_orphan_holding_pipes_does_not_hang_runner(tmp_path: Path) -> None:
+    spec, pid_file = _grandchild_spec(tmp_path, "exit")
+    started = time.monotonic()
+    res = run_command_spec(spec, "", timeout_ms=30_000)
+    assert not res.timed_out
+    assert res.exit_code == 0
+    assert time.monotonic() - started < 15
+    assert _wait_dead(_read_pid(pid_file)), "orphaned grandchild left running"
