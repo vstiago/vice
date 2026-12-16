@@ -671,3 +671,108 @@ OPT_LEVEL_ONLY_POLICY = FlagPolicy(
     style="gnu",
     patterns=_re(r"-O([0-3sgz]|O|fast)?", r"-optimize=[0-2]"),
 )
+
+
+# ---------------------------------------------------------------------------
+# Project-flag denylists
+# ---------------------------------------------------------------------------
+#
+# Flags from TRUSTED project sources (``.vice.toml``, ``compile_commands.json`` and
+# its response files) are not allowlisted: real builds use far too many flags. The
+# few spellings that load code into the compiler, run helper programs or redirect
+# outputs are still removed (compile DB) or rejected (javac), as defence in depth.
+# Matching uses the same normalized spelling as the allowlists above.
+
+
+@dataclass(frozen=True)
+class DeniedFlag:
+    """A dangerous flag in normalized spelling.
+
+    ``separate`` means the bare flag consumes the next token as its value;
+    ``joiners`` lists accepted joined spellings (``""`` for ``-Bdir``, ``"="`` for
+    ``--specs=x``, ``":"`` for ``-proc:full``).
+    """
+
+    flag: str
+    separate: bool = False
+    joiners: tuple[str, ...] = ()
+
+
+#: Clang ``-cc1`` options that load plugins when forwarded through ``-Xclang``.
+_CC1_PLUGIN_FLAGS: frozenset[str] = frozenset({"-load", "-plugin", "-add-plugin"})
+
+GNU_CC_PROJECT_DENIED: tuple[DeniedFlag, ...] = (
+    DeniedFlag("-output", separate=True, joiners=("=",)),
+    DeniedFlag("-wrapper", separate=True),
+    DeniedFlag("-B", separate=True, joiners=("",)),
+    DeniedFlag("-specs", separate=True, joiners=("=",)),
+    DeniedFlag("-config", separate=True, joiners=("=",)),
+    DeniedFlag("-config-system-dir", joiners=("=",)),
+    DeniedFlag("-config-user-dir", joiners=("=",)),
+    DeniedFlag("-fplugin", joiners=("=",)),
+    DeniedFlag("-fplugin-arg-", joiners=("",)),
+    DeniedFlag("-fpass-plugin", joiners=("=",)),
+    DeniedFlag("-dumpdir", separate=True),
+    DeniedFlag("-dumpbase", separate=True),
+)
+
+JAVAC_PROJECT_DENIED: tuple[DeniedFlag, ...] = (
+    DeniedFlag("-proc", joiners=(":",)),
+    DeniedFlag("-processor", separate=True, joiners=("",)),
+    DeniedFlag("-Xplugin", joiners=("",)),
+    DeniedFlag("-J", joiners=("",)),
+    DeniedFlag("@", joiners=("",)),
+)
+
+
+def _match_denied_token(norm: str, denied: Sequence[DeniedFlag]) -> DeniedFlag | None:
+    for entry in denied:
+        if norm == entry.flag:
+            return entry
+        for joiner in entry.joiners:
+            head = entry.flag + joiner
+            if len(norm) > len(head) and norm.startswith(head):
+                return entry
+    return None
+
+
+def match_denied_flag(
+    args: Sequence[str],
+    idx: int,
+    denied: Sequence[DeniedFlag],
+    *,
+    style: FlagStyle = "gnu",
+) -> int:
+    """Return how many tokens starting at ``args[idx]`` form a denied flag (0 = allowed).
+
+    ``-Xclang <opt>`` pairs are denied when ``<opt>`` is itself denied or loads a
+    Clang plugin (the plugin path in a following ``-Xclang <path>`` pair is consumed too).
+    """
+    tok = args[idx]
+    norm = normalize_flag(tok, style)
+    nxt = args[idx + 1] if idx + 1 < len(args) else None
+    if style == "gnu" and norm == "-Xclang" and nxt is not None:
+        inner = normalize_flag(nxt, style)
+        if inner in _CC1_PLUGIN_FLAGS:
+            if idx + 3 < len(args) and args[idx + 2] == "-Xclang":
+                return 4
+            return 2
+        if inner.startswith("-plugin-arg-") or _match_denied_token(inner, denied) is not None:
+            return 2
+        return 0
+    entry = _match_denied_token(norm, denied)
+    if entry is None:
+        return 0
+    if norm == entry.flag and entry.separate and nxt is not None:
+        return 2
+    return 1
+
+
+def find_denied_flag(
+    args: Sequence[str], denied: Sequence[DeniedFlag], *, style: FlagStyle = "gnu"
+) -> str | None:
+    """Return the first token of ``args`` that starts a denied flag, else ``None``."""
+    for idx, tok in enumerate(args):
+        if match_denied_flag(args, idx, denied, style=style):
+            return tok
+    return None

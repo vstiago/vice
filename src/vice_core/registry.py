@@ -9,6 +9,7 @@ import threading
 import tomllib
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from vice_core.adapters.base import CompilerAdapter, CompilerDescriptor
 from vice_core.adapters.c_cpp import ClangAdapter, GccAdapter, infer_c_cpp_language
@@ -253,6 +254,7 @@ def compile_source(
 
     project_args: list[str] = []
     cwd_override: str | None = None
+    trusted_root: Path | None = None
     untrusted_notices: list[Diagnostic] = []
     compiler_id = req.compiler_id
 
@@ -306,6 +308,8 @@ def compile_source(
             )
         elif proj_cfg is not None:
             project_args.extend(proj_cfg.flags)
+            if proj_cfg.source_file is not None:
+                trusted_root = proj_cfg.source_file.parent
             if compiler_id == "auto" and proj_cfg.default_compiler:
                 compiler_id = proj_cfg.default_compiler
 
@@ -367,7 +371,33 @@ def compile_source(
     if validate_extra_args is not None:
         validate_extra_args(req.extra_args, adapter_flag_policy(adapter))
 
-    spec = adapter.build_command(req, project_args=project_args, cwd_override=cwd_override)
+    build_kwargs: dict[str, Any] = {"project_args": project_args, "cwd_override": cwd_override}
+    if "trusted_root" in inspect.signature(adapter.build_command).parameters:
+        build_kwargs["trusted_root"] = trusted_root
+    try:
+        spec = adapter.build_command(req, **build_kwargs)
+    except SecurityBoundaryError as exc:
+        return CompilationResult.failure(
+            compiler=CompilerInfo(id=adapter.id, executable=""),
+            error_kind="internal_error",
+            exit_code=1,
+            raw_stderr=str(exc),
+            diagnostics=(
+                *untrusted_notices,
+                Diagnostic(
+                    file=str(req.source_path or ""),
+                    line=None,
+                    col=None,
+                    severity="error",
+                    message=str(exc),
+                ),
+            ),
+            request_id=req.request_id,
+            buffer_tick=req.buffer_tick,
+        )
+    notices_fn = getattr(adapter, "project_notices", None)
+    if callable(notices_fn):
+        untrusted_notices.extend(notices_fn(req, trusted_root=trusted_root))
     comp_info = adapter.compiler_info(spec)
 
     custom_exec = getattr(adapter, "execute", None)

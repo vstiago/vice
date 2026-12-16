@@ -90,17 +90,27 @@ def test_discover_java_classpath_maven_and_gradle(tmp_path: Path) -> None:
     assert cp == (mvn_root / "target/classes",)
 
     adapter = JavaAdapter(javac_override="/usr/bin/javac", javap_override="/usr/bin/javap")
-    spec = adapter.build_command(
-        CompileRequest(
-            source_text="public class App {}\n",
-            source_path=str(java_src),
-            filetype="java",
-            compiler_id="java",
-        )
+    app_req = CompileRequest(
+        source_text="public class App {}\n",
+        source_path=str(java_src),
+        filetype="java",
+        compiler_id="java",
     )
+    # Untrusted project: no auto classpath, but an informational notice.
+    untrusted = adapter.build_command(app_req)
+    assert "-cp" not in untrusted.argv
+    assert untrusted.argv[-4:] == ("-proc:none", "-d", "{outdir}", "{input}")
+    notices = adapter.project_notices(app_req)
+    assert len(notices) == 1 and notices[0].severity == "note"
+
+    spec = adapter.build_command(app_req, trusted_root=mvn_root)
+    assert adapter.project_notices(app_req, trusted_root=mvn_root) == ()
     assert "-cp" in spec.argv
     cp_idx = spec.argv.index("-cp")
     assert str(mvn_root / "target/classes") in spec.argv[cp_idx + 1]
+    # A trusted subdirectory does not trust its parent project.
+    sub_spec = adapter.build_command(app_req, trusted_root=mvn_root / "src")
+    assert "-cp" not in sub_spec.argv
 
     # Gradle layout
     grd_root = tmp_path / "gradle_proj"
