@@ -95,7 +95,7 @@ flowchart LR
   4. **Sandboxed in-process backends:**
      - `python-dis` and `python-ast` call `compile()` / `ast.parse()` only—never `exec()`/`eval()`—and guard against deeply nested AST `RecursionError`/`MemoryError` DoS.
      - `sqlite` executes exclusively against an ephemeral `:memory:` DB, running `EXPLAIN` / `EXPLAIN QUERY PLAN` without executing DML/queries, and blocks `ATTACH`/`DETACH`/`PRAGMA`/`VACUUM`.
-  5. **MCP flag allowlisting:** `vice mcp` rejects output-writing, response-file, and plugin-loading flags (`-o`, `/Fo`, `-fplugin=`, `-Xclang`, `-processor`, `@file.rsp`), validates `mcpu` and `remarks_pattern`, and forbids silent string-to-bool coercion (`"false"` → `True`).
+  5. **MCP flag allowlisting:** `vice mcp` checks `extra_args` against a declarative per-adapter `FlagPolicy` allowlist (`flag_policy.py`, default = reject, normalized `--x`/`-x` and MSVC `/X`/`-X` spellings) for the adapter that actually runs; custom compilers need a user-owned `mcp_allowed_args` opt-in; `source_path` is confined to `--workspace-root`; it also validates `mcpu` and `remarks_pattern`, and forbids silent string-to-bool coercion (`"false"` → `True`).
 
 ---
 

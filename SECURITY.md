@@ -8,6 +8,20 @@
 2. **Explicit workspace trust**: Project `.vice.toml` flags and `compile_commands.json` entries are ignored unless explicitly approved via `:ViceTrust` (tracked by canonical file path + SHA-256 content hash; any modification revokes trust).
 3. **No shell interpolation**: Compilers are always invoked with explicit argv lists (`shell=False`).
 4. **No user code execution**: The `python-dis` bytecode adapter uses stdlib `compile()` and `dis.Bytecode` only — it never calls `exec()` or `eval()` on user buffers.
+5. **Compiler-flag allowlist for untrusted callers**: see below.
+
+## MCP Compiler-Flag Allowlist Model
+
+`vice mcp` clients are AI agents whose input may be influenced by untrusted content (prompt injection), so compiler flags they send are treated as untrusted:
+
+- **Default = reject.** Every built-in adapter declares a `FlagPolicy` (`src/vice_core/flag_policy.py`) listing the flags an untrusted caller may pass: optimization levels, language standards, macro definitions, project-relative include directories, target/CPU/ISA selection, warnings, debug info, and code-generation toggles. Any flag not on the list is rejected, so newly discovered dangerous driver options are blocked without a denylist update. Adapters without a policy accept no flags.
+- **Normalized matching.** Spellings are normalized before matching (`--flag` vs `-flag`, MSVC `/X` vs `-X`), and value-taking flags are validated in both joined (`-DNAME`, `--target=x`) and separate (`-D NAME`) forms. Response files (`@file`), control characters, absolute or parent-escaping include paths are always rejected.
+- **Checked against the adapter that actually runs.** Validation happens after `auto` / project `default_compiler` resolution, for every MCP tool (`compile_code`, `compare_compilers`, `compare_implementations`, `analyze_performance`).
+- **Custom compilers are opt-in.** Compilers from `compilers.toml` accept MCP flags only if their entry declares `mcp_allowed_args = [...]` (exact tokens; a trailing `*` matches by prefix). Because `compilers.toml` is user-owned, repositories cannot widen this list.
+- **Workspace root.** `vice mcp --workspace-root DIR` (default: the current directory) rejects `source_path` values that resolve outside `DIR`.
+- **Resource clamps.** `CompileRequest` clamps `timeout_ms` to 120 s, `max_output_bytes` to 64 MiB and `max_lines` to 1,000,000 for every front-end.
+
+Flags from the editor UI, the CLI, and trusted project configuration (`:ViceTrust`) are user-controlled and are not filtered by this allowlist.
 
 ## Reporting a Vulnerability
 
