@@ -17,6 +17,7 @@ import time
 from collections.abc import Callable, Sequence
 
 from vice_core.adapters.base import CompilerDescriptor
+from vice_core.flag_policy import OPT_LEVEL_ONLY_POLICY, FlagPolicy
 from vice_core.parsers.gas import ParsedAssembly
 from vice_core.parsers.sqlite_vdbe import parse_sqlite_vdbe
 from vice_core.runner import RunResult
@@ -166,6 +167,10 @@ class SqliteVdbeAdapter:
             target="sqlite-vdbe",
             source="builtin",
         )
+
+    def flag_policy(self) -> FlagPolicy:
+        """Allowlist for flags from untrusted callers (see vice_core.flag_policy)."""
+        return OPT_LEVEL_ONLY_POLICY
 
     def build_command(
         self,

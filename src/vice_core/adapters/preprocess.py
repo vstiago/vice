@@ -13,6 +13,7 @@ from vice_core.adapters.c_cpp import (
     infer_c_cpp_language,
 )
 from vice_core.demangle import Demangler
+from vice_core.flag_policy import PREPROCESS_POLICY, FlagPolicy
 from vice_core.parsers.gas import ParsedAssembly
 from vice_core.schema import AsmLine, CommandSpec, CompileRequest, LineKind, LineMappings
 
@@ -166,6 +167,10 @@ class PreprocessAdapter(ClangAdapter):
         if shutil.which(gcc_exe) or Path(gcc_exe).is_file():
             return gcc_exe
         return exe
+
+    def flag_policy(self) -> FlagPolicy:
+        """Allowlist for flags from untrusted callers (see vice_core.flag_policy)."""
+        return PREPROCESS_POLICY
 
     def build_command(
         self,
