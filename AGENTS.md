@@ -35,6 +35,7 @@ src/vice_core/
 ├── registry.py          # CompilerRegistry (language-first auto routing, plugins, compilers.toml)
 ├── runner.py            # Safe subprocess runner (shell=False, timeouts, cancel, byte caps)
 ├── process_utils.py     # Shared Windows CREATE_NO_WINDOW, LLVM discovery & cached compiler probes
+├── proctree.py          # Process-tree kill on timeout/cancel (POSIX killpg, Windows Job Objects)
 ├── config.py            # compilers.toml, .vice.toml & TOCTOU-free atomic WorkspaceTrustStore
 ├── compile_db.py        # Multi-build-dir compile_commands.json loader, Windows splitter & @rsp guard
 ├── demangle.py          # Batched thread-safe demangler (Windows dbghelp.dll + llvm-cxxfilt/c++filt)
