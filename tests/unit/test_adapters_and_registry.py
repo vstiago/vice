@@ -102,11 +102,9 @@ parser = "passthrough"
     assert res.lines[2].text == "hello"
 
 
+@pytest.mark.requires_tool("clang")
 def test_real_clang_compile_unsaved_buffer_with_relative_include(tmp_path: Path) -> None:
     reg = CompilerRegistry(user_config_path=tmp_path / "missing.toml")
-    clang = reg.get("clang")
-    if clang is None or not clang.detect().available:
-        pytest.skip("clang not installed on this machine")
 
     # Create a local header on disk, but keep the .cpp buffer UNSAVED in memory!
     (tmp_path / "my_local_math.h").write_text(
@@ -137,11 +135,9 @@ def test_real_clang_compile_unsaved_buffer_with_relative_include(tmp_path: Path)
     assert 3 in res.mappings.source_to_asm
 
 
+@pytest.mark.requires_tool("clang")
 def test_real_clang_syntax_error_returns_structured_diagnostics(tmp_path: Path) -> None:
     reg = CompilerRegistry(user_config_path=tmp_path / "missing.toml")
-    clang = reg.get("clang")
-    if clang is None or not clang.detect().available:
-        pytest.skip("clang not installed on this machine")
 
     res = compile_source(
         CompileRequest(

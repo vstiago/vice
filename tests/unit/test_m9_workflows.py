@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import shutil
 from pathlib import Path
 
 import pytest
@@ -15,10 +14,6 @@ from vice_core.schema import CompileRequest
 
 FIXTURES = Path(__file__).resolve().parent.parent / "fixtures"
 ORDERS_SQL = FIXTURES / "sql" / "orders.sql"
-
-
-def _has_clang() -> bool:
-    return bool(shutil.which("clang") or Path(r"C:\Program Files\LLVM\bin\clang.exe").is_file())
 
 
 def test_parse_preprocessed_output_maps_primary_and_omits_system_headers() -> None:
@@ -38,7 +33,7 @@ def test_parse_preprocessed_output_maps_primary_and_omits_system_headers() -> No
     assert 2 in parsed.mappings.source_to_asm
 
 
-@pytest.mark.skipif(not _has_clang(), reason="clang not installed")
+@pytest.mark.requires_tool("clang")
 def test_preprocess_adapter_live_macro_expansion() -> None:
     src = "#define SQUARE(x) ((x) * (x))\nint f(int n) { return SQUARE(n + 1); }\n"
     res = compile_source(

@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-import shutil
 from pathlib import Path
+
+import pytest
 
 from vice_core.adapters.java import JavaAdapter, detect_java_filename
 from vice_core.parsers.diagnostics import parse_diagnostics
@@ -80,7 +81,7 @@ def test_detect_java_filename_rules() -> None:
     assert detect_java_filename("class PackagePrivate {}", None) == "ViceSnippet.java"
 
 
-def test_java_adapter_command_registry_and_optional_live_jdk() -> None:
+def test_java_adapter_command_and_registry() -> None:
     reg = CompilerRegistry()
     assert reg.get("java") is not None
     assert reg.get("javac") is reg.get("java")
@@ -96,35 +97,38 @@ def test_java_adapter_command_registry_and_optional_live_jdk() -> None:
     assert "-Xlint:all" in spec.argv
     assert spec.stdin_filename == "MathDemo.java"
 
-    # Run live javac + javap only when OpenJDK is installed (e.g. Ubuntu CI).
-    if shutil.which("javac") and shutil.which("javap"):
-        live = compile_source(
-            CompileRequest(
-                source_text=src,
-                source_path=str(FIXTURES_JAVA / "MathDemo.java"),
-                filetype="java",
-                compiler_id="java",
-                timeout_ms=25_000,
-            ),
-            registry=reg,
-        )
-        assert live.ok, live.raw_stderr
-        assert live.compiler.id == "java"
-        assert any("imul" in line.text for line in live.lines)
-        assert 3 in live.mappings.source_to_asm
-        assert 9 in live.mappings.source_to_asm
 
-        bad = compile_source(
-            CompileRequest(
-                source_text="public class Bad { int x = ; }",
-                source_path="Bad.java",
-                filetype="java",
-                compiler_id="java",
-                timeout_ms=25_000,
-            ),
-            registry=reg,
-        )
-        assert not bad.ok
-        assert bad.error_kind == "compile_error"
-        assert len(bad.diagnostics) >= 1
-        assert bad.diagnostics[0].severity == "error"
+@pytest.mark.requires_tool("javac", "javap")
+def test_java_adapter_live_jdk() -> None:
+    reg = CompilerRegistry()
+    src = (FIXTURES_JAVA / "MathDemo.java").read_text(encoding="utf-8")
+    live = compile_source(
+        CompileRequest(
+            source_text=src,
+            source_path=str(FIXTURES_JAVA / "MathDemo.java"),
+            filetype="java",
+            compiler_id="java",
+            timeout_ms=25_000,
+        ),
+        registry=reg,
+    )
+    assert live.ok, live.raw_stderr
+    assert live.compiler.id == "java"
+    assert any("imul" in line.text for line in live.lines)
+    assert 3 in live.mappings.source_to_asm
+    assert 9 in live.mappings.source_to_asm
+
+    bad = compile_source(
+        CompileRequest(
+            source_text="public class Bad { int x = ; }",
+            source_path="Bad.java",
+            filetype="java",
+            compiler_id="java",
+            timeout_ms=25_000,
+        ),
+        registry=reg,
+    )
+    assert not bad.ok
+    assert bad.error_kind == "compile_error"
+    assert len(bad.diagnostics) >= 1
+    assert bad.diagnostics[0].severity == "error"

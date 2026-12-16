@@ -57,10 +57,10 @@ def test_batch_and_cache_invoke_tool_once(monkeypatch: pytest.MonkeyPatch) -> No
     assert second["_Z1ai"] == "demangled(_Z1ai)"
 
 
+@pytest.mark.requires_tool("llvm-cxxfilt")
 def test_real_demangler_handles_itanium_and_msvc_batch_fast() -> None:
     dem = Demangler()
-    if dem.available_tools["llvm-cxxfilt"] is None:
-        pytest.skip("llvm-cxxfilt not installed on this machine")
+    assert dem.available_tools["llvm-cxxfilt"] is not None
 
     res = dem.demangle_many(["_ZN9vice_demo6squareEi", "?square@vice_demo@@YAHH@Z", "main"])
     assert "vice_demo::square(int)" in res["_ZN9vice_demo6squareEi"]

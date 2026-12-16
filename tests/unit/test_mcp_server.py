@@ -56,12 +56,8 @@ def test_mcp_initialize_list_tools_and_list_compilers(tmp_path: Path) -> None:
     assert any(c["id"] == "objdump" for c in listed["compilers"])
 
 
+@pytest.mark.requires_tool("clang")
 def test_mcp_stdio_compile_and_compare_live_clang(tmp_path: Path) -> None:
-    reg = CompilerRegistry(user_config_path=tmp_path / "missing.toml", load_plugins=False)
-    clang = reg.get("clang")
-    if clang is None or not clang.detect().available:
-        pytest.skip("clang not installed on this machine")
-
     env = dict(os.environ)
     existing = env.get("PYTHONPATH", "")
     env["PYTHONPATH"] = f"{SRC_DIR}{os.pathsep}{existing}" if existing else str(SRC_DIR)
@@ -244,11 +240,9 @@ def test_mcp_v2_explain_opcode_and_compare_implementations(tmp_path: Path) -> No
     assert bad_mcpu["error"]["code"] == -32602  # type: ignore[index]
 
 
+@pytest.mark.requires_tool("clang")
 def test_mcp_v2_analyze_performance_live_clang(tmp_path: Path) -> None:
     reg = CompilerRegistry(user_config_path=tmp_path / "missing.toml", load_plugins=False)
-    clang = reg.get("clang")
-    if clang is None or not clang.detect().available:
-        pytest.skip("clang not installed on this machine")
 
     srv = McpServer(registry=reg, trust_store=WorkspaceTrustStore(tmp_path / "trust.json"))
     out = io.BytesIO()
