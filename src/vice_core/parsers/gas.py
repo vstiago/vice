@@ -5,7 +5,10 @@ Supports:
 - Linux ELF DWARF v5 (``.file <id> "dir" "file" ...``)
 - Windows Clang COFF/CodeView (``.cv_file`` + 4-field ``.cv_loc``, quoted MSVC
   labels like ``"?add@@YAHHH@Z":``, SEH directives, ``.debug$S`` section skipping)
-- Multi-architecture comment markers (``#``, ``//``, ``@``, ``;``)
+- Multi-architecture comment markers (x86 ``#``, AArch64 ``//``, ARM32 ``@``,
+  Apple ARM64 ``;``); ``;`` is a statement separator on x86 (``rep; movsb``)
+- Mach-O local labels (``L*``/``l*``), jump tables, ``__DWARF`` skipping and
+  ``.pushsection``/``.popsection``/``.previous`` section stack
 - Plain C functions, Itanium/MSVC/Rust mangled symbols, multi-label instructions,
   and primary-file vs ``#include`` header isolation.
 """
@@ -57,16 +60,51 @@ _SKIPPED_SECTION_PREFIXES: tuple[str, ...] = (
     ".addrsig",
 )
 
-# Compiler-internal local labels that should be filtered unless explicitly referenced.
-_LOCAL_LABEL_RE = re.compile(r"^(?:\.L|\.?LBB|\.?LC|\.?LPI|\$L|L[A-Z_])")
+# Compiler-internal local symbols that should be filtered unless explicitly referenced.
+# ONE pattern per object format is used for both label definitions and references so
+# that every local label the parser can hide is also one it can see being referenced.
+# - ELF/COFF: ``.L*`` (GAS local), ``$L*`` (MSVC-style), and the bare ``LBB``/``LC``/
+#   ``LPI``/``LJTI``/``Ltmp``/``Lfunc_``/``Lset``/``L_.`` prefixes kept for partial Mach-O snippets without markers.
+# - Mach-O: every C/C++/Rust symbol carries a leading ``_``, so any ``L*`` (assembler-local,
+#   e.g. ``Ltmp0``, ``Lfunc_begin0``, ``LJTI1_0``, ``L_.str``) or ``l*`` (linker-private,
+#   e.g. ``l_.str``, ``lJTI0_0``, ``ltmp0``) symbol is compiler-internal.
+_ELF_LOCAL_SYMBOL = r"(?:\.L|\$L|L(?:BB|C|PI|JTI|tmp|func_|set|_\.))[A-Za-z0-9_.$]*"
+_MACHO_LOCAL_SYMBOL = r"[Ll][A-Za-z0-9_.$]*"
+_ELF_LOCAL_LABEL_RE = re.compile(rf"^{_ELF_LOCAL_SYMBOL}$")
+_MACHO_LOCAL_LABEL_RE = re.compile(rf"^{_MACHO_LOCAL_SYMBOL}$")
 _UNQUOTED_LABEL_DEF_RE = re.compile(r"^(?P<label>[A-Za-z0-9_.@$?]+):\s*$")
 _QUOTED_LABEL_DEF_RE = re.compile(r'^"(?P<label>(?:[^"\\]|\\.)+)":\s*$')
 
-# Label references inside instructions/data (supports ELF .L*, Mach-O LBB*/LC*/LPI*, $L*, numeric 1f/1b).
-_LOCAL_LABEL_REF_RE = re.compile(
-    r"(?<![A-Za-z0-9_$.])(\.L[A-Za-z0-9_.$]+|L(?:BB|C|PI)[A-Za-z0-9_.$]+|\$L[A-Za-z0-9_.$]+|\b\d+[fb]\b)"
+# Label references inside instructions/data (same local-symbol pattern + numeric 1f/1b).
+_ELF_LOCAL_LABEL_REF_RE = re.compile(
+    rf"(?<![A-Za-z0-9_$.])({_ELF_LOCAL_SYMBOL}|\b\d+[fb]\b)(?![A-Za-z0-9_.$])"
+)
+_MACHO_LOCAL_LABEL_REF_RE = re.compile(
+    rf"(?<![A-Za-z0-9_$.])({_MACHO_LOCAL_SYMBOL}|\b\d+[fb]\b)(?![A-Za-z0-9_.$])"
 )
 _QUOTED_LABEL_REF_RE = re.compile(r'"((?:[^"\\]|\\.)+)"')
+
+# Mach-O markers emitted by Apple/LLVM Darwin targets.
+_MACHO_MARKER_RE = re.compile(
+    r"^\s*(?:\.section\s+__TEXT,|\.build_version\b|\.macosx_version_min\b"
+    r"|\.ios_version_min\b|\.subsections_via_symbols\b)",
+    re.MULTILINE,
+)
+# Mach-O ``segment,section`` pairs that contain only debug/unwind metadata.
+_SKIPPED_MACHO_SEGMENTS: frozenset[str] = frozenset({"__dwarf"})
+_SKIPPED_MACHO_SECTIONS: frozenset[str] = frozenset({"__ld,__compact_unwind", "__text,__eh_frame"})
+# Symbol definitions whose right-hand side may reference local labels (Mach-O jump tables
+# use `.set L0_0_set_3, LBB0_3-LJTI0_0`).
+_SYMBOL_SET_DIRECTIVES: frozenset[str] = frozenset({".set", ".equ", ".equiv"})
+
+# Architecture comment-style markers (see `_detect_comment_markers`).
+_ARM32_MARKER_RE = re.compile(
+    r"^\s*(?:\.syntax\s+unified\b|\.arm\b|\.thumb\b|\.thumb_func\b|\.eabi_attribute\b"
+    r"|\.code\s+(?:16|32)\b|@\s)",
+    re.MULTILINE,
+)
+_SEMICOLON_COMMENT_RE = re.compile(r"^\s*;", re.MULTILINE)
+_SLASH_COMMENT_RE = re.compile(r'^\s*//|^[^"\n]*\s//\s', re.MULTILINE)
 
 # Debug file table directives:
 # DWARF5: .file 0 "dir" "file" [md5 ...]
@@ -87,7 +125,11 @@ _CV_LOC_RE = re.compile(
 )
 
 # Section switch directives:
-_SECTION_RE = re.compile(r'^\.(?:section|sect)\s+(?P<name>"[^"]+"|[^\s,]+)')
+_SECTION_RE = re.compile(
+    r'^\.(?P<op>section|sect|pushsection)\s+(?P<name>"[^"]+"|[^\s,]+)'
+    r"(?:\s*,\s*(?P<sub>[A-Za-z0-9_.$]+))?"
+)
+_SIMPLE_SECTIONS: frozenset[str] = frozenset({".text", ".data", ".bss", ".rodata"})
 # Symbol assignment like `@feat.00 = 0`
 _ASSIGN_RE = re.compile(r"^[A-Za-z0-9_.@$]+\s*=")
 
@@ -168,18 +210,31 @@ def strip_comment(line: str, *, comment_markers: tuple[str, ...] = ("#", "//", "
     return line.rstrip()
 
 
-def _detect_comment_markers(text: str) -> tuple[str, ...]:
-    """Detect architecture comment style (e.g. ARM64 ``//``, x86 ``#``, MASM ``;``)."""
-    # Avoid stripping `@` on x86/ELF where `@function` / `@PLT` / `@progbits` appear.
-    for line in text.splitlines()[:80]:
-        stripped = line.lstrip()
-        if stripped.startswith("//") or " // " in line:
-            return ("//", "#")
-    return ("#", "//", ";")
+def _detect_comment_markers(text: str, *, is_macho: bool = False) -> tuple[str, ...]:
+    """Detect the architecture comment style of GAS output.
+
+    - ARM32 (``.syntax unified``, ``.arm``, ``.thumb``, ``.eabi_attribute``, ``@`` lines): ``@``
+    - Apple ARM64 (Mach-O with ``;`` comment lines): ``;``
+    - AArch64 ELF/COFF (``//`` comments): ``//`` only, so ``#imm`` operands are preserved.
+    - Everything else (x86 ELF/COFF/Mach-O): ``#`` only. ``;`` is a GAS statement
+      separator on x86 (``rep; movsb``), never a comment, and ``@`` appears in
+      ``@function`` / ``@PLT`` / ``@progbits``.
+    """
+    if _ARM32_MARKER_RE.search(text):
+        return ("@",)
+    if is_macho and _SEMICOLON_COMMENT_RE.search(text):
+        return (";",)
+    if _SLASH_COMMENT_RE.search(text):
+        return ("//",)
+    return ("#",)
 
 
-def _is_skipped_section(section_name: str) -> bool:
+def _is_skipped_section(section_name: str, subsection: str | None = None) -> bool:
     clean = section_name.strip('"').lower()
+    if clean in _SKIPPED_MACHO_SEGMENTS:
+        return True
+    if subsection is not None and f"{clean},{subsection.lower()}" in _SKIPPED_MACHO_SECTIONS:
+        return True
     return any(clean.startswith(prefix) for prefix in _SKIPPED_SECTION_PREFIXES)
 
 
@@ -251,17 +306,19 @@ def _build_file_table(
     return tuple(ordered_paths), raw_to_idx
 
 
-def _is_local_label_name(label: str, *, is_quoted: bool) -> bool:
+def _is_local_label_name(label: str, *, is_quoted: bool, is_macho: bool = False) -> bool:
     if is_quoted:
         # MSVC string-literal COMDAT labels like ??_C@... behave like data labels;
         # keep them if referenced, whereas regular MSVC functions (?foo@@...) are top-level.
         return label.startswith("??_C@")
-    return bool(_LOCAL_LABEL_RE.match(label))
+    pattern = _MACHO_LOCAL_LABEL_RE if is_macho else _ELF_LOCAL_LABEL_RE
+    return bool(pattern.match(label))
 
 
-def _collect_label_refs(text: str) -> set[str]:
+def _collect_label_refs(text: str, *, is_macho: bool = False) -> set[str]:
     refs: set[str] = set()
-    for match in _LOCAL_LABEL_REF_RE.finditer(text):
+    pattern = _MACHO_LOCAL_LABEL_REF_RE if is_macho else _ELF_LOCAL_LABEL_REF_RE
+    for match in pattern.finditer(text):
         tok = match.group(1)
         if len(tok) >= 2 and tok[:-1].isdigit() and tok[-1] in ("f", "b"):
             refs.add(tok[:-1])
@@ -286,13 +343,18 @@ def parse_gas_assembly(
 ) -> ParsedAssembly:
     """Parse GCC/Clang GAS/COFF/CodeView assembly into normalized :class:`AsmLine`s."""
     normalized_text = raw_text.replace("\r\n", "\n")
-    comment_markers = _detect_comment_markers(normalized_text)
+    is_macho = bool(_MACHO_MARKER_RE.search(normalized_text))
+    comment_markers = _detect_comment_markers(normalized_text, is_macho=is_macho)
 
     raw_files: dict[int, str] = {}
     entries: list[_RawEntry] = []
     referenced_labels: set[str] = set()
 
+    # Section state: whether the current/previous section is skipped, plus a stack
+    # for `.pushsection` / `.popsection`. `.previous` swaps current and previous.
     in_skipped_section = False
+    prev_skipped_section = False
+    section_stack: list[tuple[bool, bool]] = []
     cur_file_id: int | None = None
     cur_line: int | None = None
     cur_col: int | None = None
@@ -303,19 +365,27 @@ def parse_gas_assembly(
             continue
 
         # Always inspect section directives even while inside a skipped section (e.g. .text or .text 0).
-        if stripped.split()[0] in (".text", ".data", ".bss", ".rodata"):
-            in_skipped_section = False
-            cur_file_id = None
-            cur_line = None
-            cur_col = None
-            if not filter_directives:
-                entries.append(_RawEntry(raw_line.rstrip(), "directive", None, None, None))
-            continue
-
+        first_tok = stripped.split()[0]
         sec_match = _SECTION_RE.match(stripped)
-        if sec_match:
-            sec_name = sec_match.group("name")
-            in_skipped_section = _is_skipped_section(sec_name)
+        if first_tok in _SIMPLE_SECTIONS or first_tok in (".popsection", ".previous") or sec_match:
+            if sec_match:
+                if sec_match.group("op") == "pushsection":
+                    section_stack.append((in_skipped_section, prev_skipped_section))
+                prev_skipped_section = in_skipped_section
+                in_skipped_section = _is_skipped_section(
+                    sec_match.group("name"), sec_match.group("sub")
+                )
+            elif first_tok == ".popsection":
+                if section_stack:
+                    in_skipped_section, prev_skipped_section = section_stack.pop()
+            elif first_tok == ".previous":
+                in_skipped_section, prev_skipped_section = (
+                    prev_skipped_section,
+                    in_skipped_section,
+                )
+            else:
+                prev_skipped_section = in_skipped_section
+                in_skipped_section = False
             cur_file_id = None
             cur_line = None
             cur_col = None
@@ -405,7 +475,9 @@ def parse_gas_assembly(
         if u_label_m:
             lbl = u_label_m.group("label")
             # Pure numeric local labels like `1:` are compiler-internal unless referenced.
-            is_local = lbl.isdigit() or _is_local_label_name(lbl, is_quoted=False)
+            is_local = lbl.isdigit() or _is_local_label_name(
+                lbl, is_quoted=False, is_macho=is_macho
+            )
             if not is_local:
                 cur_file_id = None
                 cur_line = None
@@ -427,8 +499,14 @@ def parse_gas_assembly(
         # Directives (lines starting with `.`).
         if no_comment_stripped.startswith("."):
             directive_tok = no_comment_stripped.split(None, 1)[0]
+            if directive_tok in _SYMBOL_SET_DIRECTIVES and "," in no_comment_stripped:
+                # `.set L1_0_set_3, LBB1_3-LJTI1_0`: the RHS keeps jump-table targets alive.
+                rhs = no_comment_stripped.split(",", 1)[1]
+                referenced_labels.update(_collect_label_refs(rhs, is_macho=is_macho))
             if directive_tok in DATA_DIRECTIVES:
-                referenced_labels.update(_collect_label_refs(no_comment_stripped))
+                referenced_labels.update(
+                    _collect_label_refs(no_comment_stripped, is_macho=is_macho)
+                )
                 entries.append(
                     _RawEntry(
                         text=no_comment if filter_comments else raw_line.rstrip(),
@@ -451,7 +529,7 @@ def parse_gas_assembly(
             continue
 
         # Instruction line.
-        referenced_labels.update(_collect_label_refs(no_comment_stripped))
+        referenced_labels.update(_collect_label_refs(no_comment_stripped, is_macho=is_macho))
         display_text = no_comment if filter_comments else raw_line.rstrip()
         entries.append(
             _RawEntry(

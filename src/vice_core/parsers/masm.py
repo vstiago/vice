@@ -5,7 +5,10 @@ Parses:
 - ``; Line <N>`` source-line markers
 - ``<symbol> PROC`` function entries (with batched MSVC ``?`` demangling)
 - Local branch labels (``$LN4@foo:``) kept only when referenced
-- Skips ``pdata``/``xdata``/``CONST`` unwind metadata segments cleanly
+- Skips ``pdata``/``xdata``/``drectve`` unwind/linker metadata segments cleanly
+- Keeps data definitions (``CONST``/``_DATA`` ``DB``/``DW``/``DD``/``DQ``...) outside
+  ``PROC``; compiler-generated constants (``??_C@`` string literals, ``__real@``,
+  ``__xmm@``) are kept only when referenced, mirroring GAS referenced-data behaviour
 """
 
 from __future__ import annotations
@@ -26,22 +29,22 @@ _SEG_RE = re.compile(r"^(?P<name>\S+)\s+SEGMENT\b")
 _ENDS_RE = re.compile(r"^(?P<name>\S+)\s+ENDS\b")
 _LABEL_RE = re.compile(r"^(?P<label>[A-Za-z0-9_.$@?]+):\s*$")
 _LOCAL_REF_RE = re.compile(r"(?<![A-Za-z0-9_$.@])(\$L[A-Za-z0-9_@]+)")
+# Data definitions: `??_C@_05CJBACGMB@hello@ DB 'hello', 00H` and continuation `DB ...` lines.
+_DATA_KEYWORDS = r"(?:DB|DW|DD|DQ|DT|DF|BYTE|WORD|DWORD|QWORD|REAL4|REAL8|REAL10)"
+_DATA_DEF_RE = re.compile(rf"^(?P<sym>[^\s;:]+)\s+(?P<body>{_DATA_KEYWORDS}\b.*)$", re.IGNORECASE)
+_DATA_CONT_RE = re.compile(rf"^{_DATA_KEYWORDS}\b", re.IGNORECASE)
+# Compiler-generated constant symbols that are hidden unless referenced.
+_CONST_SYMBOL_PREFIXES: tuple[str, ...] = ("??_C@", "__real@", "__xmm@")
+_CONST_REF_RE = re.compile(r"(\?\?_C@[A-Za-z0-9_@?$]+|__real@[0-9A-Fa-f]+|__xmm@[0-9A-Fa-f]+)")
 
 # Optional `/FAcs` machine-code prefix: `  00000 8b c1   mov eax, ecx`
 _OPCODE_PREFIX_RE = re.compile(r"^\s+[0-9a-fA-F]{5}\s+(?:[0-9a-fA-F]{2}\s+)+")
 
 _SKIPPED_SEGMENTS: frozenset[str] = frozenset({"pdata", "xdata", "drectve"})
-_NOISE_DIRECTIVES: tuple[str, ...] = (
-    "TITLE ",
-    "include ",
-    "INCLUDELIB ",
-    "PUBLIC ",
-    "EXTRN ",
-    "COMDAT ",
-    "FLAT:",
-    "END",
-    "OPTION ",
-    "_TEXT ",
+# Noise directives, matched on the exact (case-insensitive) first token so that labels
+# or symbols that merely *start* with a keyword (``ENDLOOP:``, ``ENDMARK DD 1``) survive.
+_NOISE_DIRECTIVES: frozenset[str] = frozenset(
+    {"TITLE", "INCLUDE", "INCLUDELIB", "PUBLIC", "EXTRN", "COMDAT", "END", "OPTION", "_TEXT"}
 )
 
 
@@ -139,9 +142,9 @@ def parse_masm_assembly(
                 entries.append(_MasmEntry(raw_line.rstrip(), "comment", None, None))
             continue
 
-        if filter_directives and any(
-            no_comment_stripped == d.strip() or no_comment_stripped.startswith(d)
-            for d in _NOISE_DIRECTIVES
+        if filter_directives and (
+            no_comment_stripped.split(None, 1)[0].upper() in _NOISE_DIRECTIVES
+            or no_comment_stripped.startswith("FLAT:")
         ):
             continue
 
@@ -164,10 +167,31 @@ def parse_masm_assembly(
             )
             continue
 
-        if not in_proc and filter_directives:
-            continue
+        if not in_proc:
+            data_m = _DATA_DEF_RE.match(cleaned_stripped)
+            if data_m:
+                sym = data_m.group("sym")
+                entries.append(
+                    _MasmEntry(
+                        text=f"{sym}:",
+                        kind="label",
+                        file_path=None,
+                        source_line=None,
+                        label_name=sym,
+                        is_local=sym.startswith(_CONST_SYMBOL_PREFIXES),
+                    )
+                )
+                entries.append(_MasmEntry("\t" + data_m.group("body"), "data", None, None))
+                continue
+            if _DATA_CONT_RE.match(cleaned_stripped):
+                entries.append(_MasmEntry("\t" + cleaned_stripped, "data", None, None))
+                continue
+            if filter_directives:
+                continue
 
         for ref_m in _LOCAL_REF_RE.finditer(cleaned_stripped):
+            referenced_locals.add(ref_m.group(1))
+        for ref_m in _CONST_REF_RE.finditer(cleaned_stripped):
             referenced_locals.add(ref_m.group(1))
 
         entries.append(
@@ -179,17 +203,25 @@ def parse_masm_assembly(
             )
         )
 
-    # Filter unused local branch labels.
+    # Filter unused local labels and the data rows attached to them.
     filtered: list[_MasmEntry] = []
+    active_label_kept = False
     for entry in entries:
-        if (
-            entry.kind == "label"
-            and filter_unused_labels
-            and entry.is_local
-            and entry.label_name is not None
-            and entry.label_name not in referenced_locals
-        ):
-            continue
+        if entry.kind == "label":
+            if (
+                filter_unused_labels
+                and entry.is_local
+                and entry.label_name is not None
+                and entry.label_name not in referenced_locals
+            ):
+                active_label_kept = False
+                continue
+            active_label_kept = True
+        elif entry.kind == "data":
+            if not active_label_kept:
+                continue
+        elif entry.kind == "instruction":
+            active_label_kept = False
         filtered.append(entry)
 
     # Build deduplicated file table with primary file at index 0.
@@ -217,7 +249,11 @@ def parse_masm_assembly(
         mangled = [
             e.label_name
             for e in filtered
-            if e.kind == "label" and e.label_name is not None and is_mangled(e.label_name)
+            if e.kind == "label"
+            and e.label_name is not None
+            and is_mangled(e.label_name)
+            # Keep string-literal names verbatim so they match their references.
+            and not e.label_name.startswith(_CONST_SYMBOL_PREFIXES)
         ]
         if mangled:
             svc = demangler if demangler is not None else get_default_demangler()
