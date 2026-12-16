@@ -250,9 +250,11 @@ def _choose_primary_raw_file_id(
     if not raw_files:
         return None
 
-    # 1. Explicit <stdin> match (preferred for stdin compilation).
+    # 1. Explicit stdin match (preferred for stdin compilation). rustc names its
+    #    stdin crate root ``<anon>``; on Mach-O (no DWARF5 ``.file 0``) an inlined
+    #    libcore file can be ``.file 1``, so this must win over step 3.
     for fid, path in sorted(raw_files.items()):
-        if path in ("<stdin>", "-"):
+        if path in ("<stdin>", "-", "<anon>"):
             return fid
 
     # 2. Match requested source_path (full normalized path first, then basename).
