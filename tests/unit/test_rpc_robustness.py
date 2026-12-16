@@ -220,6 +220,7 @@ def test_shutdown_uses_single_join_deadline(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(rpc_mod, "SHUTDOWN_JOIN_DEADLINE_S", 0.3)
+    monkeypatch.setattr(rpc_mod, "SHUTDOWN_FINISH_DEADLINE_S", 0.3)
     server = _server(tmp_path)
     release = threading.Event()
     out = _ThreadSafeBuffer()

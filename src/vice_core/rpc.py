@@ -41,6 +41,10 @@ ERR_CANCELLED = -32800
 
 #: Total wall-clock budget for joining all worker threads on shutdown/EOF.
 SHUTDOWN_JOIN_DEADLINE_S = 2.0
+#: Longer budget for non-cancellable ``finish_on_shutdown`` jobs (health /
+#: list_compilers probes, which can be slow on cold Windows runners) so their
+#: replies are not lost when EOF or ``shutdown`` arrives right after the request.
+SHUTDOWN_FINISH_DEADLINE_S = 30.0
 
 
 class _ParamsError(ValueError):
@@ -108,6 +112,7 @@ class RpcServer:
         self._active_by_pane: dict[str, _ActiveJob] = {}
         self._active_by_id: dict[int | str, _ActiveJob] = {}
         self._threads: set[threading.Thread] = set()
+        self._finishing_threads: set[threading.Thread] = set()
         self._shutdown = threading.Event()
 
     def _write_message(self, out: BinaryIO, payload: dict[str, Any]) -> None:
@@ -249,10 +254,13 @@ class RpcServer:
                 self._finish_job(job)
                 with self._jobs_lock:
                     self._threads.discard(threading.current_thread())
+                    self._finishing_threads.discard(threading.current_thread())
 
         worker = threading.Thread(target=_worker, daemon=True)
         with self._jobs_lock:
             self._threads.add(worker)
+            if finish_on_shutdown:
+                self._finishing_threads.add(worker)
         worker.start()
 
     def _handle_opt_pipeline_async(
@@ -514,12 +522,18 @@ class RpcServer:
             self._cancel_all()
             with self._jobs_lock:
                 threads = list(self._threads)
-            # One shared deadline for all joins (not N sequential per-thread timeouts).
-            deadline = time.monotonic() + SHUTDOWN_JOIN_DEADLINE_S
+                finishing = set(self._finishing_threads)
+            # One shared deadline per class of job (not N sequential per-thread
+            # timeouts): cancelled jobs get a short budget, finish_on_shutdown
+            # jobs a longer one so their replies are still delivered.
+            start = time.monotonic()
             for thread in threads:
-                remaining = deadline - time.monotonic()
+                budget = (
+                    SHUTDOWN_FINISH_DEADLINE_S if thread in finishing else SHUTDOWN_JOIN_DEADLINE_S
+                )
+                remaining = start + budget - time.monotonic()
                 if remaining <= 0:
-                    break
+                    continue
                 thread.join(timeout=remaining)
         return 0
 
