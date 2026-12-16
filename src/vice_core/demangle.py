@@ -1,6 +1,7 @@
 """Batched, cached, cross-platform symbol demangling service.
 
-Fallback chain: ``llvm-cxxfilt`` -> ``c++filt`` -> ``undname`` -> identity.
+Fallback chain: MSVC ``dbghelp.dll`` -> ``llvm-undname`` -> ``undname`` (``?`` symbols),
+then ``llvm-cxxfilt`` -> ``c++filt`` -> identity. The in-memory cache is a bounded LRU.
 Demangles all unique uncached mangled symbols in a single subprocess invocation
 to avoid per-symbol process-spawn overhead on Windows.
 """
@@ -8,10 +9,12 @@ to avoid per-symbol process-spawn overhead on Windows.
 from __future__ import annotations
 
 import ctypes
+import re
 import shutil
 import subprocess
 import sys
 import threading
+from collections import OrderedDict
 from collections.abc import Sequence
 from typing import Any
 
@@ -22,6 +25,15 @@ MAX_DEMANGLE_CACHE_ENTRIES: int = 16_384
 _DBGHELP_LOCK = threading.Lock()
 _DBGHELP_FN: Any = None
 _DBGHELP_INIT = False
+# dbghelp output buffer: start at 4 KiB, grow x4 on truncation, at most twice (64 KiB).
+_DBGHELP_BUF_SIZES: tuple[int, ...] = (4096, 16_384, 65_536)
+
+# Itanium C++: `_Z` (ELF/COFF), `__Z` (Mach-O adds one `_`), `___Z`/`____Z` (Clang blocks).
+_ITANIUM_PREFIXES: tuple[str, ...] = ("_Z", "__Z", "___Z", "____Z")
+# Rust v0: `_R` [decimal instantiating-crate count] then a path tag (crate root C, nested N,
+# impls M/X/Y, generic args I); v0 identifiers always carry decimal lengths. This rejects
+# C/Win32 names that merely start with `_R` (e.g. `_RtlCaptureContext`, `_Reset`).
+_RUST_V0_RE = re.compile(r"^_R[0-9]*[CNMXYI](?=[A-Za-z0-9_]*[0-9])[A-Za-z0-9_]+(?:\..*)?$")
 
 
 def is_mangled(symbol: str) -> bool:
@@ -29,10 +41,9 @@ def is_mangled(symbol: str) -> bool:
     if not symbol:
         return False
     return (
-        symbol.startswith("_Z")
-        or symbol.startswith("__Z")
+        symbol.startswith(_ITANIUM_PREFIXES)
         or symbol.startswith("?")
-        or symbol.startswith("_R")
+        or bool(_RUST_V0_RE.match(symbol))
     )
 
 
@@ -40,11 +51,42 @@ def detect_abi(symbol: str) -> AbiKind:
     """Infer symbol mangling ABI from its prefix."""
     if symbol.startswith("?"):
         return "msvc"
-    if symbol.startswith("_R"):
+    if _RUST_V0_RE.match(symbol):
         return "rust"
-    if symbol.startswith(("_Z", "__Z")):
+    if symbol.startswith(_ITANIUM_PREFIXES):
         return "itanium"
     return "auto"
+
+
+def _strip_macho_underscore(symbol: str) -> str:
+    """Drop the extra Mach-O ``_`` (``__Z`` -> ``_Z``, ``____Z`` -> ``___Z``) for demanglers.
+
+    ``c++filt`` (and ``llvm-cxxfilt`` without ``-_``) only understand the ELF spelling.
+    ``___Z`` is already the ELF form of a Clang block-invocation symbol and is left alone.
+    """
+    if symbol.startswith("____Z") or (symbol.startswith("__Z") and not symbol.startswith("___")):
+        return symbol[1:]
+    return symbol
+
+
+def _parse_undname_lines(text: str, batch: Sequence[str]) -> list[str] | None:
+    """Parse ``llvm-undname`` stdin output.
+
+    LLVM 18 echoes each input line, prints the result (or ``error: ...``), then a blank
+    line; other versions print only the result. Both layouts are accepted.
+    """
+    lines = [line.strip() for line in text.replace("\r\n", "\n").splitlines() if line.strip()]
+    out: list[str] = []
+    pos = 0
+    for sym in batch:
+        if pos < len(lines) and lines[pos] == sym:
+            pos += 1  # echoed input
+        if pos >= len(lines):
+            return None
+        value = lines[pos]
+        pos += 1
+        out.append(sym if value.startswith("error:") else value)
+    return out if pos == len(lines) else None
 
 
 def _creation_flags() -> int:
@@ -87,16 +129,22 @@ def _undecorate_msvc_win32(batch: list[str]) -> list[str] | None:
 
     # UNDNAME_NO_MS_KEYWORDS (0x0002) strips __cdecl / __ptr64 noise for readable signatures.
     flags = 0x0002
-    buf = ctypes.create_string_buffer(4096)
     out: list[str] = []
     with _DBGHELP_LOCK:
         for sym in batch:
             encoded = sym.encode("utf-8", errors="ignore")
-            length = int(undecorate(encoded, buf, len(buf), flags))
-            if length > 0:
-                out.append(buf.value.decode("utf-8", errors="replace").strip() or sym)
-            else:
-                out.append(sym)
+            value = ""
+            for size in _DBGHELP_BUF_SIZES:
+                buf = ctypes.create_string_buffer(size)
+                length = int(undecorate(encoded, buf, size, flags))
+                if length <= 0:
+                    value = ""
+                    break
+                value = buf.value.decode("utf-8", errors="replace").strip()
+                # A result filling the whole buffer was truncated: retry with a larger one.
+                if length < size - 1:
+                    break
+            out.append(value or sym)
     return out
 
 
@@ -138,7 +186,8 @@ class Demangler:
             if use_win32_dbghelp is not None
             else (auto_discover and sys.platform == "win32")
         )
-        self._cache: dict[tuple[AbiKind, str], str] = {}
+        # LRU cache: hits move to the end, the oldest entries are evicted first.
+        self._cache: OrderedDict[tuple[AbiKind, str], str] = OrderedDict()
         self._lock = threading.Lock()
 
     @property
@@ -179,6 +228,7 @@ class Demangler:
                 cache_key = (eff_abi, sym)
                 cached = self._cache.get(cache_key)
                 if cached is not None:
+                    self._cache.move_to_end(cache_key)
                     result[sym] = cached
                     continue
                 if cache_key not in seen_pending:
@@ -188,11 +238,12 @@ class Demangler:
         for eff_abi, batch in pending_by_abi.items():
             demangled_batch = self._run_batch(batch, eff_abi)
             with self._lock:
-                if len(self._cache) + len(batch) > MAX_DEMANGLE_CACHE_ENTRIES:
-                    self._cache.clear()
                 for sym, demangled in zip(batch, demangled_batch, strict=True):
                     self._cache[(eff_abi, sym)] = demangled
+                    self._cache.move_to_end((eff_abi, sym))
                     result[sym] = demangled
+                while len(self._cache) > MAX_DEMANGLE_CACHE_ENTRIES:
+                    self._cache.popitem(last=False)
 
         return result
 
@@ -206,7 +257,7 @@ class Demangler:
                 if win_out is not None:
                     return win_out
             if self._llvm_undname:
-                out = self._exec_line_tool([self._llvm_undname], batch)
+                out = self._exec_llvm_undname(batch)
                 if out is not None:
                     return out
             if self._undname:
@@ -214,17 +265,44 @@ class Demangler:
                 if out is not None:
                     return out
 
+        # Feed demanglers the ELF spelling of Mach-O `__Z` symbols.
+        tool_batch = [_strip_macho_underscore(sym) for sym in batch]
         if self._llvm_cxxfilt:
-            out = self._exec_line_tool([self._llvm_cxxfilt], batch)
+            out = self._exec_line_tool([self._llvm_cxxfilt], tool_batch)
             if out is not None:
-                return out
+                return self._restore_unchanged(out, tool_batch, batch)
 
         if abi in ("itanium", "rust", "auto") and self._cpp_filt:
-            out = self._exec_line_tool([self._cpp_filt], batch)
+            out = self._exec_line_tool([self._cpp_filt], tool_batch)
             if out is not None:
-                return out
+                return self._restore_unchanged(out, tool_batch, batch)
 
         return list(batch)
+
+    @staticmethod
+    def _restore_unchanged(out: list[str], sent: list[str], batch: list[str]) -> list[str]:
+        """Map symbols the tool could not demangle back to their original spelling."""
+        return [
+            orig if res == tool_sym else res
+            for res, tool_sym, orig in zip(out, sent, batch, strict=True)
+        ]
+
+    def _exec_llvm_undname(self, batch: list[str]) -> list[str] | None:
+        assert self._llvm_undname is not None
+        payload = ("\n".join(batch) + "\n").encode("utf-8")
+        try:
+            proc = subprocess.run(
+                [self._llvm_undname],
+                input=payload,
+                capture_output=True,
+                timeout=5.0,
+                shell=False,
+                creationflags=_creation_flags(),
+            )
+        except (OSError, subprocess.SubprocessError):
+            return None
+        # llvm-undname exits 1 if ANY symbol is invalid but still reports every symbol.
+        return _parse_undname_lines(proc.stdout.decode("utf-8", errors="replace"), batch)
 
     def _exec_line_tool(self, argv: list[str], batch: list[str]) -> list[str] | None:
         payload = ("\n".join(batch) + "\n").encode("utf-8")
