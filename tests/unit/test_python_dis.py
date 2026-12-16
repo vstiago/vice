@@ -64,7 +64,10 @@ def test_python_dis_adapter_live_nested_and_optimizations() -> None:
     assert "square:" in labels
     assert any("Accumulator" in lbl for lbl in labels)
     assert any("total" in lbl for lbl in labels)
-    assert any("LOAD_ASSERTION_ERROR" in line.text for line in res_o0.lines)
+    assert any(
+        "LOAD_ASSERTION_ERROR" in line.text or "AssertionError" in line.text
+        for line in res_o0.lines
+    )
     assert 6 in res_o0.mappings.source_to_asm
     assert 7 in res_o0.mappings.source_to_asm
 
