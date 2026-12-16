@@ -41,7 +41,7 @@ def discover_msvc_cl() -> str | None:
     vswhere = Path(r"C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe")
     if vswhere.is_file():
         try:
-            proc = subprocess.run(
+            proc = subprocess.run(  # noqa: S603 - argv list, shell=False (AGENTS.md rule 3)
                 [
                     str(vswhere),
                     "-latest",

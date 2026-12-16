@@ -546,7 +546,7 @@ def parse_gas_assembly(
     active_label_kept = False
     for entry in entries:
         if entry.kind == "label":
-            assert entry.label_name is not None
+            assert entry.label_name is not None  # noqa: S101 - mypy narrowing; labels always carry a name
             if (
                 filter_unused_labels
                 and entry.is_local_label

@@ -53,8 +53,10 @@ dependencies = []
 [project.optional-dependencies]
 dev = [
     "pytest>=8.0",
+    "pytest-cov>=5.0",
     "ruff>=0.6",
     "mypy>=1.11",
+    "pre-commit>=3.5",
 ]
 
 [project.scripts]
@@ -82,9 +84,25 @@ vice_core = ["py.typed", "data/*.json"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
-addopts = ["-ra", "--strict-markers"]
+addopts = ["-ra", "--strict-markers", "--strict-config"]
+xfail_strict = true
 markers = [
     "integration: tests requiring external compiler or editor binaries",
+]
+
+[tool.coverage.run]
+source = ["vice_core"]
+
+[tool.coverage.report]
+# Floor for an offline run (``pytest -m "not integration" --cov``, measured 83.6%).
+# CI's Linux live-toolchains job, where every adapter executes, enforces
+# ``--cov-fail-under=88`` (measured 88.4%). Raise both as coverage improves.
+fail_under = 83
+show_missing = true
+skip_covered = true
+exclude_also = [
+    "if TYPE_CHECKING:",
+    "raise NotImplementedError",
 ]
 
 [tool.ruff]
@@ -93,8 +111,15 @@ line-length = 100
 src = ["src", "tests"]
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "N", "UP", "B", "SIM", "RUF"]
+select = ["E", "F", "I", "N", "UP", "B", "SIM", "RUF", "S"]
 ignore = ["E501"]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests: pytest asserts, subprocess calls to the CLI/editors/compilers under
+# test, temp paths in fake fixtures and SQL fixtures fed to the VDBE sandbox.
+"tests/**" = ["S101", "S603", "S607", "S108", "S608"]
+# Developer scripts (demo GIF generator): asserts are invariant checks.
+"scripts/**" = ["S101", "S603", "S607"]
 
 [tool.mypy]
 python_version = "3.11"
