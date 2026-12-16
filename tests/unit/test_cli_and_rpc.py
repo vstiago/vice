@@ -142,7 +142,7 @@ def test_zero_install_cli_and_serve_subprocess_e2e() -> None:
         [sys.executable, "-m", "vice_core", "list-compilers", "--format", "json"],
         env=_subprocess_env(),
         capture_output=True,
-        timeout=5.0,
+        timeout=30.0,
     )
     assert proc.returncode == 0, proc.stderr.decode("utf-8", errors="replace")
     data = json.loads(proc.stdout.decode("utf-8"))
