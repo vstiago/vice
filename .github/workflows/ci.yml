@@ -9,15 +9,57 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  lint:
+    name: Lint & type check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install dev dependencies
+        run: python -m pip install --upgrade pip && pip install -e ".[dev]"
+
+      - name: Lint (ruff check)
+        run: ruff check src tests scripts
+
+      - name: Format check (ruff format)
+        run: ruff format --check src tests scripts
+
+      - name: Type check (mypy --strict)
+        run: mypy src
+
   python-core:
     name: Python ${{ matrix.python-version }} on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    continue-on-error: ${{ matrix.experimental }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
         python-version: ["3.11", "3.12", "3.13"]
+        experimental: [false]
+        include:
+          # Newest CPython: reported, but allowed to fail until officially supported.
+          - os: ubuntu-latest
+            python-version: "3.14"
+            experimental: true
+          - os: windows-latest
+            python-version: "3.14"
+            experimental: true
 
     steps:
       - uses: actions/checkout@v7
@@ -26,31 +68,38 @@ jobs:
         uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
-
-      - name: Install OpenJDK on Ubuntu (live Java bytecode tests)
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y default-jdk-headless
+          cache: pip
+          cache-dependency-path: pyproject.toml
+          allow-prereleases: true
 
       - name: Install dev dependencies
         run: python -m pip install --upgrade pip && pip install -e ".[dev]"
 
-      - name: Lint (ruff check)
-        run: ruff check src tests
-
-      - name: Format check (ruff format)
-        run: ruff format --check src tests
-
-      - name: Type check (mypy --strict)
-        run: mypy src
-
+      # Live tests run here too whenever the runner image ships the tool (e.g.
+      # LLVM on windows-latest, Apple clang on macos-latest); the
+      # live-toolchains job below makes them mandatory.
       - name: Unit tests (pytest)
         run: pytest -v tests/unit
 
-  editor-headless:
-    name: Headless Vim & Neovim Integration (ubuntu-latest)
-    runs-on: ubuntu-latest
+  live-toolchains:
+    name: Live toolchains (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            # Missing tools FAIL instead of skipping (see tests/conftest.py).
+            require: "gcc,clang,clang++,llvm-objdump,llvm-mca,llvm-cxxfilt,rustc,go,zig,javac,javap"
+            pytest-args: "--cov=vice_core --cov-report=term --cov-fail-under=88"
+          - os: windows-latest
+            require: "cl,clang,clang++,llvm-objdump"
+            pytest-args: ""
+          - os: macos-latest
+            # Apple clang (Mach-O, arm64).
+            require: "clang,clang++"
+            pytest-args: ""
 
     steps:
       - uses: actions/checkout@v7
@@ -59,21 +108,110 @@ jobs:
         uses: actions/setup-python@v7
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
 
-      - name: Install Vim, Neovim, GCC & Clang
+      - name: Install clang/LLVM, GCC & OpenJDK (Linux)
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y vim neovim gcc g++ clang llvm
+          sudo apt-get install -y gcc g++ clang llvm default-jdk-headless
+
+      - name: Set up Rust (Linux)
+        if: runner.os == 'Linux'
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Set up Go (Linux)
+        if: runner.os == 'Linux'
+        uses: actions/setup-go@v7
+        with:
+          go-version: stable
+          cache: false
+
+      - name: Set up Zig (Linux)
+        if: runner.os == 'Linux'
+        uses: mlugg/setup-zig@v2
+
+      - name: Set up MSVC developer command prompt (Windows)
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Install dev dependencies
+        run: python -m pip install --upgrade pip && pip install -e ".[dev]"
+
+      - name: Toolchain versions
+        shell: bash
+        run: |
+          for t in gcc clang llvm-objdump llvm-mca rustc go zig javac; do
+            command -v "$t" >/dev/null 2>&1 && echo "$t: $("$t" --version 2>&1 | head -n 1)"
+          done
+          command -v cl >/dev/null 2>&1 && cl 2>&1 | head -n 1
+          true
+
+      - name: Unit + live adapter tests
+        env:
+          VICE_REQUIRE_TOOLS: ${{ matrix.require }}
+        run: pytest -v -rs tests/unit ${{ matrix.pytest-args }}
+
+  editor-headless:
+    name: ${{ matrix.cell.editor }} ${{ matrix.cell.version }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    # Nightly builds are allowed to fail. Any other entry here is a known gap
+    # tracked in an issue (see CONTRIBUTING.md "CI matrix").
+    continue-on-error: ${{ matrix.cell.version == 'nightly' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        cell:
+          - { editor: vim, version: v8.2.5171 }
+          - { editor: vim, version: v9.0.2189 }
+          - { editor: vim, version: stable }
+          - { editor: nvim, version: v0.10.4 }
+          - { editor: nvim, version: stable }
+          - { editor: nvim, version: nightly }
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install clang (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang llvm
+
+      - name: Set up ${{ matrix.cell.editor }} ${{ matrix.cell.version }}
+        id: editor
+        uses: rhysd/action-setup-vim@v1
+        with:
+          neovim: ${{ matrix.cell.editor == 'nvim' }}
+          version: ${{ matrix.cell.version }}
 
       - name: Install pytest
         run: python -m pip install --upgrade pip && pip install pytest
 
-      - name: Run headless Vim & Neovim integration tests
-        run: pytest -v tests/editor
+      - name: Editor version
+        shell: bash
+        run: '"${{ steps.editor.outputs.executable }}" --version | head -n 3'
 
-  toolchain-availability:
-    name: Toolchain & Editor Availability (${{ matrix.os }})
+      - name: Run headless editor integration tests
+        env:
+          VICE_TEST_EDITOR: ${{ matrix.cell.editor }}
+          VICE_TEST_EDITOR_EXE: ${{ steps.editor.outputs.executable }}
+        run: pytest -v -rs tests/editor
+
+  package-build:
+    name: Build & Verify Wheel/Sdist (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -82,42 +220,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Install Vim, Neovim, GCC, Clang & OpenJDK (Ubuntu)
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y vim neovim gcc g++ clang llvm default-jdk-headless
-
-      - name: Check available editors & compilers (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          vim --version | head -n 1
-          nvim --version | head -n 1
-          gcc --version | head -n 1
-          clang --version | head -n 1
-          llvm-cxxfilt --version | head -n 1
-          llvm-mca --version | head -n 1
-          javac -version
-          javap -version
-
-      - name: Check available compilers (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          clang --version | Select-Object -First 2
-          llvm-cxxfilt --version | Select-Object -First 1
-
-  package-build:
-    name: Build & Verify Wheel/Sdist (ubuntu-latest)
-    runs-on: ubuntu-latest
-
-    steps:
-      - uses: actions/checkout@v7
-
       - name: Set up Python 3.12
         uses: actions/setup-python@v7
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
 
       - name: Build sdist and wheel
         run: |
@@ -125,14 +233,18 @@ jobs:
           python -m build
 
       - name: Smoke-test installed wheel in fresh venv (zero third-party deps)
+        shell: bash
         run: |
-          python -m venv /tmp/vice-wheel-test
-          /tmp/vice-wheel-test/bin/pip install --no-deps dist/*.whl
-          /tmp/vice-wheel-test/bin/vice --version
-          /tmp/vice-wheel-test/bin/vice --help
-          /tmp/vice-wheel-test/bin/vice list-compilers
-          /tmp/vice-wheel-test/bin/vice explain imul --format json
-          /tmp/vice-wheel-test/bin/vice compile tests/fixtures/python/math_py.py --compiler auto --format json | head -c 200
-          /tmp/vice-wheel-test/bin/vice compile tests/fixtures/sql/orders.sql --compiler auto --format json | head -c 200
-          /tmp/vice-wheel-test/bin/vice diff tests/fixtures/python/math_py.py tests/fixtures/python/math_py.py --fail-on-regression 0 --format markdown
-          printf '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}\n' | /tmp/vice-wheel-test/bin/vice mcp | grep -q compare_implementations
+          python -m venv .wheel-venv
+          if [ "$RUNNER_OS" = "Windows" ]; then BIN=.wheel-venv/Scripts; EXE=.exe; else BIN=.wheel-venv/bin; EXE=; fi
+          VICE="$BIN/vice$EXE"
+          "$BIN/pip$EXE" install --no-deps dist/*.whl
+          "$VICE" --version
+          "$VICE" --help > /dev/null
+          "$VICE" list-compilers
+          "$VICE" explain imul --format json > out.json && head -c 200 out.json && echo
+          "$VICE" compile tests/fixtures/python/math_py.py --compiler auto --format json > out.json && head -c 200 out.json && echo
+          "$VICE" compile tests/fixtures/sql/orders.sql --compiler auto --format json > out.json && head -c 200 out.json && echo
+          "$VICE" diff tests/fixtures/python/math_py.py tests/fixtures/python/math_py.py --fail-on-regression 0 --format markdown
+          printf '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}\n' | "$VICE" mcp > mcp.json
+          grep -q compare_implementations mcp.json
