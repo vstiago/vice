@@ -48,6 +48,8 @@ class CustomCompilerConfig:
     parser: ParserPreset = "gas"
     temp_suffix: str = ".c"
     target: str = ""
+    #: Opt-in allowlist for flags from untrusted callers (MCP). ``None`` = reject all.
+    mcp_allowed_args: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -255,6 +257,15 @@ def load_user_compilers(config_path: Path | None = None) -> list[CustomCompilerC
         if not isinstance(target, str):
             raise ValueError(f"[compilers.{comp_id}].target must be a string")
 
+        mcp_allowed_raw = entry.get("mcp_allowed_args")
+        if mcp_allowed_raw is not None and (
+            not isinstance(mcp_allowed_raw, list)
+            or not all(isinstance(a, str) and a.strip("*") for a in mcp_allowed_raw)
+        ):
+            raise ValueError(
+                f"[compilers.{comp_id}].mcp_allowed_args must be a list of non-empty strings"
+            )
+
         out.append(
             CustomCompilerConfig(
                 id=str(comp_id),
@@ -267,6 +278,7 @@ def load_user_compilers(config_path: Path | None = None) -> list[CustomCompilerC
                 parser=cast(ParserPreset, parser),
                 temp_suffix=temp_suffix,
                 target=target,
+                mcp_allowed_args=(tuple(mcp_allowed_raw) if mcp_allowed_raw is not None else None),
             )
         )
     return out
