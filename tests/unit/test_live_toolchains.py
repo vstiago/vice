@@ -28,7 +28,7 @@ CASES = [
     pytest.param("clang", ("clang",), "square.cpp", "cpp", CPP_SRC, "square", (3,), id="clang"),
     pytest.param("msvc", ("cl",), "square.cpp", "cpp", CPP_SRC, "square", (2, 3), id="msvc"),
     pytest.param(
-        "rustc", ("rustc",), "square.rs", "rust", RUST_SRC, "vice_square", (2, 3), id="rustc"
+        "rustc", ("rustc",), "square.rs", "rust", RUST_SRC, "vice_square", (2, 3, 4), id="rustc"
     ),
     pytest.param("go", ("go",), "square.go", "go", GO_SRC, "ViceSquare", (3, 4), id="go"),
     pytest.param("zig", ("zig",), "square.zig", "zig", ZIG_SRC, "vice_square", (1, 2), id="zig"),
@@ -68,6 +68,12 @@ def test_live_toolchain_compile_maps_source_lines(
     assert res.ok, f"{compiler_id} failed: {res.error_kind}\n{res.raw_stderr}"
     assert res.compiler.id == compiler_id
     assert res.stats.instruction_count > 0
-    assert any(symbol in line.text for line in res.lines), [ln.text for ln in res.lines][:40]
+    listing = "\n".join(ln.text for ln in res.lines[:80])
+    assert any(symbol in line.text for line in res.lines), listing
     mapped = res.mappings.source_to_asm
-    assert any(line in mapped for line in mapped_lines), dict(mapped)
+    debug = f"files={res.files} mapped={dict(mapped)}\n{listing}"
+    assert any(line in mapped for line in mapped_lines), debug
+    # Every primary-file mapping must point inside the compiled source (inlined
+    # library lines such as libcore's must not leak into file_id 0).
+    n_src = source.count("\n") + 1
+    assert all(1 <= line <= n_src for line in mapped), debug

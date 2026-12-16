@@ -194,6 +194,8 @@ jobs:
         with:
           neovim: ${{ matrix.cell.editor == 'nvim' }}
           version: ${{ matrix.cell.version }}
+          # Vim 8.2 predates C23 (K&R ``strtol()`` in xxd.c); newer GCC defaults to it.
+          configure-args: ${{ matrix.cell.version == 'v8.2.5171' && '--with-features=huge --enable-fail-if-missing --disable-nls CFLAGS=-std=gnu17' || '' }}
 
       - name: Install pytest
         run: python -m pip install --upgrade pip && pip install pytest
