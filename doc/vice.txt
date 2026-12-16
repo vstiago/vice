@@ -182,7 +182,19 @@ Vim users set global variables; Neovim users may call
         Debounce delay (milliseconds) before live recompilation after edits.
 
 `g:vice_timeout_ms`        (default: `10000`)
-        Per-compile timeout in milliseconds.
+        Per-compile timeout in milliseconds. The editor also enforces a
+        client-side deadline of `g:vice_timeout_ms + 2000` ms per request; a
+        request that misses it fails with error `-32002`, and the worker is
+        restarted after 3 consecutive timeouts.
+
+`g:vice_rpc_timeout_ms`    (default: `0`)
+        Override the client-side per-request deadline (milliseconds). `0`
+        derives it from `g:vice_timeout_ms` as described above.
+
+`g:vice_bootstrap_retry_s` (default: `30`)
+        After engine discovery fails (e.g. a broken `g:vice_python_cmd`), vice
+        waits this many seconds before probing again and reports the error
+        once per window. Changing `g:vice_python_cmd` retries immediately.
 
 `g:vice_highlights_enabled` (default: `1`)
         Enable color-coded source-to-assembly line highlighting by default.
