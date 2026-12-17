@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import shutil
-import subprocess
-import sys
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -14,37 +12,12 @@ from vice_core.demangle import Demangler
 from vice_core.flag_policy import RUSTC_POLICY, FlagPolicy
 from vice_core.parsers.diagnostics import parse_diagnostics as parse_stderr_diagnostics
 from vice_core.parsers.gas import ParsedAssembly, parse_gas_assembly
+from vice_core.process_utils import probe_rustc_cached
 from vice_core.schema import CommandSpec, CompileRequest, CompilerInfo, Diagnostic
 
 
-def _creation_flags() -> int:
-    if sys.platform == "win32":
-        return int(getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000))
-    return 0
-
-
 def _probe_rustc(executable: str) -> tuple[str, str]:
-    try:
-        proc = subprocess.run(  # noqa: S603 - argv list, shell=False (AGENTS.md rule 3)
-            [executable, "--version", "--verbose"],
-            capture_output=True,
-            timeout=10.0,
-            shell=False,
-            creationflags=_creation_flags(),
-        )
-    except (OSError, subprocess.SubprocessError):
-        return "", ""
-    if proc.returncode != 0:
-        return "", ""
-    lines = proc.stdout.decode("utf-8", errors="replace").splitlines()
-    version = lines[0].strip() if lines else ""
-    target = ""
-    for line in lines[1:]:
-        stripped = line.strip()
-        if stripped.lower().startswith("host:"):
-            target = stripped.split(":", 1)[1].strip()
-            break
-    return version, target
+    return probe_rustc_cached(executable)
 
 
 class RustcAdapter:
@@ -64,7 +37,6 @@ class RustcAdapter:
         self._target_override = target_override
         self._version_override = version_override
         self._demangler = demangler
-        self._probe_cache: dict[str, tuple[str, str]] = {}
 
     @property
     def id(self) -> str:
@@ -86,12 +58,7 @@ class RustcAdapter:
     def _get_version_and_target(self, executable: str) -> tuple[str, str]:
         if self._version_override is not None or self._target_override is not None:
             return (self._version_override or "", self._target_override or "")
-        cached = self._probe_cache.get(executable)
-        if cached is not None:
-            return cached
-        probed = _probe_rustc(executable)
-        self._probe_cache[executable] = probed
-        return probed
+        return _probe_rustc(executable)
 
     def detect(self) -> CompilerDescriptor:
         resolved = self._executable_override or shutil.which("rustc")

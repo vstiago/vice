@@ -32,6 +32,7 @@ class RunResult:
     stdout: str
     stderr: str
     raw_bytes: int
+    total_bytes: int = 0
     truncated: bool = False
     timed_out: bool = False
     not_found: bool = False
@@ -57,11 +58,13 @@ class _Capture:
         self.lock = threading.Lock()
         self.chunks: list[bytes] = []
         self.total = 0
+        self.seen_bytes = 0
         self.truncated = False
 
     def add(self, chunk: bytes) -> bool:
         """Store ``chunk`` (capped); return True once the cap was exceeded."""
         with self.lock:
+            self.seen_bytes += len(chunk)
             remaining = self.max_bytes - self.total
             if len(chunk) <= remaining:
                 self.chunks.append(chunk)
@@ -73,9 +76,9 @@ class _Capture:
             self.truncated = True
             return True
 
-    def snapshot(self) -> tuple[bytes, bool]:
+    def snapshot(self) -> tuple[bytes, int, bool]:
         with self.lock:
-            return b"".join(self.chunks), self.truncated
+            return b"".join(self.chunks), self.seen_bytes, self.truncated
 
 
 def _read_stream_capped(
@@ -128,12 +131,18 @@ def run_command_spec(
         max_stderr_bytes if max_stderr_bytes is not None else min(max_output_bytes, 1024 * 1024)
     )
 
-    with tempfile.TemporaryDirectory(prefix="vice_", ignore_cleanup_errors=True) as tmp_dir_str:
-        tmp_dir = Path(tmp_dir_str)
+    with contextlib.ExitStack() as stack:
         argv = list(spec.argv)
         output_file: Path | None = None
+        tmp_dir: Path | None = None
 
-        if spec.input_mode == "file":
+        if spec.input_mode == "file" or spec.output_mode == "file":
+            tmp_dir_str = stack.enter_context(
+                tempfile.TemporaryDirectory(prefix="vice_", ignore_cleanup_errors=True)
+            )
+            tmp_dir = Path(tmp_dir_str)
+
+        if spec.input_mode == "file" and tmp_dir is not None:
             suffix = (
                 spec.temp_suffix if spec.temp_suffix.startswith(".") else f".{spec.temp_suffix}"
             )
@@ -142,7 +151,7 @@ def run_command_spec(
             input_path.write_text(source_text, encoding="utf-8", newline="\n")
             argv = [arg.replace(spec.input_placeholder, str(input_path)) for arg in argv]
 
-        if spec.output_mode == "file":
+        if spec.output_mode == "file" and tmp_dir is not None:
             output_file = tmp_dir / "output.s"
             argv = [arg.replace(spec.output_placeholder, str(output_file)) for arg in argv]
 
@@ -300,14 +309,15 @@ def _supervise(
             with contextlib.suppress(OSError):
                 pipe.close()
 
-    raw_stdout, stdout_truncated = stdout_cap.snapshot()
-    raw_err, stderr_truncated = stderr_capture.snapshot()
+    raw_stdout, seen_stdout, stdout_truncated = stdout_cap.snapshot()
+    raw_err, _seen_err, stderr_truncated = stderr_capture.snapshot()
     truncated = (
         stdout_truncated
         or overflowed.is_set()
         or (max_stderr_bytes is not None and stderr_truncated)
     )
     if spec.output_mode == "file" and output_file is not None and output_file.is_file():
+        total_out = output_file.stat().st_size
         with output_file.open("rb") as fh:
             raw_out = fh.read(max_output_bytes + 1)
         if len(raw_out) > max_output_bytes:
@@ -315,6 +325,7 @@ def _supervise(
             truncated = True
     else:
         raw_out = raw_stdout
+        total_out = seen_stdout
 
     elapsed_ms = int((time.monotonic() - start) * 1000)
 
@@ -323,6 +334,7 @@ def _supervise(
         stdout=raw_out.decode("utf-8", errors="replace").replace("\r\n", "\n"),
         stderr=raw_err.decode("utf-8", errors="replace").replace("\r\n", "\n"),
         raw_bytes=len(raw_out),
+        total_bytes=total_out,
         truncated=truncated,
         timed_out=timed_out,
         not_found=False,
