@@ -463,7 +463,31 @@ def parse_gas_assembly(
             )
         )
 
-    # Second pass: filter unused local labels and orphan data directives.
+    filtered = _filter_gas_entries(
+        entries,
+        referenced_labels,
+        filter_unused_labels=filter_unused_labels,
+        filter_directives=filter_directives,
+    )
+    return _finalize_gas_entries(
+        filtered,
+        raw_files,
+        source_path=source_path,
+        demangle=demangle,
+        abi=abi,
+        demangler=demangler,
+        max_lines=max_lines,
+    )
+
+
+def _filter_gas_entries(
+    entries: list[_RawEntry],
+    referenced_labels: set[str],
+    *,
+    filter_unused_labels: bool,
+    filter_directives: bool,
+) -> list[_RawEntry]:
+    """Drop unreferenced local labels and orphan data directives."""
     filtered: list[_RawEntry] = []
     active_label_kept = False
     for entry in entries:
@@ -492,8 +516,20 @@ def parse_gas_assembly(
             continue
 
         filtered.append(entry)
+    return filtered
 
-    # Batch demangle all mangled label names in ONE subprocess call.
+
+def _finalize_gas_entries(
+    filtered: list[_RawEntry],
+    raw_files: dict[int, str],
+    *,
+    source_path: str | None,
+    demangle: bool,
+    abi: AbiKind,
+    demangler: Demangler | None,
+    max_lines: int,
+) -> ParsedAssembly:
+    """Batch-demangle labels, normalize file IDs, and build :class:`ParsedAssembly`."""
     demangled_map: dict[str, str] = {}
     if demangle:
         mangled_names = [
@@ -507,7 +543,6 @@ def parse_gas_assembly(
             svc = demangler if demangler is not None else get_default_demangler()
             demangled_map = svc.demangle_many(mangled_names, abi=abi)
 
-    # Build deduplicated file table (primary file at index 0).
     files, raw_to_file_id = _build_file_table(raw_files, source_path)
 
     truncated = False

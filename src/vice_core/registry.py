@@ -7,7 +7,7 @@ import json
 import subprocess
 import threading
 import tomllib
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -234,191 +234,126 @@ class CompilerRegistry:
         return None
 
 
-def compile_source(
+def _load_project_context(
     req: CompileRequest,
-    *,
-    registry: CompilerRegistry | None = None,
-    trust_store: WorkspaceTrustStore | None = None,
-    cancel_event: threading.Event | None = None,
-    on_process_start: Callable[[subprocess.Popen[bytes]], None] | None = None,
-    validate_extra_args: Callable[[tuple[str, ...], FlagPolicy | None], None] | None = None,
-) -> CompilationResult:
-    """Execute an end-to-end compilation and return a validated Schema v1 result.
-
-    ``validate_extra_args`` lets untrusted front-ends (MCP) check ``req.extra_args``
-    against the flag allowlist of the adapter that will actually run (after
-    ``auto`` / project ``default_compiler`` resolution). It must raise to reject.
-    """
-    reg = registry or CompilerRegistry()
-    store = trust_store or WorkspaceTrustStore()
-
+    store: WorkspaceTrustStore,
+) -> tuple[str, list[str], str | None, Path | None, list[Diagnostic], CompilationResult | None]:
+    """Load trusted `.vice.toml` and `compile_commands.json` context for ``req``."""
     project_args: list[str] = []
     cwd_override: str | None = None
     trusted_root: Path | None = None
-    untrusted_notices: list[Diagnostic] = []
+    notices: list[Diagnostic] = []
     compiler_id = req.compiler_id
 
-    if req.source_path:
-        src_path = Path(req.source_path)
-        try:
-            proj_cfg, untrusted_vice_toml = load_project_config(src_path, trust_store=store)
-        except SecurityBoundaryError as exc:
-            return CompilationResult.failure(
-                compiler=CompilerInfo(id=compiler_id, executable=""),
-                error_kind="internal_error",
-                exit_code=1,
-                raw_stderr=str(exc),
-                diagnostics=(
-                    Diagnostic(
-                        file=str(src_path),
-                        line=None,
-                        col=None,
-                        severity="error",
-                        message=str(exc),
-                    ),
-                ),
-                request_id=req.request_id,
-                buffer_tick=req.buffer_tick,
-            )
-        except (OSError, tomllib.TOMLDecodeError, ValueError) as exc:
-            proj_cfg = None
-            untrusted_vice_toml = None
-            untrusted_notices.append(
-                Diagnostic(
-                    file=str(src_path),
-                    line=None,
-                    col=None,
-                    severity="warning",
-                    message=f"Malformed .vice.toml ignored: {exc}",
-                )
-            )
+    if not req.source_path:
+        return compiler_id, project_args, cwd_override, trusted_root, notices, None
 
-        if untrusted_vice_toml is not None:
-            untrusted_notices.append(
-                Diagnostic(
-                    file=str(untrusted_vice_toml),
-                    line=None,
-                    col=None,
-                    severity="note",
-                    message=(
-                        f"Untrusted project config ignored: {untrusted_vice_toml}. "
-                        "Run :ViceTrust to allow project flags."
-                    ),
-                )
-            )
-        elif proj_cfg is not None:
-            project_args.extend(proj_cfg.flags)
-            if proj_cfg.source_file is not None:
-                trusted_root = proj_cfg.source_file.parent
-            if compiler_id == "auto" and proj_cfg.default_compiler:
-                compiler_id = proj_cfg.default_compiler
-
-        try:
-            db_match, untrusted_db = lookup_compile_flags(src_path, trust_store=store)
-        except CompileDbTooLargeError as exc:
-            db_match = None
-            untrusted_db = None
-            untrusted_notices.append(
-                Diagnostic(
-                    file=str(exc.db_path),
-                    line=None,
-                    col=None,
-                    severity="warning",
-                    message=f"Oversized compile_commands.json ignored: {exc}",
-                )
-            )
-        except (OSError, json.JSONDecodeError, ValueError) as exc:
-            db_match = None
-            untrusted_db = None
-            untrusted_notices.append(
-                Diagnostic(
-                    file=str(src_path),
-                    line=None,
-                    col=None,
-                    severity="warning",
-                    message=f"Malformed compile_commands.json ignored: {exc}",
-                )
-            )
-        if untrusted_db is not None:
-            untrusted_notices.append(
-                Diagnostic(
-                    file=str(untrusted_db),
-                    line=None,
-                    col=None,
-                    severity="note",
-                    message=(
-                        f"Untrusted compile_commands.json ignored: {untrusted_db}. "
-                        "Run :ViceTrust to allow project compile flags."
-                    ),
-                )
-            )
-        elif db_match is not None:
-            project_args.extend(db_match.args)
-            cwd_override = db_match.directory
-
-    adapter = reg.resolve(compiler_id, filetype=req.filetype, source_path=req.source_path)
-    if adapter is None:
-        return CompilationResult.failure(
-            compiler=CompilerInfo(id=compiler_id, executable=""),
-            error_kind="compiler_not_found",
-            exit_code=127,
-            raw_stderr=f"Compiler not found or unavailable: {compiler_id!r}",
-            diagnostics=tuple(untrusted_notices),
-            request_id=req.request_id,
-            buffer_tick=req.buffer_tick,
-        )
-
-    if validate_extra_args is not None:
-        validate_extra_args(req.extra_args, adapter_flag_policy(adapter))
-
-    build_kwargs: dict[str, Any] = {"project_args": project_args, "cwd_override": cwd_override}
-    if "trusted_root" in inspect.signature(adapter.build_command).parameters:
-        build_kwargs["trusted_root"] = trusted_root
+    src_path = Path(req.source_path)
     try:
-        spec = adapter.build_command(req, **build_kwargs)
+        proj_cfg, untrusted_vice_toml = load_project_config(src_path, trust_store=store)
     except SecurityBoundaryError as exc:
-        return CompilationResult.failure(
-            compiler=CompilerInfo(id=adapter.id, executable=""),
+        failure = CompilationResult.failure(
+            compiler=CompilerInfo(id=compiler_id, executable=""),
             error_kind="internal_error",
             exit_code=1,
             raw_stderr=str(exc),
             diagnostics=(
-                *untrusted_notices,
                 Diagnostic(
-                    file=str(req.source_path or ""),
-                    line=None,
-                    col=None,
-                    severity="error",
-                    message=str(exc),
+                    file=str(src_path), line=None, col=None, severity="error", message=str(exc)
                 ),
             ),
             request_id=req.request_id,
             buffer_tick=req.buffer_tick,
         )
-    notices_fn = getattr(adapter, "project_notices", None)
-    if callable(notices_fn):
-        untrusted_notices.extend(notices_fn(req, trusted_root=trusted_root))
-    comp_info = adapter.compiler_info(spec)
-
-    custom_exec = getattr(adapter, "execute", None)
-    if callable(custom_exec):
-        exec_kwargs: dict[str, object] = {
-            "cancel_event": cancel_event,
-            "on_process_start": on_process_start,
-        }
-        if "project_args" in inspect.signature(custom_exec).parameters:
-            exec_kwargs["project_args"] = project_args
-        run_res = custom_exec(req, spec, **exec_kwargs)
-    else:
-        run_res = run_command_spec(
-            spec,
-            req.source_text,
-            timeout_ms=req.timeout_ms,
-            max_output_bytes=req.max_output_bytes,
-            cancel_event=cancel_event,
-            on_process_start=on_process_start,
+        return compiler_id, project_args, cwd_override, trusted_root, notices, failure
+    except (OSError, tomllib.TOMLDecodeError, ValueError) as exc:
+        proj_cfg = None
+        untrusted_vice_toml = None
+        notices.append(
+            Diagnostic(
+                file=str(src_path),
+                line=None,
+                col=None,
+                severity="warning",
+                message=f"Malformed .vice.toml ignored: {exc}",
+            )
         )
 
+    if untrusted_vice_toml is not None:
+        notices.append(
+            Diagnostic(
+                file=str(untrusted_vice_toml),
+                line=None,
+                col=None,
+                severity="note",
+                message=(
+                    f"Untrusted project config ignored: {untrusted_vice_toml}. "
+                    "Run :ViceTrust to allow project flags."
+                ),
+            )
+        )
+    elif proj_cfg is not None:
+        project_args.extend(proj_cfg.flags)
+        if proj_cfg.source_file is not None:
+            trusted_root = proj_cfg.source_file.parent
+        if compiler_id == "auto" and proj_cfg.default_compiler:
+            compiler_id = proj_cfg.default_compiler
+
+    try:
+        db_match, untrusted_db = lookup_compile_flags(src_path, trust_store=store)
+    except CompileDbTooLargeError as exc:
+        db_match = None
+        untrusted_db = None
+        notices.append(
+            Diagnostic(
+                file=str(exc.db_path),
+                line=None,
+                col=None,
+                severity="warning",
+                message=f"Oversized compile_commands.json ignored: {exc}",
+            )
+        )
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
+        db_match = None
+        untrusted_db = None
+        notices.append(
+            Diagnostic(
+                file=str(src_path),
+                line=None,
+                col=None,
+                severity="warning",
+                message=f"Malformed compile_commands.json ignored: {exc}",
+            )
+        )
+
+    if untrusted_db is not None:
+        notices.append(
+            Diagnostic(
+                file=str(untrusted_db),
+                line=None,
+                col=None,
+                severity="note",
+                message=(
+                    f"Untrusted compile_commands.json ignored: {untrusted_db}. "
+                    "Run :ViceTrust to allow project compile flags."
+                ),
+            )
+        )
+    elif db_match is not None:
+        project_args.extend(db_match.args)
+        cwd_override = db_match.directory
+
+    return compiler_id, project_args, cwd_override, trusted_root, notices, None
+
+
+def _result_from_run(
+    adapter: CompilerAdapter,
+    req: CompileRequest,
+    comp_info: CompilerInfo,
+    run_res: Any,
+    untrusted_notices: Sequence[Diagnostic],
+) -> CompilationResult:
+    """Convert a subprocess :class:`RunResult` into a validated :class:`CompilationResult`."""
     parsed_diags = adapter.parse_diagnostics(run_res.stderr, req)
     all_diags = (*untrusted_notices, *parsed_diags)
 
@@ -490,3 +425,93 @@ def compile_source(
             raw_bytes=run_res.raw_bytes,
         ),
     )
+
+
+def compile_source(
+    req: CompileRequest,
+    *,
+    registry: CompilerRegistry | None = None,
+    trust_store: WorkspaceTrustStore | None = None,
+    cancel_event: threading.Event | None = None,
+    on_process_start: Callable[[subprocess.Popen[bytes]], None] | None = None,
+    validate_extra_args: Callable[[tuple[str, ...], FlagPolicy | None], None] | None = None,
+) -> CompilationResult:
+    """Execute an end-to-end compilation and return a validated Schema v1 result.
+
+    ``validate_extra_args`` lets untrusted front-ends (MCP) check ``req.extra_args``
+    against the flag allowlist of the adapter that will actually run (after
+    ``auto`` / project ``default_compiler`` resolution). It must raise to reject.
+    """
+    reg = registry or CompilerRegistry()
+    store = trust_store or WorkspaceTrustStore()
+
+    compiler_id, project_args, cwd_override, trusted_root, untrusted_notices, early_failure = (
+        _load_project_context(req, store)
+    )
+    if early_failure is not None:
+        return early_failure
+
+    adapter = reg.resolve(compiler_id, filetype=req.filetype, source_path=req.source_path)
+    if adapter is None:
+        return CompilationResult.failure(
+            compiler=CompilerInfo(id=compiler_id, executable=""),
+            error_kind="compiler_not_found",
+            exit_code=127,
+            raw_stderr=f"Compiler not found or unavailable: {compiler_id!r}",
+            diagnostics=tuple(untrusted_notices),
+            request_id=req.request_id,
+            buffer_tick=req.buffer_tick,
+        )
+
+    if validate_extra_args is not None:
+        validate_extra_args(req.extra_args, adapter_flag_policy(adapter))
+
+    build_kwargs: dict[str, Any] = {"project_args": project_args, "cwd_override": cwd_override}
+    if "trusted_root" in inspect.signature(adapter.build_command).parameters:
+        build_kwargs["trusted_root"] = trusted_root
+    try:
+        spec = adapter.build_command(req, **build_kwargs)
+    except SecurityBoundaryError as exc:
+        return CompilationResult.failure(
+            compiler=CompilerInfo(id=adapter.id, executable=""),
+            error_kind="internal_error",
+            exit_code=1,
+            raw_stderr=str(exc),
+            diagnostics=(
+                *untrusted_notices,
+                Diagnostic(
+                    file=str(req.source_path or ""),
+                    line=None,
+                    col=None,
+                    severity="error",
+                    message=str(exc),
+                ),
+            ),
+            request_id=req.request_id,
+            buffer_tick=req.buffer_tick,
+        )
+    notices_fn = getattr(adapter, "project_notices", None)
+    if callable(notices_fn):
+        untrusted_notices.extend(notices_fn(req, trusted_root=trusted_root))
+    comp_info = adapter.compiler_info(spec)
+
+    custom_exec = getattr(adapter, "execute", None)
+    if callable(custom_exec):
+        exec_kwargs: dict[str, object] = {
+            "cancel_event": cancel_event,
+            "on_process_start": on_process_start,
+        }
+        if "project_args" in inspect.signature(custom_exec).parameters:
+            exec_kwargs["project_args"] = project_args
+        run_res = custom_exec(req, spec, **exec_kwargs)
+    else:
+        run_res = run_command_spec(
+            spec,
+            req.source_text,
+            timeout_ms=req.timeout_ms,
+            max_output_bytes=req.max_output_bytes,
+            cancel_event=cancel_event,
+            on_process_start=on_process_start,
+        )
+
+    return _result_from_run(adapter, req, comp_info, run_res, untrusted_notices)
