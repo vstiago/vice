@@ -1,0 +1,828 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>vice — Local Compiler Explorer for Vim &amp; Neovim</title>
+  <meta name="description" content="Fast, local-first live Compiler Explorer for Vim (8.2+/9+) and Neovim (0.10+) on Linux, Windows &amp; macOS. Zero web APIs, zero third-party Python dependencies.">
+  <meta property="og:title" content="vice — Local Compiler Explorer for Vim &amp; Neovim">
+  <meta property="og:description" content="Inspect live demangled assembly, LLVM IR, LLVM-MCA, WebAssembly, Python/JVM/SQLite bytecode, and optimization passes directly in Vim and Neovim.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://vstiago.github.io/vice/">
+  <meta property="og:image" content="https://vstiago.github.io/vice/assets/demo-live-sync.gif">
+  <style>
+    :root {
+      --bg: #13141c;
+      --bg-elev: #1a1b26;
+      --bg-card: #1f2335;
+      --bg-code: #16161e;
+      --border: #292e42;
+      --border-hi: #3b4261;
+      --fg: #c0caf5;
+      --fg-bright: #e6ecff;
+      --fg-muted: #8b95bf;
+      --blue: #7aa2f7;
+      --cyan: #7dcfff;
+      --purple: #bb9af7;
+      --green: #9ece6a;
+      --amber: #e0af68;
+      --red: #f7768e;
+      --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      --font-mono: ui-monospace, "JetBrains Mono", "Cascadia Code", "Fira Code", Menlo, Consolas, monospace;
+      --radius: 12px;
+      --max-w: 1120px;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background:
+        radial-gradient(900px 500px at 15% -10%, rgba(122, 162, 247, 0.14), transparent 60%),
+        radial-gradient(800px 450px at 85% 0%, rgba(187, 154, 247, 0.12), transparent 60%),
+        var(--bg);
+      color: var(--fg);
+      font-family: var(--font-sans);
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a { color: var(--blue); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    code {
+      font-family: var(--font-mono);
+      font-size: 0.9em;
+      background: rgba(122, 162, 247, 0.1);
+      color: var(--cyan);
+      padding: 0.15em 0.4em;
+      border-radius: 5px;
+    }
+
+    .container {
+      width: 100%;
+      max-width: var(--max-w);
+      margin: 0 auto;
+      padding: 0 24px;
+    }
+
+    /* Nav */
+    header.nav {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: rgba(19, 20, 28, 0.85);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
+    }
+    .nav-inner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 62px;
+      gap: 16px;
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-family: var(--font-mono);
+      font-weight: 700;
+      font-size: 1.15rem;
+      color: var(--fg-bright);
+    }
+    .brand:hover { text-decoration: none; }
+    .brand-mark {
+      display: inline-grid;
+      place-items: center;
+      width: 28px;
+      height: 28px;
+      border-radius: 7px;
+      background: linear-gradient(135deg, var(--blue), var(--purple));
+      color: #13141c;
+      font-weight: 800;
+      font-size: 0.9rem;
+    }
+    .version-pill {
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      font-weight: 600;
+      color: var(--green);
+      background: rgba(158, 206, 106, 0.12);
+      border: 1px solid rgba(158, 206, 106, 0.35);
+      padding: 2px 8px;
+      border-radius: 999px;
+    }
+    nav.links {
+      display: flex;
+      align-items: center;
+      gap: 22px;
+      font-size: 0.92rem;
+    }
+    nav.links a { color: var(--fg-muted); }
+    nav.links a:hover { color: var(--fg-bright); text-decoration: none; }
+
+    /* Hero */
+    .hero {
+      padding: 72px 0 48px;
+      text-align: center;
+    }
+    .hero-eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-family: var(--font-mono);
+      font-size: 0.82rem;
+      color: var(--purple);
+      background: rgba(187, 154, 247, 0.1);
+      border: 1px solid rgba(187, 154, 247, 0.28);
+      padding: 5px 14px;
+      border-radius: 999px;
+      margin-bottom: 20px;
+    }
+    h1 {
+      margin: 0 auto 18px;
+      max-width: 820px;
+      font-size: clamp(2.2rem, 5vw, 3.4rem);
+      line-height: 1.12;
+      letter-spacing: -0.03em;
+      color: var(--fg-bright);
+    }
+    .gradient-text {
+      background: linear-gradient(95deg, var(--blue), var(--cyan) 50%, var(--purple));
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+    .hero-sub {
+      margin: 0 auto 30px;
+      max-width: 680px;
+      font-size: 1.12rem;
+      color: var(--fg-muted);
+    }
+    .cta-row {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 12px;
+      margin-bottom: 36px;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 11px 20px;
+      border-radius: 9px;
+      font-weight: 600;
+      font-size: 0.95rem;
+      border: 1px solid transparent;
+      transition: transform 0.12s ease, background 0.15s ease, border-color 0.15s ease;
+    }
+    .btn:hover { text-decoration: none; transform: translateY(-1px); }
+    .btn-primary {
+      background: var(--blue);
+      color: #13141c;
+    }
+    .btn-primary:hover { background: #8fb2ff; }
+    .btn-secondary {
+      background: var(--bg-card);
+      color: var(--fg-bright);
+      border-color: var(--border-hi);
+    }
+    .btn-secondary:hover { border-color: var(--blue); }
+
+    .stats-bar {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
+      max-width: 780px;
+      margin: 0 auto;
+    }
+    .stat {
+      background: var(--bg-elev);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 12px;
+    }
+    .stat-num {
+      font-family: var(--font-mono);
+      font-size: 1.35rem;
+      font-weight: 700;
+      color: var(--fg-bright);
+    }
+    .stat-label {
+      font-size: 0.8rem;
+      color: var(--fg-muted);
+    }
+
+    /* Sections */
+    section { padding: 56px 0; }
+    .section-head {
+      text-align: center;
+      margin-bottom: 34px;
+    }
+    .section-head h2 {
+      margin: 0 0 8px;
+      font-size: 1.85rem;
+      letter-spacing: -0.02em;
+      color: var(--fg-bright);
+    }
+    .section-head p {
+      margin: 0 auto;
+      max-width: 640px;
+      color: var(--fg-muted);
+    }
+
+    /* Demo Showcase */
+    .tabs {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 8px;
+      margin-bottom: 18px;
+    }
+    .tab-btn {
+      cursor: pointer;
+      font-family: var(--font-sans);
+      font-size: 0.9rem;
+      font-weight: 600;
+      color: var(--fg-muted);
+      background: var(--bg-elev);
+      border: 1px solid var(--border);
+      padding: 8px 16px;
+      border-radius: 8px;
+      transition: all 0.15s ease;
+    }
+    .tab-btn:hover { color: var(--fg-bright); border-color: var(--border-hi); }
+    .tab-btn.active {
+      color: #13141c;
+      background: var(--blue);
+      border-color: var(--blue);
+    }
+    .window-frame {
+      background: var(--bg-elev);
+      border: 1px solid var(--border-hi);
+      border-radius: var(--radius);
+      overflow: hidden;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+    }
+    .window-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 16px;
+      background: var(--bg-code);
+      border-bottom: 1px solid var(--border);
+      font-family: var(--font-mono);
+      font-size: 0.82rem;
+      color: var(--fg-muted);
+    }
+    .dots { display: flex; gap: 7px; }
+    .dot { width: 11px; height: 11px; border-radius: 50%; }
+    .dot.r { background: var(--red); }
+    .dot.y { background: var(--amber); }
+    .dot.g { background: var(--green); }
+    .demo-panel { display: none; }
+    .demo-panel.active { display: block; }
+    .demo-panel img {
+      display: block;
+      width: 100%;
+      height: auto;
+      background: #1a1b26;
+    }
+    .demo-caption {
+      padding: 14px 18px;
+      font-size: 0.92rem;
+      color: var(--fg-muted);
+      border-top: 1px solid var(--border);
+      background: var(--bg-elev);
+    }
+
+    /* Feature Grid */
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 18px;
+    }
+    .card {
+      background: var(--bg-elev);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 22px;
+      transition: border-color 0.15s ease;
+    }
+    .card:hover { border-color: var(--border-hi); }
+    .card-tag {
+      display: inline-block;
+      font-family: var(--font-mono);
+      font-size: 0.74rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      margin-bottom: 10px;
+      padding: 2px 8px;
+      border-radius: 5px;
+    }
+    .tag-blue { color: var(--blue); background: rgba(122, 162, 247, 0.12); }
+    .tag-purple { color: var(--purple); background: rgba(187, 154, 247, 0.12); }
+    .tag-green { color: var(--green); background: rgba(158, 206, 106, 0.12); }
+    .tag-amber { color: var(--amber); background: rgba(224, 175, 104, 0.12); }
+    .tag-cyan { color: var(--cyan); background: rgba(125, 207, 255, 0.12); }
+    .tag-red { color: var(--red); background: rgba(247, 118, 142, 0.12); }
+    .card h3 {
+      margin: 0 0 8px;
+      font-size: 1.08rem;
+      color: var(--fg-bright);
+    }
+    .card p {
+      margin: 0;
+      font-size: 0.92rem;
+      color: var(--fg-muted);
+    }
+    .pill-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 12px;
+    }
+    .pill {
+      font-family: var(--font-mono);
+      font-size: 0.76rem;
+      color: var(--fg);
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      padding: 2px 8px;
+      border-radius: 6px;
+    }
+
+    /* Code blocks */
+    .code-wrap {
+      position: relative;
+      background: var(--bg-code);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+    }
+    .code-wrap pre {
+      margin: 0;
+      padding: 20px 22px;
+      overflow-x: auto;
+      font-family: var(--font-mono);
+      font-size: 0.88rem;
+      line-height: 1.55;
+      color: var(--fg-bright);
+    }
+    .copy-btn {
+      position: absolute;
+      top: 12px;
+      right: 12px;
+      cursor: pointer;
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      color: var(--fg-muted);
+      background: var(--bg-card);
+      border: 1px solid var(--border-hi);
+      border-radius: 6px;
+      padding: 4px 10px;
+    }
+    .copy-btn:hover { color: var(--fg-bright); border-color: var(--blue); }
+    .install-panel { display: none; }
+    .install-panel.active { display: block; }
+
+    /* Commands table */
+    .table-wrap {
+      overflow-x: auto;
+      background: var(--bg-elev);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.92rem;
+    }
+    th, td {
+      text-align: left;
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border);
+    }
+    th {
+      font-size: 0.78rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--fg-muted);
+      background: var(--bg-code);
+    }
+    tr:last-child td { border-bottom: none; }
+    td:first-child { white-space: nowrap; }
+
+    /* Footer */
+    footer {
+      border-top: 1px solid var(--border);
+      padding: 36px 0 48px;
+      margin-top: 32px;
+      color: var(--fg-muted);
+      font-size: 0.88rem;
+    }
+    .footer-inner {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .footer-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 18px;
+    }
+    .footer-links a { color: var(--fg-muted); }
+    .footer-links a:hover { color: var(--fg-bright); }
+
+    @media (max-width: 860px) {
+      .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .stats-bar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      nav.links { display: none; }
+    }
+    @media (max-width: 560px) {
+      .grid { grid-template-columns: 1fr; }
+      .hero { padding-top: 48px; }
+    }
+  </style>
+</head>
+<body>
+  <header class="nav">
+    <div class="container nav-inner">
+      <a class="brand" href="#">
+        <span class="brand-mark">v</span>
+        <span>vice</span>
+        <span class="version-pill">v0.4.0</span>
+      </a>
+      <nav class="links" aria-label="Primary">
+        <a href="#demos">Demos</a>
+        <a href="#features">Features</a>
+        <a href="#install">Install</a>
+        <a href="#commands">Commands</a>
+        <a href="https://github.com/vstiago/vice/blob/main/SECURITY.md">Security</a>
+        <a href="https://github.com/vstiago/vice">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="container">
+        <div class="hero-eyebrow">Vim 8.2+/9+ &bull; Neovim 0.10+ &bull; Linux, Windows &amp; macOS</div>
+        <h1>Local <span class="gradient-text">Compiler Explorer</span> inside Vim &amp; Neovim</h1>
+        <p class="hero-sub">
+          Inspect live demangled assembly, LLVM IR, LLVM-MCA, WebAssembly, Python/JVM/SQLite bytecode, and optimization passes as you type. No web APIs, no uploading private code, and <strong>zero runtime Python dependencies</strong>.
+        </p>
+        <div class="cta-row">
+          <a class="btn btn-primary" href="#install">Install in 30s</a>
+          <a class="btn btn-secondary" href="https://github.com/vstiago/vice">View on GitHub</a>
+          <a class="btn btn-secondary" href="https://github.com/vstiago/vice/releases/tag/v0.4.0">v0.4.0 Release</a>
+        </div>
+        <div class="stats-bar">
+          <div class="stat">
+            <div class="stat-num">15</div>
+            <div class="stat-label">Built-in adapters</div>
+          </div>
+          <div class="stat">
+            <div class="stat-num">177</div>
+            <div class="stat-label">Offline opcodes</div>
+          </div>
+          <div class="stat">
+            <div class="stat-num">6</div>
+            <div class="stat-label">MCP v2 AI tools</div>
+          </div>
+          <div class="stat">
+            <div class="stat-num">0</div>
+            <div class="stat-label">Runtime pip deps</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="demos">
+      <div class="container">
+        <div class="section-head">
+          <h2>See It in Action</h2>
+          <p>Reproducibly generated from live <code>vice-core</code> output — no mockups.</p>
+        </div>
+
+        <div class="tabs" role="tablist" aria-label="Demos">
+          <button class="tab-btn active" role="tab" aria-selected="true" data-demo="live">Live Sync</button>
+          <button class="tab-btn" role="tab" aria-selected="false" data-demo="compare">Side-by-Side Compare</button>
+          <button class="tab-btn" role="tab" aria-selected="false" data-demo="bytecode">Zero-Install Python Bytecode</button>
+        </div>
+
+        <div class="window-frame">
+          <div class="window-bar">
+            <div class="dots" aria-hidden="true">
+              <span class="dot r"></span>
+              <span class="dot y"></span>
+              <span class="dot g"></span>
+            </div>
+            <span id="demo-cmd">:ViceOpen clang -O2</span>
+            <span>vice://</span>
+          </div>
+
+          <div class="demo-panel active" data-panel="live">
+            <img src="assets/demo-live-sync.gif" alt="Live C++ compilation and bidirectional highlight sync in vice" width="960" height="540">
+            <div class="demo-caption">
+              Type in your buffer and watch demangled assembly update asynchronously over binary NDJSON JSON-RPC 2.0 with color-coded bidirectional source&harr;assembly line mappings.
+            </div>
+          </div>
+
+          <div class="demo-panel" data-panel="compare">
+            <img src="assets/demo-compare.gif" alt="Side-by-side clang -O0 vs -O2 comparison with semantic diff cues" width="960" height="540" loading="lazy">
+            <div class="demo-caption">
+              Compare flags or compilers side-by-side (<code>:ViceCompare clang -O0 vs clang -O2</code>) with label-normalized <code>+</code>/<code>-</code>/<code>~</code> gutter diff cues that ignore synthetic <code>.LBB0_1</code> label churn.
+            </div>
+          </div>
+
+          <div class="demo-panel" data-panel="bytecode">
+            <img src="assets/demo-bytecode.gif" alt="Python bytecode disassembly and -O0 vs -O1 comparison" width="960" height="540" loading="lazy">
+            <div class="demo-caption">
+              Open any <code>.py</code> file and run <code>:ViceOpen</code> with zero external compilers — or compare <code>-O0</code> vs <code>-O1</code> to watch <code>assert</code> bytecode vanish (static <code>compile()</code> + <code>dis</code> only; never executes user code).
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="features">
+      <div class="container">
+        <div class="section-head">
+          <h2>Built for Daily Systems &amp; Compiler Work</h2>
+          <p>One stdlib-only Python 3.11+ engine powers Vim, Neovim, standalone CLI scripts, CI pipelines, and AI agents.</p>
+        </div>
+
+        <div class="grid">
+          <article class="card">
+            <span class="card-tag tag-blue">Languages &amp; Targets</span>
+            <h3>15 Built-in Adapters + Custom</h3>
+            <p>Auto-routes by filetype and handles Linux ELF DWARF v4/v5, Windows COFF/CodeView, MSVC <code>/FAcs</code>, macOS Mach-O, and AArch64/ARM32.</p>
+            <div class="pill-list">
+              <span class="pill">clang</span>
+              <span class="pill">gcc</span>
+              <span class="pill">msvc</span>
+              <span class="pill">llvm-ir</span>
+              <span class="pill">llvm-mca</span>
+              <span class="pill">rustc</span>
+              <span class="pill">go</span>
+              <span class="pill">zig</span>
+              <span class="pill">wasm</span>
+              <span class="pill">java</span>
+              <span class="pill">python-dis</span>
+              <span class="pill">python-ast</span>
+              <span class="pill">sqlite</span>
+              <span class="pill">objdump</span>
+              <span class="pill">preprocess</span>
+            </div>
+          </article>
+
+          <article class="card">
+            <span class="card-tag tag-purple">Interactive UX</span>
+            <h3>Deep Codegen Inspection</h3>
+            <p>Press <code>K</code> for 177 offline opcode docs, highlight register-family aliases (<code>eax</code>&harr;<code>rax</code>, <code>w0</code>&harr;<code>x0</code>) and LLVM SSA values under the cursor, jump targets with <code>gd</code>, pin refactor baselines with <code>:ViceSnapshot</code>, and step through LLVM passes with <code>:VicePasses</code>.</p>
+          </article>
+
+          <article class="card">
+            <span class="card-tag tag-green">Zero-Install Architecture</span>
+            <h3>Never Freezes Your Editor</h3>
+            <p>Communicates over persistent async binary NDJSON JSON-RPC 2.0 stdio — no <code>+python3</code> builds, no pip installs, batched Vim <code>sign_placelist</code> / Neovim extmarks, and server-side per-pane diff caching.</p>
+          </article>
+
+          <article class="card">
+            <span class="card-tag tag-red">Security Hardened</span>
+            <h3>Strict Trust Boundaries</h3>
+            <p>Custom compilers load only from user-owned <code>compilers.toml</code>. Project flags, <code>compile_commands.json</code>, <code>@file.rsp</code>, and Java classpaths require <code>:ViceTrust</code> (SHA-256 + symlink refusal). Per-adapter MCP allowlists, <code>javac -proc:none</code>, SQLite authorizer, and process-tree kill.</p>
+          </article>
+
+          <article class="card">
+            <span class="card-tag tag-amber">CI Guard</span>
+            <h3>Codegen Regression Checks</h3>
+            <p>Run <code>vice diff base.cpp head.cpp --mca --fail-on-regression 5 --format markdown</code> in CI to track instruction, branch, SIMD, memory-op, and LLVM-MCA RThroughput deltas directly in pull requests.</p>
+          </article>
+
+          <article class="card">
+            <span class="card-tag tag-cyan">AI &amp; MCP v2</span>
+            <h3>Zero-Dep MCP Server</h3>
+            <p>Export focused source + exact mapped assembly via <code>:ViceContext</code>, or connect AI coding agents directly to <code>vice mcp</code> (<code>compile_code</code>, <code>compare_compilers</code>, <code>compare_implementations</code>, <code>analyze_performance</code>, <code>explain_opcode</code>, <code>list_compilers</code>).</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="install">
+      <div class="container">
+        <div class="section-head">
+          <h2>Quickstart Installation</h2>
+          <p>Requires Python 3.11+ on <code>PATH</code> and Vim 8.2+/9+ or Neovim 0.10+. Verify with <code>:checkhealth vice</code> or <code>:ViceCheckHealth</code>.</p>
+        </div>
+
+        <div class="tabs" role="tablist" aria-label="Installation method">
+          <button class="tab-btn active" role="tab" aria-selected="true" data-install="lazy">Neovim (lazy.nvim)</button>
+          <button class="tab-btn" role="tab" aria-selected="false" data-install="vimplug">Vim (vim-plug)</button>
+          <button class="tab-btn" role="tab" aria-selected="false" data-install="native">Native Packages</button>
+          <button class="tab-btn" role="tab" aria-selected="false" data-install="cli">CLI &amp; MCP</button>
+        </div>
+
+        <div class="install-panel active" data-install-panel="lazy">
+          <div class="code-wrap">
+            <button class="copy-btn" type="button">Copy</button>
+            <pre><code>{
+  "vstiago/vice",
+  config = function()
+    require("vice").setup({
+      default_compiler = "auto",
+      syntax = "intel", -- gated to x86/x86-64 targets
+      debounce_ms = 400,
+      keymaps = {
+        open = "&lt;leader&gt;vo",
+        compare = "&lt;leader&gt;vd",
+        close = "&lt;leader&gt;vc",
+        flags = "&lt;leader&gt;vf",
+        trust = "&lt;leader&gt;vt",
+        snapshot = "&lt;leader&gt;vs",
+        passes = "&lt;leader&gt;vp",
+        context = "&lt;leader&gt;vx",
+      },
+    })
+  end,
+}</code></pre>
+          </div>
+        </div>
+
+        <div class="install-panel" data-install-panel="vimplug">
+          <div class="code-wrap">
+            <button class="copy-btn" type="button">Copy</button>
+            <pre><code>Plug 'vstiago/vice'
+
+let g:vice_default_compiler = 'auto'
+let g:vice_debounce_ms = 400
+
+nmap &lt;leader&gt;vo &lt;Plug&gt;(ViceOpen)
+nmap &lt;leader&gt;vd &lt;Plug&gt;(ViceCompare)
+nmap &lt;leader&gt;vc &lt;Plug&gt;(ViceClose)
+nmap &lt;leader&gt;vf &lt;Plug&gt;(ViceFlags)
+nmap &lt;leader&gt;vt &lt;Plug&gt;(ViceTrust)
+nmap &lt;leader&gt;vx &lt;Plug&gt;(ViceContext)
+xmap &lt;leader&gt;vx &lt;Plug&gt;(ViceContext)</code></pre>
+          </div>
+        </div>
+
+        <div class="install-panel" data-install-panel="native">
+          <div class="code-wrap">
+            <button class="copy-btn" type="button">Copy</button>
+            <pre><code>git clone https://github.com/vstiago/vice.git ~/.vim/pack/plugins/start/vice</code></pre>
+          </div>
+        </div>
+
+        <div class="install-panel" data-install-panel="cli">
+          <div class="code-wrap">
+            <button class="copy-btn" type="button">Copy</button>
+            <pre><code># Install standalone CLI &amp; MCP server from GitHub (zero third-party deps)
+pipx install git+https://github.com/vstiago/vice
+
+# Compile a file to structured Schema v1 JSON
+vice compile math.cpp --compiler clang --args="-O2" --format json
+
+# CI codegen regression check with LLVM-MCA delta
+vice diff base.cpp head.cpp --compiler clang --args="-O2" --mca --fail-on-regression 5 --format markdown
+
+# Start zero-dep MCP v2 server (confines source_path to workspace root)
+vice mcp --workspace-root .</code></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="commands">
+      <div class="container">
+        <div class="section-head">
+          <h2>Essential Commands</h2>
+          <p>Shared identically across classic Vim and Neovim (see <code>:help vice</code> for the full reference).</p>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Command</th>
+                <th>What it does</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>:ViceOpen [compiler] [flags...]</code></td>
+                <td>Open a synchronized assembly/IR/bytecode pane (auto-routes by filetype).</td>
+              </tr>
+              <tr>
+                <td><code>:ViceCompare [A] vs [B]</code></td>
+                <td>Side-by-side comparison with filetype-aware defaults and semantic <code>+</code>/<code>-</code>/<code>~</code> diff cues.</td>
+              </tr>
+              <tr>
+                <td><code>:ViceSnapshot[!] [label|clear]</code></td>
+                <td>Pin a refactor baseline and watch live instruction-count deltas (<code>[snap: -4 insns]</code>).</td>
+              </tr>
+              <tr>
+                <td><code>:VicePasses[!] [flags...]</code></td>
+                <td>Interactive two-pane LLVM optimization pass pipeline explorer (<code>-print-after-all</code>).</td>
+              </tr>
+              <tr>
+                <td><code>:ViceExplain [mnemonic]</code> (<code>K</code>)</td>
+                <td>Offline opcode reference for x86-64, ARM64, Python, JVM, and WebAssembly.</td>
+              </tr>
+              <tr>
+                <td><code>:VicePreprocess [flags...]</code></td>
+                <td>Live C/C++ macro &amp; <code>#include</code> expansion (<code>-E</code>) with system-header collapsing.</td>
+              </tr>
+              <tr>
+                <td><code>:ViceRemarks [pattern]</code></td>
+                <td>Toggle Clang <code>-Rpass*</code> optimization remarks as inline source diagnostics.</td>
+              </tr>
+              <tr>
+                <td><code>:[range]ViceContext[!] [markdown|json]</code></td>
+                <td>Copy selected source + exact mapped assembly/IR for AI prompts or bug reports.</td>
+              </tr>
+              <tr>
+                <td><code>:ViceTrust [path]</code></td>
+                <td>Approve a repository <code>.vice.toml</code> or <code>compile_commands.json</code> by canonical path + SHA-256.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container footer-inner">
+      <div><strong>vice</strong> &mdash; MIT Licensed &bull; Built by <a href="https://github.com/vstiago">Tiago Vieira da Silva</a></div>
+      <div class="footer-links">
+        <a href="https://github.com/vstiago/vice">Repository</a>
+        <a href="https://github.com/vstiago/vice/releases">Releases</a>
+        <a href="https://github.com/vstiago/vice/blob/main/docs/ARCHITECTURE.md">Architecture</a>
+        <a href="https://github.com/vstiago/vice/blob/main/docs/DESIGN_DECISIONS.md">ADRs</a>
+        <a href="https://github.com/vstiago/vice/blob/main/docs/USE_CASES.md">Use Cases</a>
+        <a href="https://github.com/vstiago/vice/blob/main/SECURITY.md">Security</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      var demoCommands = {
+        live: ":ViceOpen clang -O2",
+        compare: ":ViceCompare clang -O0 vs clang -O2",
+        bytecode: ":ViceCompare python-dis -O0 vs python-dis -O1"
+      };
+      var demoBtns = document.querySelectorAll("[data-demo]");
+      var demoPanels = document.querySelectorAll("[data-panel]");
+      var demoCmd = document.getElementById("demo-cmd");
+      demoBtns.forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          var key = btn.getAttribute("data-demo");
+          demoBtns.forEach(function (b) {
+            var on = b === btn;
+            b.classList.toggle("active", on);
+            b.setAttribute("aria-selected", on ? "true" : "false");
+          });
+          demoPanels.forEach(function (p) {
+            p.classList.toggle("active", p.getAttribute("data-panel") === key);
+          });
+          if (demoCmd && demoCommands[key]) demoCmd.textContent = demoCommands[key];
+        });
+      });
+
+      var installBtns = document.querySelectorAll("[data-install]");
+      var installPanels = document.querySelectorAll("[data-install-panel]");
+      installBtns.forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          var key = btn.getAttribute("data-install");
+          installBtns.forEach(function (b) {
+            var on = b === btn;
+            b.classList.toggle("active", on);
+            b.setAttribute("aria-selected", on ? "true" : "false");
+          });
+          installPanels.forEach(function (p) {
+            p.classList.toggle("active", p.getAttribute("data-install-panel") === key);
+          });
+        });
+      });
+
+      document.querySelectorAll(".copy-btn").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          var code = btn.parentElement.querySelector("code");
+          if (!code || !navigator.clipboard) return;
+          navigator.clipboard.writeText(code.textContent).then(function () {
+            btn.textContent = "Copied!";
+            setTimeout(function () { btn.textContent = "Copy"; }, 1600);
+          });
+        });
+      });
+    })();
+  </script>
+</body>
+</html>
