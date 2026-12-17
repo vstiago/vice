@@ -34,10 +34,10 @@ jobs:
 
       - name: Assemble static site
         run: |
-          mkdir -p _website/assets
-          cp -r website/. _website/
-          cp docs/assets/*.gif _website/assets/
-          touch _website/.nojekyll
+          mkdir -p _site/assets
+          cp -r website/. _site/
+          cp docs/assets/*.gif _site/assets/
+          touch _site/.nojekyll
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v5
