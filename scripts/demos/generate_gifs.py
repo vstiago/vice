@@ -1,7 +1,7 @@
 """Generate crisp, reproducible README usage GIFs from LIVE vice-core output.
 
 Zero third-party dependencies (Python 3.11+ stdlib only):
-- Runs real ``vice_core.registry.compile_source`` & ``vice_core.diff.compute_semantic_diff``
+- Runs real ``vice_core.registry.compile_source`` & ``vice_core.diff.semantic_diff``
 - Renders authentic TokyoNight Vim/Neovim split panes with bidirectional line highlights
   and ``+``/``-``/``~`` semantic diff gutter cues using a crisp 5x7->10x14 pixel font
 - Encodes compact, infinite-loop GIF89a animations under ``docs/assets/``

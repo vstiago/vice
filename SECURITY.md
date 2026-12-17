@@ -1,14 +1,21 @@
 # Security Policy
 
+## Supported Versions
+
+| Version | Supported |
+|---|---|
+| `0.4.x` / `main` | Yes |
+| `< 0.4.0` | No — upgrade to the latest release |
+
 ## Security Architecture & Boundaries
 
 `vice` executes local compiler toolchains and processes untrusted source repositories. Its core security boundaries are:
 
 1. **No custom compiler executables from repositories**: Custom compiler executables and command templates are loaded **only** from the user-owned `compilers.toml` (`~/.config/vice/compilers.toml` on Linux/macOS or `%APPDATA%\vice\compilers.toml` on Windows) — never from repository `.vice.toml`.
-2. **Explicit workspace trust**: Project `.vice.toml` flags and `compile_commands.json` entries are ignored unless explicitly approved via `:ViceTrust` (tracked by canonical file path + SHA-256 content hash; any modification revokes trust).
-3. **No shell interpolation**: Compilers are always invoked with explicit argv lists (`shell=False`).
-4. **No user code execution**: The `python-dis` bytecode adapter uses stdlib `compile()` and `dis.Bytecode` only — it never calls `exec()` or `eval()` on user buffers.
-5. **Compiler-flag allowlist for untrusted callers**: see below.
+2. **Explicit workspace trust & symlink refusal**: Project `.vice.toml` flags, `compile_commands.json`, expanded `@file.rsp` response files (constrained inside the DB directory and project root), and Maven/Gradle auto-discovered Java classpaths are ignored unless explicitly approved via `:ViceTrust` (tracked by canonical file path + SHA-256 content hash; symlinks are refused via `lstat`/`O_NOFOLLOW` and any modification revokes trust).
+3. **No shell interpolation & process-tree isolation**: Compilers are always invoked with explicit argv lists (`shell=False`). On timeout, cancellation, or output overflow, the entire process tree is terminated (POSIX process groups / Windows Job Objects).
+4. **No user code execution**: The `python-dis` / `python-ast` adapters use stdlib `compile()`/`ast.parse()` only (never `exec()`/`eval()`). The `java` adapter always appends `-proc:none` to disable annotation processors. The `sqlite` VDBE adapter runs strictly on `:memory:` with a SQLite authorizer, progress-handler deadline, and `setlimit` caps.
+5. **Bounded stdio framing & MCP allowlist**: `vice serve` and `vice mcp` enforce a 16 MiB line cap on binary stdio JSON-RPC framing, and `vice mcp` validates compiler flags via per-adapter allowlists (see below).
 
 ## MCP Compiler-Flag Allowlist Model
 
