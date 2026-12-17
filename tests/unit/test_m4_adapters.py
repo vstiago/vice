@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from vice_core.adapters.rust import RustcAdapter
 from vice_core.demangle import Demangler
 from vice_core.schema import CompileRequest
@@ -132,21 +134,41 @@ def test_zig_adapter_command_and_parsing() -> None:
     )
     spec = adapter.build_command(req)
     assert "-femit-asm={output}" in spec.argv
+    assert "-fllvm" in spec.argv
     assert spec.input_mode == "file"
     assert spec.output_mode == "file"
+
+    no_llvm_req = CompileRequest(
+        source_text="export fn add(a: i32, b: i32) i32 { return a + b; }\n",
+        source_path="math.zig",
+        filetype="zig",
+        extra_args=("-fno-llvm",),
+    )
+    assert "-fllvm" not in adapter.build_command(no_llvm_req).argv
 
     raw = (FIXTURES_DIR / "zig/math_zig.s").read_text(encoding="utf-8")
     parsed = adapter.parse_assembly(raw, req)
     assert any(line.text == "add:" for line in parsed.lines)
     assert 2 in parsed.mappings.source_to_asm
 
+    # Zig 0.17 emits stdlib/builtin .file entries before the vice runner temp file.
+    zig_multi_file = (
+        '\t.file 1 "/opt/zig/lib/std/lang.zig"\n'
+        '\t.file 2 "/proj/.zig-cache/b/abc/builtin.zig"\n'
+        '\t.file 3 "/tmp/vice_abc123/source.zig"\n'
+        "\t.text\n"
+        "source.vice_square:\n"
+        "\t.loc 3 2 5\n"
+        "\timul eax, eax\n"
+        "\tret\n"
+    )
+    parsed_multi = adapter.parse_assembly(zig_multi_file, req)
+    assert parsed_multi.files[0].endswith("vice_abc123/source.zig")
+    assert 2 in parsed_multi.mappings.source_to_asm
 
-def test_objdump_parser_and_live_disassembly(tmp_path: Path) -> None:
-    import pytest
 
-    from vice_core.config import WorkspaceTrustStore
+def test_objdump_parser_golden_fixture() -> None:
     from vice_core.parsers.objdump import parse_objdump_disassembly
-    from vice_core.registry import CompilerRegistry, compile_source
 
     raw = (FIXTURES_DIR / "objdump/math_cpp_O2.objdump.txt").read_text(encoding="utf-8")
     parsed = parse_objdump_disassembly(raw, source_path="math_cpp.cpp")
@@ -158,12 +180,15 @@ def test_objdump_parser_and_live_disassembly(tmp_path: Path) -> None:
     assert 8 in parsed.mappings.source_to_asm
     assert 12 in parsed.mappings.source_to_asm
 
-    # Live two-step compile -> llvm-objdump test if clang + llvm-objdump are installed!
+
+@pytest.mark.requires_tool("clang", "llvm-objdump")
+def test_objdump_live_two_step_disassembly(tmp_path: Path) -> None:
+    from vice_core.config import WorkspaceTrustStore
+    from vice_core.registry import CompilerRegistry, compile_source
+
     reg = CompilerRegistry(user_config_path=tmp_path / "missing.toml")
     obj_adapter = reg.get("objdump")
     assert obj_adapter is not None
-    if not obj_adapter.detect().available:
-        pytest.skip("clang + llvm-objdump not installed on this machine")
 
     res = compile_source(
         CompileRequest(

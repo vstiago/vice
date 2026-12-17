@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-import shutil
 from pathlib import Path
+
+import pytest
 
 from vice_core.adapters.llvm_mca import LlvmMcaAdapter, split_mca_args
 from vice_core.parsers.diagnostics import parse_diagnostics
@@ -38,7 +39,7 @@ def test_split_mca_args_separates_compiler_and_mca_flags() -> None:
     assert mca == ["-mcpu=skylake", "-iterations", "200", "-timeline"]
 
 
-def test_llvm_mca_adapter_command_and_live_execution() -> None:
+def test_llvm_mca_adapter_command() -> None:
     reg = CompilerRegistry()
     assert reg.get("llvm-mca") is not None
     assert reg.get("mca") is reg.get("llvm-mca")
@@ -59,29 +60,30 @@ def test_llvm_mca_adapter_command_and_live_execution() -> None:
     assert "-O2" in spec.argv
     assert "-mcpu=skylake" not in spec.argv
 
-    has_clang = shutil.which("clang++") or Path(r"C:\Program Files\LLVM\bin\clang++.exe").is_file()
-    has_mca = shutil.which("llvm-mca") or Path(r"C:\Program Files\LLVM\bin\llvm-mca.exe").is_file()
-    if has_clang and has_mca:
-        src = SAMPLE_CPP.read_text(encoding="utf-8")
-        res = compile_source(
-            CompileRequest(
-                source_text=src,
-                source_path=str(SAMPLE_CPP),
-                filetype="cpp",
-                compiler_id="llvm-mca",
-                extra_args=("-O2",),
-                timeout_ms=30_000,
-            ),
-            registry=reg,
-        )
-        assert res.ok, res.raw_stderr
-        assert res.compiler.id == "llvm-mca"
-        assert res.stats.instruction_count >= 3
-        assert any("IPC:" in line.text for line in res.lines)
-        assert any(line.text == "Instruction Info:" and line.kind == "label" for line in res.lines)
+
+@pytest.mark.requires_tool("clang++", "llvm-mca")
+def test_llvm_mca_adapter_live_execution() -> None:
+    reg = CompilerRegistry()
+    src = SAMPLE_CPP.read_text(encoding="utf-8")
+    res = compile_source(
+        CompileRequest(
+            source_text=src,
+            source_path=str(SAMPLE_CPP),
+            filetype="cpp",
+            compiler_id="llvm-mca",
+            extra_args=("-O2",),
+            timeout_ms=30_000,
+        ),
+        registry=reg,
+    )
+    assert res.ok, res.raw_stderr
+    assert res.compiler.id == "llvm-mca"
+    assert res.stats.instruction_count >= 3
+    assert any("IPC:" in line.text for line in res.lines)
+    assert any(line.text == "Instruction Info:" and line.kind == "label" for line in res.lines)
 
 
-def test_clang_optimization_remarks_fixture_and_live() -> None:
+def test_clang_optimization_remarks_fixture() -> None:
     raw = (FIXTURES_ROOT / "diagnostics" / "clang_remarks.stderr.txt").read_text(encoding="utf-8")
     diags = parse_diagnostics(raw)
     assert len(diags) == 3
@@ -92,21 +94,22 @@ def test_clang_optimization_remarks_fixture_and_live() -> None:
     assert diags[1].line == 12
     assert "loop-vectorize" in diags[1].message
 
-    has_clang = shutil.which("clang++") or Path(r"C:\Program Files\LLVM\bin\clang++.exe").is_file()
-    if has_clang:
-        loop_src = (
-            "int helper(int x) { return x * 3 + 1; }\n"
-            "int call_helper(int x) { return helper(x) + helper(x + 1); }\n"
+
+@pytest.mark.requires_tool("clang++")
+def test_clang_optimization_remarks_live() -> None:
+    loop_src = (
+        "int helper(int x) { return x * 3 + 1; }\n"
+        "int call_helper(int x) { return helper(x) + helper(x + 1); }\n"
+    )
+    res = compile_source(
+        CompileRequest(
+            source_text=loop_src,
+            source_path="inline_demo.cpp",
+            filetype="cpp",
+            compiler_id="clang",
+            extra_args=("-O2", "-Rpass=inline"),
+            timeout_ms=30_000,
         )
-        res = compile_source(
-            CompileRequest(
-                source_text=loop_src,
-                source_path="inline_demo.cpp",
-                filetype="cpp",
-                compiler_id="clang",
-                extra_args=("-O2", "-Rpass=inline"),
-                timeout_ms=30_000,
-            )
-        )
-        assert res.ok
-        assert any(d.severity == "note" and "inline" in d.message.lower() for d in res.diagnostics)
+    )
+    assert res.ok
+    assert any(d.severity == "note" and "inline" in d.message.lower() for d in res.diagnostics)

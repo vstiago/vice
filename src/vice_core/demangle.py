@@ -288,10 +288,11 @@ class Demangler:
         ]
 
     def _exec_llvm_undname(self, batch: list[str]) -> list[str] | None:
-        assert self._llvm_undname is not None
+        if self._llvm_undname is None:
+            return None
         payload = ("\n".join(batch) + "\n").encode("utf-8")
         try:
-            proc = subprocess.run(
+            proc = subprocess.run(  # noqa: S603 - argv list, shell=False (AGENTS.md rule 3)
                 [self._llvm_undname],
                 input=payload,
                 capture_output=True,
@@ -307,7 +308,7 @@ class Demangler:
     def _exec_line_tool(self, argv: list[str], batch: list[str]) -> list[str] | None:
         payload = ("\n".join(batch) + "\n").encode("utf-8")
         try:
-            proc = subprocess.run(
+            proc = subprocess.run(  # noqa: S603 - argv list, shell=False (AGENTS.md rule 3)
                 argv,
                 input=payload,
                 capture_output=True,
@@ -325,14 +326,15 @@ class Demangler:
         return [line.strip() or orig for line, orig in zip(lines, batch, strict=True)]
 
     def _exec_undname(self, batch: list[str]) -> list[str] | None:
-        assert self._undname is not None
+        if self._undname is None:
+            return None
         out: list[str] = []
         # undname accepts symbols on argv; chunk to keep Windows command-line length safe.
         chunk_size = 64
         for idx in range(0, len(batch), chunk_size):
             chunk = batch[idx : idx + chunk_size]
             try:
-                proc = subprocess.run(
+                proc = subprocess.run(  # noqa: S603 - argv list, shell=False (AGENTS.md rule 3)
                     [self._undname, *chunk],
                     capture_output=True,
                     timeout=5.0,

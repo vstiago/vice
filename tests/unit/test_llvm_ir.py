@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from vice_core.demangle import Demangler
 from vice_core.parsers.llvm_ir import parse_llvm_ir
 
@@ -63,12 +65,9 @@ def test_parse_llvm_ir_max_lines_truncation() -> None:
     assert len(capped.lines) == 4
 
 
-def test_llvm_ir_adapter_command_and_live_clang(tmp_path: Path) -> None:
-    import pytest
-
+def test_llvm_ir_adapter_command_and_registry_alias(tmp_path: Path) -> None:
     from vice_core.adapters.llvm_ir import LlvmIrAdapter
-    from vice_core.config import WorkspaceTrustStore
-    from vice_core.registry import CompilerRegistry, compile_source
+    from vice_core.registry import CompilerRegistry
     from vice_core.schema import CompileRequest
 
     adapter = LlvmIrAdapter(executable_override="clang++", target_override="x86_64-linux-gnu")
@@ -81,9 +80,15 @@ def test_llvm_ir_adapter_command_and_live_clang(tmp_path: Path) -> None:
     reg = CompilerRegistry(user_config_path=tmp_path / "missing.toml")
     ir_adapter = reg.get("ir")
     assert ir_adapter is not None and ir_adapter.id == "llvm-ir"
-    if not ir_adapter.detect().available:
-        pytest.skip("clang not installed on this machine")
 
+
+@pytest.mark.requires_tool("clang")
+def test_llvm_ir_live_clang(tmp_path: Path) -> None:
+    from vice_core.config import WorkspaceTrustStore
+    from vice_core.registry import CompilerRegistry, compile_source
+    from vice_core.schema import CompileRequest
+
+    reg = CompilerRegistry(user_config_path=tmp_path / "missing.toml")
     res = compile_source(
         CompileRequest(
             source_text="int add_one(int x) {\n    return x + 1;\n}\n",

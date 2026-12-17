@@ -75,7 +75,7 @@ def probe_compiler_cached(
         return cached
 
     try:
-        proc = subprocess.run(
+        proc = subprocess.run(  # noqa: S603 - argv list, shell=False (AGENTS.md rule 3)
             [executable, "--version"],
             capture_output=True,
             timeout=timeout,
@@ -97,7 +97,7 @@ def probe_compiler_cached(
             break
     if not target and allow_dumpmachine:
         try:
-            dm = subprocess.run(
+            dm = subprocess.run(  # noqa: S603 - argv list, shell=False (AGENTS.md rule 3)
                 [executable, "-dumpmachine"],
                 capture_output=True,
                 timeout=timeout,

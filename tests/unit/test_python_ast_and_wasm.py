@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-import shutil
 from pathlib import Path
+
+import pytest
 
 from vice_core.adapters.wasm import WasmAdapter
 from vice_core.parsers.python_ast import format_python_ast_to_text, parse_python_ast_text
@@ -97,7 +98,7 @@ def test_parse_wasm_objdump_and_wat_golden_fixtures() -> None:
     assert any("i32.mul" in ln.text and ln.kind == "instruction" for ln in parsed_wat.lines)
 
 
-def test_wasm_adapter_command_and_live_clang_wasm32() -> None:
+def test_wasm_adapter_command() -> None:
     reg = CompilerRegistry()
     assert reg.get("wasm") is not None
     assert reg.get("wat") is reg.get("wasm")
@@ -109,26 +110,24 @@ def test_wasm_adapter_command_and_live_clang_wasm32() -> None:
     assert "-nostdlib" in spec.argv
     assert "-g" in spec.argv
 
-    has_clang = shutil.which("clang++") or Path(r"C:\Program Files\LLVM\bin\clang++.exe").is_file()
-    has_objdump = (
-        shutil.which("llvm-objdump")
-        or Path(r"C:\Program Files\LLVM\bin\llvm-objdump.exe").is_file()
+
+@pytest.mark.requires_tool("clang++", "llvm-objdump")
+def test_wasm_adapter_live_clang_wasm32() -> None:
+    reg = CompilerRegistry()
+    src = SAMPLE_CPP.read_text(encoding="utf-8")
+    res = compile_source(
+        CompileRequest(
+            source_text=src,
+            source_path=str(SAMPLE_CPP),
+            filetype="cpp",
+            compiler_id="wasm",
+            extra_args=("-O2",),
+            timeout_ms=30_000,
+        ),
+        registry=reg,
     )
-    if has_clang and has_objdump:
-        src = SAMPLE_CPP.read_text(encoding="utf-8")
-        res = compile_source(
-            CompileRequest(
-                source_text=src,
-                source_path=str(SAMPLE_CPP),
-                filetype="cpp",
-                compiler_id="wasm",
-                extra_args=("-O2",),
-                timeout_ms=30_000,
-            ),
-            registry=reg,
-        )
-        assert res.ok, res.raw_stderr
-        assert res.compiler.id == "wasm"
-        assert res.compiler.target == "wasm32"
-        assert any("i32.mul" in ln.text for ln in res.lines)
-        assert 4 in res.mappings.source_to_asm
+    assert res.ok, res.raw_stderr
+    assert res.compiler.id == "wasm"
+    assert res.compiler.target == "wasm32"
+    assert any("i32.mul" in ln.text for ln in res.lines)
+    assert 4 in res.mappings.source_to_asm

@@ -171,11 +171,10 @@ def test_zero_install_cli_and_serve_subprocess_e2e() -> None:
     assert serve_proc.returncode == 0
 
 
+@pytest.mark.requires_tool("clang")
 def test_cli_compile_json_with_real_clang(tmp_path: Path) -> None:
     reg = CompilerRegistry(user_config_path=tmp_path / "missing.toml")
-    clang = reg.get("clang")
-    if clang is None or not clang.detect().available:
-        pytest.skip("clang not installed on this machine")
+    assert reg.get("clang") is not None
 
     src = REPO_ROOT / "tests/fixtures/sources/math_cpp.cpp"
     proc = subprocess.run(

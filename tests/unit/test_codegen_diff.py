@@ -20,10 +20,6 @@ FIXTURES = Path(__file__).resolve().parent.parent / "fixtures"
 MCA_FIXTURE = FIXTURES / "llvm_mca" / "math_cpp_O2.mca.txt"
 
 
-def _has_clang() -> bool:
-    return bool(shutil.which("clang") or Path(r"C:\Program Files\LLVM\bin\clang.exe").is_file())
-
-
 def _has_llvm_mca() -> bool:
     return bool(
         shutil.which("llvm-mca") or Path(r"C:\Program Files\LLVM\bin\llvm-mca.exe").is_file()
@@ -105,7 +101,7 @@ def test_vice_diff_cli_zero_dep_python_and_regression_exit_code(
     assert rc_missing == 2
 
 
-@pytest.mark.skipif(not _has_clang(), reason="clang not installed")
+@pytest.mark.requires_tool("clang")
 def test_compare_code_versions_live_clang_and_optional_mca() -> None:
     branchy = "int clamp_pos(int x) { if (x < 0) return 0; return x * x + x; }\n"
     simpler = "int clamp_pos(int x) { return x > 0 ? x : 0; }\n"

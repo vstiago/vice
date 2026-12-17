@@ -127,3 +127,13 @@ def test_elf_partial_macho_snippet_labels_still_recognised() -> None:
     parsed = parse_gas_assembly(raw, demangle=False)
     texts = [ln.text.strip() for ln in parsed.lines]
     assert texts == ["f:", "leaq\tL_.str(%rip), %rax", "ret", "L_.str:", '.asciz\t"x"']
+
+
+def test_rustc_stdin_anon_is_primary_even_after_inlined_core_file() -> None:
+    # Mach-O rustc output declares inlined libcore as ``.file 1`` and the stdin crate
+    # root ``<anon>`` as ``.file 2``; the crate root must still be the primary file.
+    raw = (FIXTURES_DIR / "rust" / "square_macos_aarch64.s").read_text(encoding="utf-8")
+    parsed = parse_gas_assembly(raw, source_path="square.rs")
+    assert parsed.files[0] == "<anon>"
+    assert 4 in parsed.mappings.source_to_asm
+    assert 2262 not in parsed.mappings.source_to_asm

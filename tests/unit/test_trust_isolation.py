@@ -115,9 +115,7 @@ public class Evil extends AbstractProcessor {
 """
 
 
-@pytest.mark.skipif(
-    not (shutil.which("javac") and shutil.which("javap")), reason="JDK not installed"
-)
+@pytest.mark.requires_tool("javac", "javap")
 def test_live_javac_planted_annotation_processor_never_runs(tmp_path: Path) -> None:
     javac = shutil.which("javac")
     assert javac is not None

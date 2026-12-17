@@ -206,9 +206,12 @@ class ProcessTree:
             with contextlib.suppress(subprocess.TimeoutExpired):
                 self.proc.wait(timeout=1.0)
             return
+        # Absolute path: never resolve ``taskkill`` through PATH/CWD (planted binaries).
+        system_root = os.environ.get("SYSTEMROOT", r"C:\Windows")
+        taskkill = os.path.join(system_root, "System32", "taskkill.exe")
         with contextlib.suppress(OSError, subprocess.SubprocessError):
-            subprocess.run(
-                ["taskkill", "/T", "/F", "/PID", str(self.proc.pid)],
+            subprocess.run(  # noqa: S603 - argv list, shell=False (AGENTS.md rule 3)
+                [taskkill, "/T", "/F", "/PID", str(self.proc.pid)],
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,

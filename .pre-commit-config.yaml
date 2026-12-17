@@ -1,0 +1,42 @@
+# Install once with:  pip install -e ".[dev]" && pre-commit install
+# Run everything:     pre-commit run --all-files
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: check-toml
+      - id: check-yaml
+      - id: check-merge-conflict
+      - id: end-of-file-fixer
+        exclude: ^tests/fixtures/
+      - id: trailing-whitespace
+        exclude: ^tests/fixtures/
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.7
+    hooks:
+      - id: ruff-check
+        files: ^(src|tests|scripts)/
+      - id: ruff-format
+        files: ^(src|tests|scripts)/
+
+  - repo: https://github.com/pre-commit/mirrors-mypy
+    rev: v2.5.0
+    hooks:
+      - id: mypy
+        # Type-check the package as configured in pyproject.toml ([tool.mypy]),
+        # not individual files: vice-core is stdlib-only, so no extra deps.
+        pass_filenames: false
+        args: []
+        files: ^src/
+
+  - repo: local
+    hooks:
+      - id: no-personal-paths-in-fixtures
+        name: golden fixtures contain no personal/machine paths
+        # Isolated env with only pytest: vice_core itself is stdlib-only (pythonpath=src).
+        language: python
+        additional_dependencies: ["pytest>=8.0"]
+        entry: python -m pytest -q -p no:cacheprovider tests/unit/test_fixtures_integrity.py -k test_no_personal_paths_leaked_in_any_fixture
+        files: ^tests/fixtures/
+        pass_filenames: false

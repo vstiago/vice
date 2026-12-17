@@ -9,6 +9,7 @@ import signal
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -20,7 +21,31 @@ SAMPLE_SQL = REPO_ROOT / "tests/fixtures/sql/orders.sql"
 FAKE_WORKER = Path(__file__).resolve().parent / "fake_worker.py"
 
 
+# Every test here drives a real Vim/Neovim binary.
+pytestmark = pytest.mark.integration
+
+# CI editor-matrix cells install exactly one editor (rhysd/action-setup-vim) and
+# export VICE_TEST_EDITOR=vim|nvim (+ VICE_TEST_EDITOR_EXE=<path>). The other
+# editor's parametrization is then skipped and a missing target editor FAILS.
+_MATRIX_EDITOR = os.environ.get("VICE_TEST_EDITOR", "").strip()
+_MATRIX_EDITOR_EXE = os.environ.get("VICE_TEST_EDITOR_EXE", "").strip()
+
+
+@pytest.fixture(autouse=True)
+def _editor_matrix_cell(request: pytest.FixtureRequest) -> None:
+    callspec = getattr(request.node, "callspec", None)
+    editor = callspec.params.get("editor") if callspec is not None else None
+    if not _MATRIX_EDITOR or editor is None:
+        return
+    if editor != _MATRIX_EDITOR:
+        pytest.skip(f"editor matrix cell targets {_MATRIX_EDITOR}")
+    if _find_editor(editor) is None:
+        pytest.fail(f"VICE_TEST_EDITOR={editor} but no {editor} executable was found")
+
+
 def _find_editor(name: str) -> str | None:
+    if name == _MATRIX_EDITOR and _MATRIX_EDITOR_EXE:
+        return _MATRIX_EDITOR_EXE if Path(_MATRIX_EDITOR_EXE).is_file() else None
     found = shutil.which(name)
     if found:
         return found
@@ -200,9 +225,9 @@ qall!
 def test_headless_editor_vice_compare_asm_and_llvm_ir(
     editor: str,
     tmp_path: Path,
+    requires_tool: Callable[..., str],
 ) -> None:
-    if not (shutil.which("clang") or Path(r"C:\Program Files\LLVM\bin\clang.exe").is_file()):
-        pytest.skip("clang not installed on this machine")
+    requires_tool("clang")
 
     out_json = tmp_path / f"{editor}_compare.json"
     script_path = tmp_path / f"run_compare_{editor}.vim"
@@ -266,9 +291,9 @@ qall!
 def test_headless_editor_vice_context_markdown_and_json(
     editor: str,
     tmp_path: Path,
+    requires_tool: Callable[..., str],
 ) -> None:
-    if not (shutil.which("clang") or Path(r"C:\Program Files\LLVM\bin\clang.exe").is_file()):
-        pytest.skip("clang not installed on this machine")
+    requires_tool("clang")
 
     out_json = tmp_path / f"{editor}_context.json"
     script_path = tmp_path / f"run_context_{editor}.vim"
@@ -750,10 +775,10 @@ qall!
 def test_headless_editor_m8_opt_pipeline_passes(
     editor: str,
     tmp_path: Path,
+    requires_tool: Callable[..., str],
 ) -> None:
     """Verify :VicePasses interactive explorer renders pass list, IR diff, stepping & close."""
-    if not (shutil.which("clang") or Path(r"C:\Program Files\LLVM\bin\clang.exe").is_file()):
-        pytest.skip("clang not installed on this machine")
+    requires_tool("clang")
 
     out_json = tmp_path / f"{editor}_m8_passes.json"
     script_path = tmp_path / f"run_m8_passes_{editor}.vim"

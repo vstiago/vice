@@ -162,7 +162,7 @@ def run_command_spec(
             )
 
         try:
-            proc = subprocess.Popen(
+            proc = subprocess.Popen(  # noqa: S603 - argv list, shell=False (AGENTS.md rule 3)
                 argv,
                 stdin=subprocess.PIPE if spec.input_mode == "stdin" else subprocess.DEVNULL,
                 stdout=subprocess.PIPE,

@@ -25,7 +25,7 @@ def _creation_flags() -> int:
 
 def _probe_rustc(executable: str) -> tuple[str, str]:
     try:
-        proc = subprocess.run(
+        proc = subprocess.run(  # noqa: S603 - argv list, shell=False (AGENTS.md rule 3)
             [executable, "--version", "--verbose"],
             capture_output=True,
             timeout=10.0,

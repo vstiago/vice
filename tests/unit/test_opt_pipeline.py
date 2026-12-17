@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import io
 import json
-import shutil
 from pathlib import Path
 
 import pytest
@@ -17,10 +16,6 @@ from vice_core.rpc import RpcServer
 FIXTURES = Path(__file__).resolve().parent.parent / "fixtures"
 GOLDEN_PASSES = FIXTURES / "opt_pipeline" / "math_cpp_O2.passes.txt"
 SAMPLE_CPP = FIXTURES / "sources" / "math_cpp.cpp"
-
-
-def _has_clang() -> bool:
-    return bool(shutil.which("clang") or Path(r"C:\Program Files\LLVM\bin\clang.exe").is_file())
 
 
 def test_parse_opt_pipeline_changed_only_and_diff_cues() -> None:
@@ -93,7 +88,7 @@ def test_parse_opt_pipeline_legacy_header_without_semicolon_or_scope() -> None:
     assert passes[0].scope == "[module]"
 
 
-@pytest.mark.skipif(not _has_clang(), reason="clang not installed")
+@pytest.mark.requires_tool("clang")
 def test_live_clang_opt_pipeline_rpc_and_cli(capsys: pytest.CaptureFixture[str]) -> None:
     src = SAMPLE_CPP.read_text(encoding="utf-8")
     res = run_opt_pipeline(

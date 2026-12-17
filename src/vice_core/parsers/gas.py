@@ -250,9 +250,11 @@ def _choose_primary_raw_file_id(
     if not raw_files:
         return None
 
-    # 1. Explicit <stdin> match (preferred for stdin compilation).
+    # 1. Explicit stdin match (preferred for stdin compilation). rustc names its
+    #    stdin crate root ``<anon>``; on Mach-O (no DWARF5 ``.file 0``) an inlined
+    #    libcore file can be ``.file 1``, so this must win over step 3.
     for fid, path in sorted(raw_files.items()):
-        if path in ("<stdin>", "-"):
+        if path in ("<stdin>", "-", "<anon>"):
             return fid
 
     # 2. Match requested source_path (full normalized path first, then basename).
@@ -265,6 +267,14 @@ def _choose_primary_raw_file_id(
         for fid, path in sorted(raw_files.items()):
             if _basename_lower(path) == target_base:
                 return fid
+
+    # 2b. Match vice runner temp input files (``.../vice_<rand>/source.<ext>``)
+    #     when input_mode="file" compiles a buffer under a generated filename
+    #     and the toolchain emits stdlib/builtin .file entries ahead of it
+    #     (e.g. Zig 0.17 emitting lib/std/lang.zig and builtin.zig first).
+    for fid, path in sorted(raw_files.items()):
+        if re.search(r"(?:^|/)vice_[^/]+/source\.[^/]+$", path.lower()):
+            return fid
 
     # 3. Prefer first non-header file (DWARF5 often puts file 0 and file 1 as the main CU).
     header_exts = (".h", ".hh", ".hpp", ".hxx", ".inl")
@@ -546,7 +556,7 @@ def parse_gas_assembly(
     active_label_kept = False
     for entry in entries:
         if entry.kind == "label":
-            assert entry.label_name is not None
+            assert entry.label_name is not None  # noqa: S101 - mypy narrowing; labels always carry a name
             if (
                 filter_unused_labels
                 and entry.is_local_label
