@@ -151,6 +151,21 @@ def test_zig_adapter_command_and_parsing() -> None:
     assert any(line.text == "add:" for line in parsed.lines)
     assert 2 in parsed.mappings.source_to_asm
 
+    # Zig 0.17 emits stdlib/builtin .file entries before the vice runner temp file.
+    zig_multi_file = (
+        '\t.file 1 "/opt/zig/lib/std/lang.zig"\n'
+        '\t.file 2 "/proj/.zig-cache/b/abc/builtin.zig"\n'
+        '\t.file 3 "/tmp/vice_abc123/source.zig"\n'
+        "\t.text\n"
+        "source.vice_square:\n"
+        "\t.loc 3 2 5\n"
+        "\timul eax, eax\n"
+        "\tret\n"
+    )
+    parsed_multi = adapter.parse_assembly(zig_multi_file, req)
+    assert parsed_multi.files[0].endswith("vice_abc123/source.zig")
+    assert 2 in parsed_multi.mappings.source_to_asm
+
 
 def test_objdump_parser_golden_fixture() -> None:
     from vice_core.parsers.objdump import parse_objdump_disassembly

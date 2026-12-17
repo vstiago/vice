@@ -268,6 +268,14 @@ def _choose_primary_raw_file_id(
             if _basename_lower(path) == target_base:
                 return fid
 
+    # 2b. Match vice runner temp input files (``.../vice_<rand>/source.<ext>``)
+    #     when input_mode="file" compiles a buffer under a generated filename
+    #     and the toolchain emits stdlib/builtin .file entries ahead of it
+    #     (e.g. Zig 0.17 emitting lib/std/lang.zig and builtin.zig first).
+    for fid, path in sorted(raw_files.items()):
+        if re.search(r"(?:^|/)vice_[^/]+/source\.[^/]+$", path.lower()):
+            return fid
+
     # 3. Prefer first non-header file (DWARF5 often puts file 0 and file 1 as the main CU).
     header_exts = (".h", ".hh", ".hpp", ".hxx", ".inl")
     for fid, path in sorted(raw_files.items()):
