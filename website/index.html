@@ -5,11 +5,58 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>vice — Local Compiler Explorer for Vim &amp; Neovim</title>
   <meta name="description" content="Fast, local-first live Compiler Explorer for Vim (8.2+/9+) and Neovim (0.10+) on Linux, Windows &amp; macOS. Zero web APIs, zero third-party Python dependencies.">
-  <meta property="og:title" content="vice — Local Compiler Explorer for Vim &amp; Neovim">
-  <meta property="og:description" content="Inspect live demangled assembly, LLVM IR, LLVM-MCA, WebAssembly, Python/JVM/SQLite bytecode, and optimization passes directly in Vim and Neovim.">
+  <meta name="theme-color" content="#13141c">
+  <link rel="canonical" href="https://vstiago.github.io/vice/">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+
+  <!-- Open Graph -->
+  <meta property="og:site_name" content="vice">
+  <meta property="og:locale" content="en_US">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://vstiago.github.io/vice/">
-  <meta property="og:image" content="https://vstiago.github.io/vice/assets/demo-live-sync.gif">
+  <meta property="og:title" content="vice — Local Compiler Explorer for Vim &amp; Neovim">
+  <meta property="og:description" content="Inspect live demangled assembly, LLVM IR, LLVM-MCA, WebAssembly, Python/JVM/SQLite bytecode, and optimization passes directly in Vim and Neovim.">
+  <meta property="og:image" content="https://vstiago.github.io/vice/assets/og-card.png">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="vice — Local Compiler Explorer for Vim and Neovim showing synchronized C++ source and x86-64 assembly">
+
+  <!-- Twitter / X Card -->
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="vice — Local Compiler Explorer for Vim &amp; Neovim">
+  <meta name="twitter:description" content="Live demangled assembly, LLVM IR, LLVM-MCA, WebAssembly, Python/JVM/SQLite bytecode &amp; MCP v2 inside Vim &amp; Neovim. Zero web APIs, zero pip deps.">
+  <meta name="twitter:image" content="https://vstiago.github.io/vice/assets/og-card.png">
+  <meta name="twitter:image:alt" content="vice — Local Compiler Explorer for Vim and Neovim showing synchronized C++ source and x86-64 assembly">
+
+  <!-- Structured Data (JSON-LD) -->
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "vice",
+    "alternateName": "vice-core",
+    "description": "Fast, local-first live Compiler Explorer for Vim (8.2+/9+) and Neovim (0.10+) with 15 built-in compiler and bytecode adapters, 177 offline opcodes, CI codegen regression guard, and zero-dependency MCP v2 server.",
+    "applicationCategory": "DeveloperApplication",
+    "operatingSystem": "Linux, Windows, macOS",
+    "softwareVersion": "0.4.0",
+    "url": "https://vstiago.github.io/vice/",
+    "codeRepository": "https://github.com/vstiago/vice",
+    "downloadUrl": "https://github.com/vstiago/vice/releases/tag/v0.4.0",
+    "license": "https://opensource.org/licenses/MIT",
+    "image": "https://vstiago.github.io/vice/assets/og-card.png",
+    "author": {
+      "@type": "Person",
+      "name": "Tiago Vieira da Silva",
+      "url": "https://github.com/vstiago"
+    },
+    "offers": {
+      "@type": "Offer",
+      "price": "0",
+      "priceCurrency": "USD"
+    }
+  }
+  </script>
   <style>
     :root {
       --bg: #13141c;
