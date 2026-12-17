@@ -19,6 +19,8 @@ let g:vice_show_metrics       = get(g:, 'vice_show_metrics', 0)
 let g:vice_reg_highlight      = get(g:, 'vice_reg_highlight', 1)
 let g:vice_sync_cursor        = get(g:, 'vice_sync_cursor', 1)
 let g:vice_python_cmd         = get(g:, 'vice_python_cmd', '')
+let g:vice_prefer_bundled_core = get(g:, 'vice_prefer_bundled_core', 1)
+let g:vice_diagnostics_loclist = get(g:, 'vice_diagnostics_loclist', 1)
 
 function! s:cmd_open(fargs) abort
   if empty(a:fargs)
@@ -33,8 +35,23 @@ function! s:cmd_open(fargs) abort
   endif
 endfunction
 
-let s:comp_choices = ['auto', 'clang', 'clang++', 'gcc', 'g++', 'llvm-ir', 'ir', 'llvm-mca', 'mca', 'objdump', 'preprocess', 'wasm', 'wat', 'python-dis', 'python', 'python-ast', 'ast', 'java', 'sqlite', 'sql', 'rustc', 'rust', 'msvc', 'cl', 'zig', 'go']
+let s:comp_choices = ['auto', 'clang', 'clang++', 'gcc', 'g++', 'llvm-ir', 'ir', 'llvm-mca', 'mca', 'objdump', 'preprocess', 'pp', 'cpp-e', 'wasm', 'wat', 'python-dis', 'python', 'python-ast', 'ast', 'java', 'sqlite', 'sql', 'rustc', 'rust', 'msvc', 'cl', 'zig', 'go']
 let s:flag_choices = ['-O0', '-O1', '-O2', '-O3', '-Os', '-std=c++20', '-std=c++23', '-Wall', '/Od', '/O2']
+
+function! s:all_comp_choices() abort
+  let l:choices = copy(s:comp_choices)
+  let l:seen = {}
+  for l:c in l:choices
+    let l:seen[l:c] = 1
+  endfor
+  for l:cid in vice#core#cached_compiler_ids()
+    if !has_key(l:seen, l:cid)
+      call add(l:choices, l:cid)
+      let l:seen[l:cid] = 1
+    endif
+  endfor
+  return l:choices
+endfunction
 
 function! s:filter_prefix(items, arglead) abort
   let l:pat = '^' . escape(a:arglead, '\.^$*~[]')
@@ -44,7 +61,7 @@ endfunction
 function! s:complete_open(arglead, cmdline, cursorpos) abort
   let l:parts = split(strpart(a:cmdline, 0, a:cursorpos))
   if len(l:parts) <= 1 || (len(l:parts) == 2 && !empty(a:arglead))
-    return s:filter_prefix(s:comp_choices, a:arglead)
+    return s:filter_prefix(s:all_comp_choices(), a:arglead)
   endif
   return s:filter_prefix(s:flag_choices, a:arglead)
 endfunction
@@ -53,13 +70,21 @@ function! s:complete_compare(arglead, cmdline, cursorpos) abort
   let l:before = strpart(a:cmdline, 0, a:cursorpos)
   let l:parts = split(l:before)
   if len(l:parts) <= 1 || (len(l:parts) == 2 && !empty(a:arglead))
-    return s:filter_prefix(s:comp_choices, a:arglead)
+    return s:filter_prefix(s:all_comp_choices(), a:arglead)
   endif
   let l:prev = empty(a:arglead) ? l:parts[-1] : (len(l:parts) >= 2 ? l:parts[-2] : '')
   if l:prev ==? 'vs' || l:prev ==# '::'
-    return s:filter_prefix(s:comp_choices, a:arglead)
+    return s:filter_prefix(s:all_comp_choices(), a:arglead)
   endif
   return s:filter_prefix(['vs'] + s:flag_choices, a:arglead)
+endfunction
+
+function! s:complete_flags(arglead, cmdline, cursorpos) abort
+  return s:filter_prefix(s:flag_choices, a:arglead)
+endfunction
+
+function! s:complete_snapshot(arglead, cmdline, cursorpos) abort
+  return s:filter_prefix(['clear'], a:arglead)
 endfunction
 
 command! -nargs=* -complete=customlist,s:complete_open ViceOpen
@@ -68,13 +93,13 @@ command! -nargs=* -complete=customlist,s:complete_compare ViceCompare
       \ call vice#core#compare([<f-args>])
 command! -nargs=0 ViceClose
       \ call vice#core#close()
-command! -nargs=* ViceFlags
+command! -nargs=* -complete=customlist,s:complete_flags ViceFlags
       \ call vice#core#set_flags([<f-args>])
 command! -nargs=? ViceRemarks
       \ call vice#core#toggle_remarks(<q-args>)
 command! -nargs=? ViceExplain
       \ call vice#view#explain_opcode(<q-args>)
-command! -bang -nargs=? ViceSnapshot
+command! -bang -nargs=? -complete=customlist,s:complete_snapshot ViceSnapshot
       \ call vice#core#snapshot(<bang>0, <q-args>)
 command! -bang -nargs=* VicePasses
       \ call vice#passes#open(<bang>0, [<f-args>])
@@ -103,6 +128,7 @@ command! -range=% -bang -nargs=? ViceContext
 nnoremap <silent> <Plug>(ViceOpen)            :<C-u>ViceOpen<CR>
 nnoremap <silent> <Plug>(ViceCompare)         :<C-u>ViceCompare<CR>
 nnoremap <silent> <Plug>(ViceClose)           :<C-u>ViceClose<CR>
+nnoremap          <Plug>(ViceFlags)           :ViceFlags<Space>
 nnoremap <silent> <Plug>(ViceToggleHighlight) :<C-u>ViceToggleHighlight<CR>
 nnoremap <silent> <Plug>(ViceToggleSyntax)    :<C-u>ViceToggleSyntax<CR>
 nnoremap <silent> <Plug>(ViceToggleDemangle)  :<C-u>ViceToggleDemangle<CR>
@@ -114,6 +140,7 @@ nnoremap <silent> <Plug>(ViceSnapshot)        :<C-u>ViceSnapshot<CR>
 nnoremap <silent> <Plug>(VicePasses)          :<C-u>VicePasses<CR>
 nnoremap <silent> <Plug>(VicePreprocess)      :<C-u>VicePreprocess<CR>
 nnoremap <silent> <Plug>(ViceCompilers)       :<C-u>ViceCompilers<CR>
+nnoremap <silent> <Plug>(ViceTrust)           :<C-u>ViceTrust<CR>
 nnoremap <silent> <Plug>(ViceCheckHealth)     :<C-u>ViceCheckHealth<CR>
 nnoremap <silent> <Plug>(ViceContext)         :<C-u>ViceContext<CR>
 xnoremap <silent> <Plug>(ViceContext)         :ViceContext<CR>
