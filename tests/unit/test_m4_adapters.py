@@ -134,8 +134,17 @@ def test_zig_adapter_command_and_parsing() -> None:
     )
     spec = adapter.build_command(req)
     assert "-femit-asm={output}" in spec.argv
+    assert "-fllvm" in spec.argv
     assert spec.input_mode == "file"
     assert spec.output_mode == "file"
+
+    no_llvm_req = CompileRequest(
+        source_text="export fn add(a: i32, b: i32) i32 { return a + b; }\n",
+        source_path="math.zig",
+        filetype="zig",
+        extra_args=("-fno-llvm",),
+    )
+    assert "-fllvm" not in adapter.build_command(no_llvm_req).argv
 
     raw = (FIXTURES_DIR / "zig/math_zig.s").read_text(encoding="utf-8")
     parsed = adapter.parse_assembly(raw, req)

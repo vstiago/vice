@@ -56,3 +56,25 @@ def test_unused_label_filter_disabled_keeps_unreferenced_literal() -> None:
     texts = [t for _k, t, _l in _parse(filter_unused_labels=False)]
     assert "??_C@_06DMGDHPLO@unused@:" in texts
     assert "DB 'unused', 00H" in texts
+
+
+def test_interleaved_source_line_markers() -> None:
+    """Real MSVC /FAcs emits '; <N>   : <source>' instead of '; Line <N>'."""
+    cod = (
+        "_TEXT\tSEGMENT\n"
+        "?square@vice_demo@@YAHH@Z PROC\n"
+        "; File C:\\proj\\square.cpp\n"
+        "; 2    : int square(int x) {\n"
+        "  00000\t89 4c 24 08\t mov\t DWORD PTR [rsp+8], ecx\n"
+        "; 3    :     return x * x;\n"
+        "  00004\t0f af c1\t imul\t eax, ecx\n"
+        "; 4    : }\n"
+        "  00007\tc3\t\t ret\t 0\n"
+        "?square@vice_demo@@YAHH@Z ENDP\n"
+        "_TEXT\tENDS\n"
+        "END\n"
+    )
+    parsed = parse_masm_assembly(cod, source_path="square.cpp", demangle=False)
+    assert 2 in parsed.mappings.source_to_asm
+    assert 3 in parsed.mappings.source_to_asm
+    assert 4 in parsed.mappings.source_to_asm

@@ -22,7 +22,8 @@ from vice_core.parsers.gas import ParsedAssembly, strip_comment
 from vice_core.schema import AsmLine, LineKind, LineMappings
 
 _FILE_RE = re.compile(r"^;\s*File\s+(?P<path>.+?)\s*$")
-_LINE_RE = re.compile(r"^;\s*Line\s+(?P<line>\d+)\s*$")
+# MSVC emits `; Line <N>` in `/FA` listings and `; <N>   : <source>` in `/FAs` / `/FAcs`.
+_LINE_RE = re.compile(r"^;\s*(?:Line\s+(?P<line>\d+)\s*$|(?P<sline>\d+)\s*:)")
 _PROC_RE = re.compile(r"^(?P<sym>\S+)\s+PROC\b")
 _ENDP_RE = re.compile(r"^(?P<sym>\S+)\s+ENDP\b")
 _SEG_RE = re.compile(r"^(?P<name>\S+)\s+SEGMENT\b")
@@ -97,7 +98,7 @@ def parse_masm_assembly(
 
         line_m = _LINE_RE.match(stripped)
         if line_m:
-            val = int(line_m.group("line"))
+            val = int(line_m.group("line") or line_m.group("sline"))
             cur_line = val if val >= 1 else None
             continue
 

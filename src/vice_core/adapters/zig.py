@@ -65,11 +65,17 @@ class ZigAdapter:
         cwd_override: str | None = None,
     ) -> CommandSpec:
         exe = self._executable_override or shutil.which("zig") or "zig"
+        # Zig 0.14+ defaults to its self-hosted x86_64 backend in Debug mode,
+        # which silently writes an empty file for ``-femit-asm``. Request the
+        # LLVM backend unless the caller explicitly chose one.
+        user_args = (*project_args, *req.extra_args)
+        llvm_flag = () if any(a in ("-fllvm", "-fno-llvm") for a in user_args) else ("-fllvm",)
         argv = (
             exe,
             "build-obj",
             "-femit-asm={output}",
             "-fno-emit-bin",
+            *llvm_flag,
             *project_args,
             *req.extra_args,
             "{input}",
