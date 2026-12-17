@@ -33,7 +33,10 @@ engine asynchronously over binary NDJSON JSON-RPC 2.0.
 
 :ViceCompare [specA] vs [specB]                                 *:ViceCompare*
         Convenience command opening two synchronized mirrors side-by-side for
-        the current source buffer. With no arguments, compares `-O0` vs `-O3`.
+        the current source buffer. With no arguments, defaults are filetype-
+        aware: `-O0` vs `-O3` (C/C++), `-O0` vs `-O1` (Python), `-C opt-level=0`
+        vs `-C opt-level=3` (Rust), `-g` vs `-g:lines` (Java), `/Od` vs `/O2`
+        (MSVC).
         Examples:
             :ViceCompare
             :ViceCompare clang -O0 vs clang -O3
@@ -220,8 +223,61 @@ Vim users set global variables; Neovim users may call
 `g:vice_python_cmd`        (default: `''`)
         Optional explicit Python 3.11+ executable path or argv list.
 
+`g:vice_prefer_bundled_core` (default: `1`)
+        When `1`, engine discovery prefers the repository's bundled
+        `src/vice_core` over a globally installed `vice` binary. Resolution
+        order: `g:vice_python_cmd` -> bundled `src/vice_core` with Python
+        3.11+ -> installed `vice` CLI on `PATH`.
+
+`g:vice_diagnostics_loclist` (default: `1`)
+        Classic Vim only: populate the window location list with compiler
+        diagnostics (title `'vice diagnostics'`; foreign location lists such
+        as ALE or `:lgrep` are preserved when clearing). Set to `0` to disable
+        location-list updates. Neovim always publishes diagnostics via
+        `vim.diagnostic` instead.
+
 ==============================================================================
-5. CUSTOM COMPILERS & SECURITY                                 *vice-security*
+5. NEOVIM LUA API                                                  *vice-lua*
+
+Neovim users can configure and invoke `vice` from Lua: >lua
+    require("vice").setup({
+      default_compiler = "auto",
+      syntax = "intel",          -- "intel", "att", or "auto"
+      demangle = true,
+      debounce_ms = 400,
+      timeout_ms = 10000,
+      highlights_enabled = true,
+      diff_cues = true,
+      folding = true,
+      show_metrics = false,
+      reg_highlight = true,
+      sync_cursor = true,
+      python_cmd = "",
+      prefer_bundled_core = true,
+      diagnostics_loclist = true,
+      keymaps = {
+        open = "<leader>vo",
+        compare = "<leader>vc",
+        close = "<leader>vq",
+        flags = "<leader>vf",
+        trust = "<leader>vt",
+        explain = "<leader>ve",
+        snapshot = "<leader>vs",
+        passes = "<leader>vp",
+        preprocess = "<leader>vE",
+        context = "<leader>vx",
+      },
+    })
+<
+Unknown option or keymap keys emit a warning via `vim.notify`.
+Available Lua functions: `open()`, `compare()`, `close()`, `set_flags()`,
+`toggle_highlights()`, `toggle_syntax()`, `toggle_demangle()`,
+`toggle_metrics()`, `toggle_reg_highlight()`, `toggle_remarks()`, `explain()`,
+`snapshot()`, `passes()`, `preprocess()`, `trust()`, `list_compilers()`,
+`check_health()`, and `context()`.
+
+==============================================================================
+6. CUSTOM COMPILERS & SECURITY                                 *vice-security*
 
 Custom compiler executables and command templates are loaded ONLY from your
 user-owned configuration file:

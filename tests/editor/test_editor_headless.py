@@ -1062,3 +1062,105 @@ qa!
     if alive:
         os.kill(pid, signal.SIGKILL)
     assert not alive, "vice worker was orphaned after editor exit"
+
+
+@pytest.mark.parametrize("editor", ["nvim", "vim"])
+def test_headless_ux_loclist_preservation_and_status_indicator(editor: str, tmp_path: Path) -> None:
+    out_json = tmp_path / f"{editor}_ux.json"
+    script_path = tmp_path / f"run_{editor}_ux.vim"
+    script_path.write_text(
+        r"""
+set nocompatible
+execute 'set rtp+=' . fnameescape($VICE_TEST_REPO)
+runtime plugin/vice.vim
+
+enew
+let s:buf = bufnr('%')
+let s:res = {}
+
+" 1. Foreign loclist is preserved when vice clears diagnostics (classic Vim).
+if !has('nvim')
+  call setloclist(0, [], 'r', {'title': 'ALE', 'items': [{'bufnr': s:buf, 'lnum': 1, 'text': 'foreign entry'}]})
+  call vice#compat#clear_diagnostics(s:buf)
+  let s:after = getloclist(0, {'title': 1, 'items': 1})
+  let s:res.foreign_preserved = (get(s:after, 'title', '') ==# 'ALE' && len(get(s:after, 'items', [])) == 1)
+else
+  let s:res.foreign_preserved = 1
+endif
+
+" 2. In-flight compiling indicator appears in b:vice_status and clears when done.
+let s:pane = {'compiler_id': 'clang', 'extra_args': ['-O2'], 'dst_bufnr': s:buf, 'compiling': 1, 'last_result': v:null}
+let s:res.compiling_status = vice#view#update_pane_status(s:pane)
+let s:pane.compiling = 0
+let s:res.idle_status = vice#view#update_pane_status(s:pane)
+
+" 3. New <Plug>(ViceTrust) and <Plug>(ViceFlags) mappings exist.
+let s:res.has_plug_trust = !empty(maparg('<Plug>(ViceTrust)', 'n'))
+let s:res.has_plug_flags = !empty(maparg('<Plug>(ViceFlags)', 'n'))
+
+call writefile([json_encode(s:res)], $VICE_TEST_OUT)
+qa!
+""",
+        encoding="utf-8",
+    )
+    res = _run_editor_script(editor, script_path, out_json)
+    assert res["foreign_preserved"], res
+    assert "…" in str(res["compiling_status"]), res
+    assert "…" not in str(res["idle_status"]), res
+    assert res["has_plug_trust"], res
+    assert res["has_plug_flags"], res
+
+
+def test_headless_neovim_lua_setup_validation_and_parity(tmp_path: Path) -> None:
+    out_json = tmp_path / "nvim_lua_setup.json"
+    script_path = tmp_path / "run_nvim_lua_setup.vim"
+    script_path.write_text(
+        r"""
+set nocompatible
+execute 'set rtp+=' . fnameescape($VICE_TEST_REPO)
+runtime plugin/vice.vim
+
+lua << EOF
+local warns = {}
+local orig_notify = vim.notify
+vim.notify = function(msg, level)
+  if level == vim.log.levels.WARN then
+    table.insert(warns, msg)
+  end
+end
+
+local vice = require("vice")
+vice.setup({
+  debounce_ms = 250,
+  diagnostics_loclist = false,
+  bogus_option = true,
+  keymaps = {
+    trust = "<leader>vt",
+    flags = "<leader>vf",
+    bogus_keymap = "<leader>vx",
+  },
+})
+vim.notify = orig_notify
+
+local res = {
+  debounce_ms = vim.g.vice_debounce_ms,
+  diagnostics_loclist = vim.g.vice_diagnostics_loclist,
+  has_check_health = type(vice.check_health) == "function",
+  warn_count = #warns,
+  warns = warns,
+  trust_map = vim.fn.maparg("<leader>vt", "n"),
+  flags_map = vim.fn.maparg("<leader>vf", "n"),
+}
+vim.fn.writefile({ vim.fn.json_encode(res) }, vim.env.VICE_TEST_OUT)
+EOF
+qa!
+""",
+        encoding="utf-8",
+    )
+    res = _run_editor_script("nvim", script_path, out_json)
+    assert res["debounce_ms"] == 250, res
+    assert res["diagnostics_loclist"] == 0, res
+    assert res["has_check_health"] is True, res
+    assert res["warn_count"] == 2, res
+    assert "<Plug>(ViceTrust)" in str(res["trust_map"]), res
+    assert "<Plug>(ViceFlags)" in str(res["flags_map"]), res

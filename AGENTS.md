@@ -48,7 +48,7 @@ src/vice_core/
 ├── rpc.py               # Persistent async NDJSON JSON-RPC 2.0 stdio server (`vice serve`)
 ├── mcp_server.py        # Zero-dep MCP v2 stdio server (`vice mcp`, 6 tools)
 ├── cli.py               # Standalone CLI (`compile`, `diff`, `passes`, `explain`, `list-compilers`, `trust`, `serve`, `mcp`)
-├── adapters/            # 15 built-in adapters (c_cpp, llvm_ir, llvm_mca, wasm, objdump, preprocess, rust, msvc, go, zig, python_dis, python_ast, java, sqlite_vdbe, custom)
+├── adapters/            # 15 registered adapter IDs from 14 modules + `custom` (c_cpp, llvm_ir, llvm_mca, wasm, objdump, preprocess, rust, msvc, go, zig, python_dis, python_ast, java, sqlite_vdbe, custom)
 └── parsers/             # Pure parsers (gas, llvm_ir, llvm_mca, wasm, objdump, masm, plan9, python_dis, python_ast, javap, sqlite_vdbe, opt_pipeline, diagnostics)
 
 plugin/vice.vim          # Commands (:Vice*), <Plug> mappings, global options, highlight autocmds

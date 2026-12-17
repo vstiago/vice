@@ -191,9 +191,15 @@ function! vice#compat#clear_diagnostics(src_bufnr) abort
   if has('nvim')
     call v:lua.vim.diagnostic.reset(s:nvim_diag_ns, a:src_bufnr)
   else
+    if !get(g:, 'vice_diagnostics_loclist', 1)
+      return
+    endif
     let l:winid = bufwinid(a:src_bufnr)
     if l:winid != -1
-      call setloclist(l:winid, [], 'r', {'title': 'vice diagnostics'})
+      let l:info = getloclist(l:winid, {'title': 1})
+      if get(l:info, 'title', '') ==# 'vice diagnostics'
+        call setloclist(l:winid, [], 'r', {'title': 'vice diagnostics'})
+      endif
     endif
   endif
 endfunction
@@ -224,6 +230,9 @@ function! vice#compat#set_diagnostics(src_bufnr, diagnostics) abort
     endfor
     call v:lua.vim.diagnostic.set(s:nvim_diag_ns, a:src_bufnr, l:items, {})
   else
+    if !get(g:, 'vice_diagnostics_loclist', 1)
+      return
+    endif
     let l:winid = bufwinid(a:src_bufnr)
     let l:qf_items = []
     for l:d in a:diagnostics
@@ -412,6 +421,11 @@ function! vice#compat#clear_reg_highlights(bufnr) abort
     call nvim_buf_clear_namespace(a:bufnr, s:nvim_reg_ns, 0, -1)
     return
   endif
+  for l:wkey in keys(s:vim_reg_matches)
+    if win_id2tabwin(str2nr(l:wkey)) == [0, 0]
+      call remove(s:vim_reg_matches, l:wkey)
+    endif
+  endfor
   for l:winid in win_findbuf(a:bufnr)
     let l:wkey = string(l:winid)
     for l:mid in get(s:vim_reg_matches, l:wkey, [])

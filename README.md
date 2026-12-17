@@ -104,7 +104,7 @@ git clone https://github.com/vstiago/vice.git ~/.vim/pack/plugins/start/vice
 | Command | Description |
 |---|---|
 | `:ViceOpen [compiler] [flags...]` | Open a synchronized output pane (auto-routes C/C++, Python, Java, Rust, Go, Zig; e.g. `:ViceOpen clang -O2`, `:ViceOpen llvm-mca`, `:ViceOpen python-dis -O1`). |
-| `:ViceCompare [A] vs [B]` | Open two synchronized mirrors side-by-side (defaults to `-O0 vs -O3`; try `:ViceCompare clang -O2 vs llvm-ir -O1` or `:ViceCompare python-dis -O0 vs python-dis -O1`). |
+| `:ViceCompare [A] vs [B]` | Open two synchronized mirrors side-by-side (filetype-aware defaults: `-O0 vs -O3` for C/C++, `-O0 vs -O1` for Python, `opt-level=0 vs 3` for Rust, `/Od vs /O2` for MSVC; try `:ViceCompare clang -O2 vs llvm-ir -O1`). |
 | `:ViceFlags [flags...]` | Update compiler flags on the current pane/session and recompile immediately. |
 | `:ViceRemarks [pattern]` | Toggle Clang optimization remarks (`-Rpass*`) as inline `note` diagnostics. |
 | `:ViceExplain [mnemonic]` (`K`) | Show offline opcode documentation (x86-64, ARM64, Python, JVM, WebAssembly) in a floating window / popup. |
@@ -119,6 +119,7 @@ git clone https://github.com/vstiago/vice.git ~/.vim/pack/plugins/start/vice
 | `:[range]ViceContext[!] [markdown\|json]` | Copy selected source + exact mapped assembly/IR + flags to clipboard (`+`) and unnamed register (`"`); add `!` to open in a `vice://context` buffer. |
 | `:ViceCompilers` | List detected built-in and user-configured compilers. |
 | `:ViceTrust [path]` | Trust a project `.vice.toml` or `compile_commands.json` by canonical path + SHA-256 hash. |
+| `:ViceCheckHealth` | Check Python 3.11+ engine discovery and compiler availability (Vim; Neovim also supports `:checkhealth vice`). |
 | `:ViceClose` | Close the current mirror (or all mirrors for the current source buffer). |
 
 See `:help vice` ([doc/vice.txt](doc/vice.txt)) for full documentation.

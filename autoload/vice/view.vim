@@ -319,7 +319,9 @@ endfunction
 function! vice#view#update_pane_status(pane, ...) abort
   let l:err_kind = a:0 > 0 ? a:1 : ''
   let l:status = s:pane_status_base(a:pane)
-  if !empty(l:err_kind)
+  if get(a:pane, 'compiling', 0)
+    let l:status .= ' […]'
+  elseif !empty(l:err_kind)
     let l:status .= ' [STALE: ' . l:err_kind . ']'
   elseif type(a:pane.last_result) == v:t_dict && get(a:pane.last_result, 'truncated', 0)
     let l:status .= ' [TRUNCATED]'
@@ -530,6 +532,7 @@ function! vice#view#on_compile_response(src_bufnr, pane_id, sent_tick, err, res)
     return
   endif
 
+  let l:pane.compiling = 0
   let l:diags = get(a:res, 'diagnostics', [])
   let l:pane.diagnostics = l:diags
   call vice#view#render_diagnostics(l:sess)

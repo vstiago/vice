@@ -16,6 +16,7 @@ local OPTION_MAP = {
   sync_cursor = "vice_sync_cursor",
   python_cmd = "vice_python_cmd",
   prefer_bundled_core = "vice_prefer_bundled_core",
+  diagnostics_loclist = "vice_diagnostics_loclist",
 }
 
 local BOOL_KEYS = {
@@ -27,12 +28,22 @@ local BOOL_KEYS = {
   reg_highlight = true,
   sync_cursor = true,
   prefer_bundled_core = true,
+  diagnostics_loclist = true,
 }
 
 --- Configure vice in Neovim (e.g. via lazy.nvim `opts` or `config`).
 ---@param opts table|nil
 function M.setup(opts)
   opts = opts or {}
+  for key, _ in pairs(opts) do
+    if key ~= "keymaps" and OPTION_MAP[key] == nil then
+      vim.notify(
+        string.format("[vice] Unknown setup() option: %q", tostring(key)),
+        vim.log.levels.WARN
+      )
+    end
+  end
+
   for key, g_name in pairs(OPTION_MAP) do
     local val = opts[key]
     if val ~= nil then
@@ -53,6 +64,7 @@ function M.setup(opts)
       open = "<Plug>(ViceOpen)",
       compare = "<Plug>(ViceCompare)",
       close = "<Plug>(ViceClose)",
+      flags = "<Plug>(ViceFlags)",
       toggle_highlight = "<Plug>(ViceToggleHighlight)",
       toggle_syntax = "<Plug>(ViceToggleSyntax)",
       toggle_demangle = "<Plug>(ViceToggleDemangle)",
@@ -64,12 +76,18 @@ function M.setup(opts)
       passes = "<Plug>(VicePasses)",
       preprocess = "<Plug>(VicePreprocess)",
       compilers = "<Plug>(ViceCompilers)",
+      trust = "<Plug>(ViceTrust)",
       check_health = "<Plug>(ViceCheckHealth)",
       context = "<Plug>(ViceContext)",
     }
     for action, lhs in pairs(opts.keymaps) do
       local rhs = map_targets[action]
-      if rhs and type(lhs) == "string" and lhs ~= "" then
+      if rhs == nil then
+        vim.notify(
+          string.format("[vice] Unknown setup() keymap action: %q", tostring(action)),
+          vim.log.levels.WARN
+        )
+      elseif type(lhs) == "string" and lhs ~= "" then
         local modes = action == "context" and { "n", "x" } or "n"
         vim.keymap.set(modes, lhs, rhs, { silent = true, desc = "vice: " .. action })
       end
@@ -142,6 +160,10 @@ end
 
 function M.list_compilers()
   vim.fn["vice#core#list_compilers"]()
+end
+
+function M.check_health()
+  vim.fn["vice#bootstrap#check_health"]()
 end
 
 function M.context(opts)

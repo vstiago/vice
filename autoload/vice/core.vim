@@ -257,6 +257,8 @@ function! vice#core#compile_pane(src_bufnr, pane_id) abort
   if l:req_id > 0
     let l:pane.last_request_id = l:req_id
     let l:pane.last_tick = l:tick
+    let l:pane.compiling = 1
+    call vice#view#update_pane_status(l:pane)
   endif
   return l:req_id
 endfunction
@@ -312,6 +314,12 @@ function! vice#core#set_flags(extra_args) abort
   if empty(l:sess)
     call vice#compat#notify('No active vice pane for current buffer.', 'warn')
     return
+  endif
+  if len(l:sess.mirrors) > 1
+    call vice#compat#notify(
+          \ 'Updated flags on all ' . len(l:sess.mirrors) . ' panes (run :ViceFlags inside a pane to edit just one).',
+          \ 'warn'
+          \ )
   endif
   for l:p in values(l:sess.mirrors)
     let l:p.extra_args = copy(l:args)
@@ -378,10 +386,14 @@ function! vice#core#toggle_syntax() abort
     call vice#compat#notify('No active vice pane for current buffer.', 'warn')
     return ''
   endif
-  let l:next = ''
+  let l:ids = vice#view#sorted_pane_ids(l:sess.mirrors)
+  if empty(l:ids)
+    return ''
+  endif
+  let l:first = l:sess.mirrors[l:ids[0]]
+  let l:next = l:first.syntax ==# 'intel' ? 'att' : 'intel'
   for l:p in values(l:sess.mirrors)
-    let l:p.syntax = l:p.syntax ==# 'intel' ? 'att' : 'intel'
-    let l:next = l:p.syntax
+    let l:p.syntax = l:next
   endfor
   call vice#compat#notify('Syntax flavor: ' . l:next, 'info')
   call vice#core#compile_all_mirrors(l:sess.src_bufnr)
@@ -484,10 +496,14 @@ function! vice#core#toggle_demangle() abort
     call vice#compat#notify('No active vice pane for current buffer.', 'warn')
     return 0
   endif
-  let l:next = 0
+  let l:ids = vice#view#sorted_pane_ids(l:sess.mirrors)
+  if empty(l:ids)
+    return 0
+  endif
+  let l:first = l:sess.mirrors[l:ids[0]]
+  let l:next = l:first.demangle ? 0 : 1
   for l:p in values(l:sess.mirrors)
-    let l:p.demangle = l:p.demangle ? 0 : 1
-    let l:next = l:p.demangle
+    let l:p.demangle = l:next
   endfor
   call vice#compat#notify('Demangling ' . (l:next ? 'enabled' : 'disabled'), 'info')
   call vice#core#compile_all_mirrors(l:sess.src_bufnr)
@@ -543,6 +559,12 @@ function! s:on_trust_done(src_bufnr, target, err, res) abort
   call vice#core#compile_all_mirrors(a:src_bufnr)
 endfunction
 
+let s:cached_compiler_ids = []
+
+function! vice#core#cached_compiler_ids() abort
+  return copy(s:cached_compiler_ids)
+endfunction
+
 function! vice#core#list_compilers() abort
   call vice#rpc#request('list_compilers', {}, function('s:on_list_compilers'))
 endfunction
@@ -553,14 +575,19 @@ function! s:on_list_compilers(err, res) abort
     return
   endif
   let l:list = get(a:res, 'compilers', [])
-  echohl Title
-  echo '=== vice Compilers ==='
-  echohl None
+  let l:ids = []
+  let l:out = ['=== vice Compilers ===']
   for l:c in l:list
+    let l:cid = get(l:c, 'id', '')
+    if !empty(l:cid)
+      call add(l:ids, l:cid)
+    endif
     let l:avail = get(l:c, 'available', 0) ? 'OK     ' : 'MISSING'
     let l:target = empty(get(l:c, 'target', '')) ? '' : (' [' . l:c.target . ']')
-    echo '  ' . l:avail . ' ' . l:c.id . ' (' . get(l:c, 'source', 'builtin') . ')' . l:target . ' -> ' . get(l:c, 'executable', '')
+    call add(l:out, '  ' . l:avail . ' ' . l:cid . ' (' . get(l:c, 'source', 'builtin') . ')' . l:target . ' -> ' . get(l:c, 'executable', ''))
   endfor
+  let s:cached_compiler_ids = l:ids
+  echo join(l:out, "\n")
 endfunction
 
 function! s:clear_augroup(name) abort
