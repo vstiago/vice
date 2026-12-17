@@ -97,27 +97,49 @@ function! vice#compat#clear_highlights(bufnr) abort
   endif
 endfunction
 
-function! vice#compat#highlight_line(bufnr, lnum, color_index) abort
-  if !bufexists(a:bufnr) || a:lnum < 1
+function! vice#compat#highlight_lines(bufnr, items) abort
+  if !bufexists(a:bufnr) || empty(a:items)
     return
   endif
-  let l:idx = ((a:color_index - 1) % s:hl_count) + 1
   if has('nvim')
     let l:line_count = nvim_buf_line_count(a:bufnr)
-    if a:lnum > l:line_count
-      return
-    endif
-    call nvim_buf_set_extmark(a:bufnr, s:nvim_hl_ns, a:lnum - 1, 0, {
-          \ 'line_hl_group': 'ViceLine' . l:idx,
-          \ 'priority': 10,
-          \ })
+    for l:item in a:items
+      let l:lnum = l:item[0]
+      if l:lnum < 1 || l:lnum > l:line_count
+        continue
+      endif
+      let l:idx = ((l:item[1] - 1) % s:hl_count) + 1
+      call nvim_buf_set_extmark(a:bufnr, s:nvim_hl_ns, l:lnum - 1, 0, {
+            \ 'line_hl_group': 'ViceLine' . l:idx,
+            \ 'priority': 10,
+            \ })
+    endfor
   else
     call vice#compat#ensure_signs_defined()
-    call sign_place(0, 'vice_hl', 'ViceLineSign' . l:idx, a:bufnr, {
-          \ 'lnum': a:lnum,
-          \ 'priority': 10,
-          \ })
+    let l:signs = []
+    for l:item in a:items
+      let l:lnum = l:item[0]
+      if l:lnum < 1
+        continue
+      endif
+      let l:idx = ((l:item[1] - 1) % s:hl_count) + 1
+      call add(l:signs, {
+            \ 'id': 0,
+            \ 'group': 'vice_hl',
+            \ 'name': 'ViceLineSign' . l:idx,
+            \ 'buffer': a:bufnr,
+            \ 'lnum': l:lnum,
+            \ 'priority': 10,
+            \ })
+    endfor
+    if !empty(l:signs)
+      call sign_placelist(l:signs)
+    endif
   endif
+endfunction
+
+function! vice#compat#highlight_line(bufnr, lnum, color_index) abort
+  call vice#compat#highlight_lines(a:bufnr, [[a:lnum, a:color_index]])
 endfunction
 
 function! vice#compat#set_stale_dim(bufnr, enabled) abort
@@ -128,28 +150,36 @@ function! vice#compat#set_stale_dim(bufnr, enabled) abort
     call nvim_buf_clear_namespace(a:bufnr, s:nvim_stale_ns, 0, -1)
     if a:enabled
       let l:count = nvim_buf_line_count(a:bufnr)
-      let l:lnum = 0
-      while l:lnum < l:count
-        call nvim_buf_set_extmark(a:bufnr, s:nvim_stale_ns, l:lnum, 0, {
-              \ 'line_hl_group': 'ViceStale',
+      if l:count > 0
+        call nvim_buf_set_extmark(a:bufnr, s:nvim_stale_ns, 0, 0, {
+              \ 'end_row': l:count,
+              \ 'hl_group': 'ViceStale',
+              \ 'hl_eol': v:true,
               \ 'priority': 25,
               \ })
-        let l:lnum += 1
-      endwhile
+      endif
     endif
   else
     call sign_unplace('vice_stale', {'buffer': a:bufnr})
     if a:enabled
       call vice#compat#ensure_signs_defined()
-      let l:lines = getbufline(a:bufnr, 1, '$')
+      let l:count = len(getbufline(a:bufnr, 1, '$'))
+      let l:signs = []
       let l:lnum = 1
-      while l:lnum <= len(l:lines)
-        call sign_place(0, 'vice_stale', 'ViceStaleSign', a:bufnr, {
+      while l:lnum <= l:count
+        call add(l:signs, {
+              \ 'id': 0,
+              \ 'group': 'vice_stale',
+              \ 'name': 'ViceStaleSign',
+              \ 'buffer': a:bufnr,
               \ 'lnum': l:lnum,
               \ 'priority': 25,
               \ })
         let l:lnum += 1
       endwhile
+      if !empty(l:signs)
+        call sign_placelist(l:signs)
+      endif
     endif
   endif
 endfunction

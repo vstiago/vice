@@ -152,7 +152,6 @@ class _GnuStyleAdapter:
         self._target_override = target_override
         self._version_override = version_override
         self._demangler = demangler
-        self._probe_cache: dict[str, tuple[str, str]] = {}
 
     @property
     def id(self) -> str:
@@ -176,12 +175,7 @@ class _GnuStyleAdapter:
     def _get_version_and_target(self, executable: str) -> tuple[str, str]:
         if self._version_override is not None or self._target_override is not None:
             return (self._version_override or "", self._target_override or "")
-        cached = self._probe_cache.get(executable)
-        if cached is not None:
-            return cached
-        probed = _probe_compiler(executable)
-        self._probe_cache[executable] = probed
-        return probed
+        return _probe_compiler(executable)
 
     def detect(self) -> CompilerDescriptor:
         exe = self._resolve_driver(self._default_lang)

@@ -203,3 +203,79 @@ def test_cli_compile_json_with_real_clang(tmp_path: Path) -> None:
     assert result.schema_version == SCHEMA_VERSION
     assert result.stats.instruction_count > 0
     assert any("square" in line.text for line in result.lines)
+
+
+def test_rpc_diff_by_cached_pane_id(tmp_path: Path) -> None:
+    """Compiling two panes caches their assembly lines so diff can pass pane IDs only."""
+    reg = CompilerRegistry(user_config_path=tmp_path / "missing.toml", load_plugins=False)
+    server = RpcServer(registry=reg, trust_store=WorkspaceTrustStore(tmp_path / "trust.json"))
+
+    requests = [
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "compile",
+            "params": {
+                "pane_id": "left",
+                "source_text": "def f(x):\n    assert x > 0\n    return x * x\n",
+                "filetype": "python",
+                "compiler_id": "python",
+                "extra_args": ["-O0"],
+            },
+        },
+        {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "compile",
+            "params": {
+                "pane_id": "right",
+                "source_text": "def f(x):\n    assert x > 0\n    return x * x\n",
+                "filetype": "python",
+                "compiler_id": "python",
+                "extra_args": ["-O1"],
+            },
+        },
+    ]
+    out = io.BytesIO()
+    for req in requests:
+        server.handle_line(json.dumps(req).encode("utf-8") + b"\n", out)
+    for t in list(server._threads):
+        t.join(timeout=5.0)
+    msgs = [json.loads(line) for line in out.getvalue().decode("utf-8").splitlines()]
+    assert len(msgs) == 2
+    assert all(m["result"]["ok"] for m in msgs)
+
+    # Now diff purely by pane IDs (zero assembly lines sent in request).
+    diff_out = io.BytesIO()
+    server.handle_line(
+        json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "diff",
+                "params": {"left_pane": "left", "right_pane": "right"},
+            }
+        ).encode("utf-8")
+        + b"\n",
+        diff_out,
+    )
+    diff_msg = json.loads(diff_out.getvalue().decode("utf-8"))
+    assert "result" in diff_msg
+    assert diff_msg["result"]["left_cues"]
+
+    # Unknown pane ID without fallback lines yields ERR_INVALID_PARAMS (-32602).
+    err_out = io.BytesIO()
+    server.handle_line(
+        json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "diff",
+                "params": {"left_pane": "missing", "right_pane": "right"},
+            }
+        ).encode("utf-8")
+        + b"\n",
+        err_out,
+    )
+    err_msg = json.loads(err_out.getvalue().decode("utf-8"))
+    assert err_msg["error"]["code"] == -32602

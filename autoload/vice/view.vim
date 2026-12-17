@@ -105,36 +105,57 @@ function! s:extract_reg_or_ssa_token(line, col1, ft) abort
   return {}
 endfunction
 
+let s:reg_hl_cache = {}
+
 function! vice#view#highlight_reg_under_cursor(bufnr) abort
   if !bufexists(a:bufnr) || bufnr('%') != a:bufnr
     return 0
   endif
   if !get(g:, 'vice_reg_highlight', 1)
-    call vice#compat#clear_reg_highlights(a:bufnr)
-    return 0
-  endif
-
-  let l:line = getline('.')
-  let l:col1 = col('.')
-  let l:ft = getbufvar(a:bufnr, '&filetype', '')
-  let l:tok = s:extract_reg_or_ssa_token(l:line, l:col1, l:ft)
-  if empty(l:tok)
+    if has_key(s:reg_hl_cache, a:bufnr)
+      call remove(s:reg_hl_cache, a:bufnr)
+    endif
     call vice#compat#clear_reg_highlights(a:bufnr)
     return 0
   endif
 
   let l:cur_lnum = line('.')
+  let l:tick = getbufvar(a:bufnr, 'changedtick', -1)
+  let l:line = getline('.')
+  let l:col1 = col('.')
+  let l:ft = getbufvar(a:bufnr, '&filetype', '')
+  let l:tok = s:extract_reg_or_ssa_token(l:line, l:col1, l:ft)
+  if empty(l:tok)
+    let l:prev = get(s:reg_hl_cache, a:bufnr, {})
+    if get(l:prev, 'key', 'x') ==# '' && get(l:prev, 'tick', -2) == l:tick
+      return 0
+    endif
+    let s:reg_hl_cache[a:bufnr] = {'line': l:cur_lnum, 'key': '', 'tick': l:tick, 'count': 0}
+    call vice#compat#clear_reg_highlights(a:bufnr)
+    return 0
+  endif
+
+  let l:tok_key = l:tok.kind . ':' . (l:tok.kind ==# 'ssa' ? l:tok.token : join(l:tok.members, ','))
+  let l:prev = get(s:reg_hl_cache, a:bufnr, {})
+  if get(l:prev, 'line', -1) == l:cur_lnum
+        \ && get(l:prev, 'key', '') ==# l:tok_key
+        \ && get(l:prev, 'tick', -2) == l:tick
+    return get(l:prev, 'count', 0)
+  endif
+
   let l:total = line('$')
   let l:min_ln = max([1, l:cur_lnum - 400])
   let l:max_ln = min([l:total, l:cur_lnum + 400])
+  " Read the ±400-line window once instead of issuing hundreds of getline(ln) calls.
+  let l:window = getline(l:min_ln, l:max_ln)
 
   let l:start_ln = l:cur_lnum
-  while l:start_ln > l:min_ln && !s:is_func_boundary(getline(l:start_ln))
+  while l:start_ln > l:min_ln && !s:is_func_boundary(l:window[l:start_ln - l:min_ln])
     let l:start_ln -= 1
   endwhile
   let l:end_ln = l:cur_lnum
   while l:end_ln < l:max_ln
-    if l:end_ln + 1 <= l:max_ln && s:is_func_boundary(getline(l:end_ln + 1))
+    if l:end_ln + 1 <= l:max_ln && s:is_func_boundary(l:window[l:end_ln + 1 - l:min_ln])
       break
     endif
     let l:end_ln += 1
@@ -151,7 +172,7 @@ function! vice#view#highlight_reg_under_cursor(bufnr) abort
   let l:spans = []
   let l:ln = l:start_ln
   while l:ln <= l:end_ln
-    let l:text = getline(l:ln)
+    let l:text = l:window[l:ln - l:min_ln]
     let l:pos = 0
     while l:pos < len(l:text)
       let l:m = matchstrpos(l:text, l:pat, l:pos)
@@ -176,7 +197,9 @@ function! vice#view#highlight_reg_under_cursor(bufnr) abort
     let l:ln += 1
   endwhile
 
-  return vice#compat#set_reg_highlights(a:bufnr, l:spans)
+  let l:count = vice#compat#set_reg_highlights(a:bufnr, l:spans)
+  let s:reg_hl_cache[a:bufnr] = {'line': l:cur_lnum, 'key': l:tok_key, 'tick': l:tick, 'count': l:count}
+  return l:count
 endfunction
 
 function! vice#view#toggle_reg_highlight() abort
@@ -311,19 +334,20 @@ function! vice#view#update_pane_status(pane, ...) abort
   return l:status
 endfunction
 
-function! vice#view#render_highlights(sess) abort
+function! vice#view#render_highlights(sess, ...) abort
   if empty(a:sess) || !bufexists(a:sess.src_bufnr)
     return
   endif
-
-  call vice#compat#clear_highlights(a:sess.src_bufnr)
-  for l:pane in values(a:sess.mirrors)
-    if bufexists(l:pane.dst_bufnr)
-      call vice#compat#clear_highlights(l:pane.dst_bufnr)
-    endif
-  endfor
+  let l:target_pane_id = a:0 >= 1 ? a:1 : ''
 
   if !get(a:sess, 'highlights_enabled', 1)
+    call vice#compat#clear_highlights(a:sess.src_bufnr)
+    for l:pane in values(a:sess.mirrors)
+      if bufexists(l:pane.dst_bufnr)
+        call vice#compat#clear_highlights(l:pane.dst_bufnr)
+      endif
+    endfor
+    let a:sess._last_color_for_src = {}
     return
   endif
 
@@ -341,30 +365,46 @@ function! vice#view#render_highlights(sess) abort
 
   let l:sorted_lines = sort(map(keys(l:all_src_lines), 'str2nr(v:val)'), 'n')
   let l:color_for_src = {}
+  let l:src_items = []
   let l:color_idx = 1
   for l:src_line in l:sorted_lines
     let l:color_for_src[l:src_line] = l:color_idx
-    call vice#compat#highlight_line(a:sess.src_bufnr, l:src_line, l:color_idx)
+    call add(l:src_items, [l:src_line, l:color_idx])
     let l:color_idx += 1
   endfor
 
-  for l:pane in values(a:sess.mirrors)
-    if type(l:pane.last_result) != v:t_dict || !get(l:pane.last_result, 'ok', 0)
-      continue
-    endif
+  " If the color assignment is unchanged and a single pane responded, only re-render that pane.
+  let l:single_pane_only = !empty(l:target_pane_id)
+        \ && has_key(a:sess.mirrors, l:target_pane_id)
+        \ && get(a:sess, '_last_color_for_src', {}) == l:color_for_src
+  let a:sess._last_color_for_src = l:color_for_src
+
+  if !l:single_pane_only
+    call vice#compat#clear_highlights(a:sess.src_bufnr)
+    call vice#compat#highlight_lines(a:sess.src_bufnr, l:src_items)
+  endif
+
+  let l:panes = l:single_pane_only ? [a:sess.mirrors[l:target_pane_id]] : values(a:sess.mirrors)
+  for l:pane in l:panes
     if !bufexists(l:pane.dst_bufnr)
       continue
     endif
+    call vice#compat#clear_highlights(l:pane.dst_bufnr)
+    if type(l:pane.last_result) != v:t_dict || !get(l:pane.last_result, 'ok', 0)
+      continue
+    endif
     let l:s2a = get(get(l:pane.last_result, 'mappings', {}), 'source_to_asm', {})
+    let l:dst_items = []
     for [l:line_key, l:asm_lines] in items(l:s2a)
       let l:cidx = get(l:color_for_src, str2nr(l:line_key), 0)
       if l:cidx <= 0
         continue
       endif
       for l:asm_lnum in l:asm_lines
-        call vice#compat#highlight_line(l:pane.dst_bufnr, l:asm_lnum, l:cidx)
+        call add(l:dst_items, [l:asm_lnum, l:cidx])
       endfor
     endfor
+    call vice#compat#highlight_lines(l:pane.dst_bufnr, l:dst_items)
   endfor
 endfunction
 
@@ -503,7 +543,7 @@ function! vice#view#on_compile_response(src_bufnr, pane_id, sent_tick, err, res)
     call vice#compat#set_stale_dim(l:pane.dst_bufnr, 0)
 
     call vice#view#update_pane_status(l:pane)
-    call vice#view#render_highlights(l:sess)
+    call vice#view#render_highlights(l:sess, l:pane.pane_id)
     call vice#view#render_metrics(l:sess)
     call vice#view#refresh_semantic_diff(l:sess)
   elseif get(a:res, 'error_kind', '') ==# 'cancelled'
@@ -613,25 +653,35 @@ function! vice#view#refresh_snapshot_diff(sess, pane) abort
   let l:src_bufnr = a:sess.src_bufnr
   let l:pane_id = a:pane.pane_id
   let l:dst_bufnr = a:pane.dst_bufnr
-  let l:cur_lines = map(copy(get(a:pane.last_result, 'lines', [])), 'get(v:val, "text", "")')
   call vice#rpc#request(
         \ 'diff',
-        \ {'left_lines': l:snap.lines, 'right_lines': l:cur_lines},
-        \ {err, res -> s:on_snapshot_diff_response(l:my_seq, l:src_bufnr, l:pane_id, l:dst_bufnr, err, res)}
+        \ {'left_lines': l:snap.lines, 'right_pane': l:pane_id},
+        \ {err, res -> s:on_snapshot_diff_response(l:my_seq, l:src_bufnr, l:pane_id, l:dst_bufnr, 1, err, res)}
         \ )
   return 1
 endfunction
 
-function! s:on_snapshot_diff_response(seq, src_bufnr, pane_id, dst_bufnr, err, res) abort
-  if type(a:err) == v:t_dict || type(a:res) != v:t_dict
-    return
-  endif
+function! s:on_snapshot_diff_response(seq, src_bufnr, pane_id, dst_bufnr, allow_fallback, err, res) abort
   let l:sess = vice#core#get_session(a:src_bufnr)
   if empty(l:sess) || !has_key(l:sess.mirrors, a:pane_id)
     return
   endif
   let l:pane = l:sess.mirrors[a:pane_id]
   if type(get(l:pane, 'snapshot', v:null)) != v:t_dict || get(l:pane, 'snapshot_diff_seq', 0) != a:seq
+    return
+  endif
+  if type(a:err) == v:t_dict
+    if a:allow_fallback && type(l:pane.last_result) == v:t_dict
+      let l:cur_lines = map(copy(get(l:pane.last_result, 'lines', [])), 'get(v:val, "text", "")')
+      call vice#rpc#request(
+            \ 'diff',
+            \ {'left_lines': l:pane.snapshot.lines, 'right_lines': l:cur_lines},
+            \ {err, res -> s:on_snapshot_diff_response(a:seq, a:src_bufnr, a:pane_id, a:dst_bufnr, 0, err, res)}
+            \ )
+    endif
+    return
+  endif
+  if type(a:res) != v:t_dict
     return
   endif
   call vice#compat#apply_diff_cues(a:dst_bufnr, get(a:res, 'right_cues', {}))
@@ -677,21 +727,39 @@ function! vice#view#refresh_semantic_diff(sess) abort
   let s:diff_seq += 1
   let l:my_seq = s:diff_seq
   let l:src_bufnr = a:sess.src_bufnr
-  let l:left_lines = map(copy(get(l:left.last_result, 'lines', [])), 'get(v:val, "text", "")')
-  let l:right_lines = map(copy(get(l:right.last_result, 'lines', [])), 'get(v:val, "text", "")')
   call vice#rpc#request(
         \ 'diff',
-        \ {'left_lines': l:left_lines, 'right_lines': l:right_lines},
-        \ {err, res -> s:on_diff_response(l:my_seq, l:src_bufnr, l:left.dst_bufnr, l:right.dst_bufnr, err, res)}
+        \ {'left_pane': l:left.pane_id, 'right_pane': l:right.pane_id},
+        \ {err, res -> s:on_diff_response(l:my_seq, l:src_bufnr, l:left.dst_bufnr, l:right.dst_bufnr, 1, err, res)}
         \ )
 endfunction
 
-function! s:on_diff_response(seq, src_bufnr, left_bufnr, right_bufnr, err, res) abort
-  if a:seq != s:diff_seq || type(a:err) == v:t_dict || type(a:res) != v:t_dict
+function! s:on_diff_response(seq, src_bufnr, left_bufnr, right_bufnr, allow_fallback, err, res) abort
+  if a:seq != s:diff_seq
     return
   endif
   let l:sess = vice#core#get_session(a:src_bufnr)
   if empty(l:sess) || len(l:sess.mirrors) != 2
+    return
+  endif
+  if type(a:err) == v:t_dict
+    if a:allow_fallback
+      let l:ids = vice#view#sorted_pane_ids(l:sess.mirrors)
+      let l:left = l:sess.mirrors[l:ids[0]]
+      let l:right = l:sess.mirrors[l:ids[1]]
+      if type(l:left.last_result) == v:t_dict && type(l:right.last_result) == v:t_dict
+        let l:left_lines = map(copy(get(l:left.last_result, 'lines', [])), 'get(v:val, "text", "")')
+        let l:right_lines = map(copy(get(l:right.last_result, 'lines', [])), 'get(v:val, "text", "")')
+        call vice#rpc#request(
+              \ 'diff',
+              \ {'left_lines': l:left_lines, 'right_lines': l:right_lines},
+              \ {err, res -> s:on_diff_response(a:seq, a:src_bufnr, a:left_bufnr, a:right_bufnr, 0, err, res)}
+              \ )
+      endif
+    endif
+    return
+  endif
+  if type(a:res) != v:t_dict
     return
   endif
   for l:p in values(l:sess.mirrors)
