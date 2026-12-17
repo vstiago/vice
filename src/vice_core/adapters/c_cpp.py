@@ -247,7 +247,10 @@ class _GnuStyleAdapter:
         argv.extend(combined_user_args)
 
         # Ensure `-x <lang>` is set for stdin compilation unless user explicitly overrode `-x`.
-        if "-x" not in combined_user_args:
+        has_x = any(
+            arg == "-x" or (arg.startswith("-x") and len(arg) > 2) for arg in combined_user_args
+        )
+        if not has_x:
             argv.extend(["-x", lang])
 
         argv.extend(["-", "-o", "-"])

@@ -19,6 +19,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import IO
 
 from vice_core.proctree import ProcessTree, popen_creation_flags, popen_new_session
 from vice_core.schema import CommandSpec
@@ -82,16 +83,15 @@ class _Capture:
 
 
 def _read_stream_capped(
-    stream: object,
+    stream: IO[bytes] | None,
     capture: _Capture,
     on_overflow: Callable[[], None] | None = None,
 ) -> None:
-    read_fn = getattr(stream, "read", None)
-    if read_fn is None:
+    if stream is None:
         return
     try:
         while True:
-            chunk: bytes = read_fn(65536)
+            chunk = stream.read(65536)
             if not chunk:
                 break
             if capture.add(chunk) and on_overflow is not None:
@@ -101,18 +101,17 @@ def _read_stream_capped(
         pass
 
 
-def _write_stdin(stream: object, data: bytes) -> None:
-    write_fn = getattr(stream, "write", None)
-    close_fn = getattr(stream, "close", None)
+def _write_stdin(stream: IO[bytes] | None, data: bytes) -> None:
+    if stream is None:
+        return
     try:
-        if write_fn is not None and data:
-            write_fn(data)
+        if data:
+            stream.write(data)
     except (BrokenPipeError, OSError, ValueError):
         pass
     finally:
-        if close_fn is not None:
-            with contextlib.suppress(OSError):
-                close_fn()
+        with contextlib.suppress(OSError):
+            stream.close()
 
 
 def run_command_spec(

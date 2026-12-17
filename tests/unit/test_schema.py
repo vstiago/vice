@@ -197,3 +197,60 @@ def test_command_spec_validation() -> None:
 
     with pytest.raises(ValueError, match="must not be empty"):
         CommandSpec(argv=())
+
+
+def test_command_spec_and_line_mappings_are_truly_immutable() -> None:
+    spec = CommandSpec(argv=("clang++", "-S"), env={"A": "1"})
+    with pytest.raises(TypeError):
+        spec.env["B"] = "2"  # type: ignore[index]
+
+    mappings = LineMappings(
+        source_to_asm={1: (1,)},
+        asm_to_source={1: SourceLocation(file_id=0, line=1)},
+    )
+    with pytest.raises(TypeError):
+        mappings.source_to_asm[2] = (2,)  # type: ignore[index]
+    with pytest.raises(TypeError):
+        mappings.asm_to_source[2] = SourceLocation(file_id=0, line=2)  # type: ignore[index]
+
+
+def test_c_cpp_joined_dash_x_not_duplicated() -> None:
+    from vice_core.adapters.c_cpp import ClangAdapter
+    from vice_core.schema import CompileRequest
+
+    adapter = ClangAdapter(
+        executable_override="clang++",
+        target_override="x86_64-linux-gnu",
+        version_override="clang 18",
+    )
+    req = CompileRequest(
+        source_text="int f() { return 1; }\n",
+        filetype="cpp",
+        extra_args=("-xc",),
+    )
+    spec = adapter.build_command(req)
+    assert "-xc" in spec.argv
+    assert "-x" not in spec.argv
+
+
+def test_workspace_trust_store_concurrent_trust(tmp_path: object) -> None:
+    import threading
+    from pathlib import Path
+
+    from vice_core.config import WorkspaceTrustStore
+
+    assert isinstance(tmp_path, Path)
+    store = WorkspaceTrustStore(tmp_path / "trust.json")
+    files = []
+    for i in range(8):
+        p = tmp_path / f"cfg_{i}.toml"
+        p.write_text(f"extra_args = ['-O{i % 3}']\n", encoding="utf-8")
+        files.append(p)
+
+    threads = [threading.Thread(target=store.trust, args=(f,)) for f in files]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=5.0)
+
+    assert all(store.is_trusted(f) for f in files)

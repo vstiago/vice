@@ -406,6 +406,134 @@ class RpcServer:
             self._send_error(out, req_id, ERR_INTERNAL, f"{type(exc).__name__}: {exc}")
             return True
 
+    def _handle_ping(
+        self, out: BinaryIO, req_id: int | str | None, _params: Mapping[str, Any]
+    ) -> bool:
+        self._send_result(
+            out,
+            req_id,
+            {"pong": True, "version": __version__, "schema_version": SCHEMA_VERSION},
+        )
+        return True
+
+    def _handle_health(
+        self, out: BinaryIO, req_id: int | str | None, _params: Mapping[str, Any]
+    ) -> bool:
+        # Adapter probing can spawn compilers: never block the reader thread on it.
+        self._spawn_job(
+            out,
+            req_id,
+            f"__health__:{req_id!r}",
+            lambda _job: self._health_payload(),
+            "health cancelled",
+            finish_on_shutdown=True,
+        )
+        return True
+
+    def _handle_list_compilers(
+        self, out: BinaryIO, req_id: int | str | None, _params: Mapping[str, Any]
+    ) -> bool:
+        self._spawn_job(
+            out,
+            req_id,
+            f"__list_compilers__:{req_id!r}",
+            lambda _job: self._list_compilers_payload(),
+            "list_compilers cancelled",
+            finish_on_shutdown=True,
+        )
+        return True
+
+    def _handle_compile(
+        self, out: BinaryIO, req_id: int | str | None, params: Mapping[str, Any]
+    ) -> bool:
+        self._handle_compile_async(out, req_id, params)
+        return True
+
+    def _handle_opt_pipeline(
+        self, out: BinaryIO, req_id: int | str | None, params: Mapping[str, Any]
+    ) -> bool:
+        self._handle_opt_pipeline_async(out, req_id, params)
+        return True
+
+    def _handle_cancel(
+        self, out: BinaryIO, req_id: int | str | None, params: Mapping[str, Any]
+    ) -> bool:
+        cancelled = False
+        if "pane_id" in params and isinstance(params["pane_id"], str):
+            cancelled = self._cancel_pane(params["pane_id"]) or cancelled
+        target_id = params.get("request_id")
+        if isinstance(target_id, (int, str)) and not isinstance(target_id, bool):
+            cancelled = self._cancel_request_id(target_id) or cancelled
+        self._send_result(out, req_id, {"cancelled": cancelled})
+        return True
+
+    def _handle_trust(
+        self, out: BinaryIO, req_id: int | str | None, params: Mapping[str, Any]
+    ) -> bool:
+        raw_path = params.get("path")
+        if not isinstance(raw_path, str) or not raw_path:
+            self._send_error(out, req_id, ERR_INVALID_PARAMS, "trust requires a 'path' string")
+            return True
+        try:
+            digest = self._trust_store.trust(Path(raw_path))
+        except (FileNotFoundError, SecurityBoundaryError) as exc:
+            self._send_error(out, req_id, ERR_INVALID_PARAMS, str(exc))
+            return True
+        self._send_result(out, req_id, {"trusted": True, "path": raw_path, "sha256": digest})
+        return True
+
+    def _handle_diff(
+        self, out: BinaryIO, req_id: int | str | None, params: Mapping[str, Any]
+    ) -> bool:
+        left = self._resolve_diff_side(params, "left_pane", "left_lines")
+        right = self._resolve_diff_side(params, "right_pane", "right_lines")
+        if left is None or right is None:
+            self._send_error(
+                out,
+                req_id,
+                ERR_INVALID_PARAMS,
+                "diff requires left_lines/right_lines string lists or cached left_pane/right_pane IDs",
+            )
+            return True
+        self._send_result(out, req_id, semantic_diff(left, right).to_dict())
+        return True
+
+    def _handle_explain_opcode(
+        self, out: BinaryIO, req_id: int | str | None, params: Mapping[str, Any]
+    ) -> bool:
+        raw_query = params.get("mnemonic") or params.get("line")
+        if not isinstance(raw_query, str) or not raw_query.strip():
+            self._send_error(
+                out,
+                req_id,
+                ERR_INVALID_PARAMS,
+                "explain_opcode requires a non-empty 'mnemonic' or 'line' string",
+            )
+            return True
+        arch = str(params.get("arch", "auto"))
+        comp_id_raw = params.get("compiler_id")
+        comp_id = comp_id_raw if isinstance(comp_id_raw, str) else None
+        target_raw = params.get("target")
+        target = target_raw if isinstance(target_raw, str) else None
+        info = explain_opcode(raw_query, arch=arch, compiler_id=comp_id, target=target)
+        if info is None:
+            self._send_result(out, req_id, {"found": False, "query": raw_query})
+        else:
+            self._send_result(
+                out,
+                req_id,
+                {"found": True, **info.to_dict(), "lines": info.format_lines()},
+            )
+        return True
+
+    def _handle_shutdown(
+        self, out: BinaryIO, req_id: int | str | None, _params: Mapping[str, Any]
+    ) -> bool:
+        self._cancel_all()
+        self._shutdown.set()
+        self._send_result(out, req_id, {"ok": True})
+        return False
+
     def _dispatch(
         self,
         method: str,
@@ -414,116 +542,23 @@ class RpcServer:
         out: BinaryIO,
     ) -> bool:
         """Route one validated request. Returns False when the server should stop."""
-        if method == "ping":
-            self._send_result(
-                out,
-                req_id,
-                {"pong": True, "version": __version__, "schema_version": SCHEMA_VERSION},
-            )
+        handlers: dict[str, Callable[[BinaryIO, int | str | None, Mapping[str, Any]], bool]] = {
+            "ping": self._handle_ping,
+            "health": self._handle_health,
+            "list_compilers": self._handle_list_compilers,
+            "compile": self._handle_compile,
+            "opt_pipeline": self._handle_opt_pipeline,
+            "cancel": self._handle_cancel,
+            "trust": self._handle_trust,
+            "diff": self._handle_diff,
+            "explain_opcode": self._handle_explain_opcode,
+            "shutdown": self._handle_shutdown,
+        }
+        handler = handlers.get(method)
+        if handler is None:
+            self._send_error(out, req_id, ERR_METHOD_NOT_FOUND, f"Unknown method: {method!r}")
             return True
-
-        # Adapter probing can spawn compilers: never block the reader thread on it.
-        if method == "health":
-            self._spawn_job(
-                out,
-                req_id,
-                f"__health__:{req_id!r}",
-                lambda _job: self._health_payload(),
-                "health cancelled",
-                finish_on_shutdown=True,
-            )
-            return True
-
-        if method == "list_compilers":
-            self._spawn_job(
-                out,
-                req_id,
-                f"__list_compilers__:{req_id!r}",
-                lambda _job: self._list_compilers_payload(),
-                "list_compilers cancelled",
-                finish_on_shutdown=True,
-            )
-            return True
-
-        if method == "compile":
-            self._handle_compile_async(out, req_id, params_raw)
-            return True
-
-        if method == "opt_pipeline":
-            self._handle_opt_pipeline_async(out, req_id, params_raw)
-            return True
-
-        if method == "cancel":
-            cancelled = False
-            if "pane_id" in params_raw and isinstance(params_raw["pane_id"], str):
-                cancelled = self._cancel_pane(params_raw["pane_id"]) or cancelled
-            target_id = params_raw.get("request_id")
-            if isinstance(target_id, (int, str)) and not isinstance(target_id, bool):
-                cancelled = self._cancel_request_id(target_id) or cancelled
-            self._send_result(out, req_id, {"cancelled": cancelled})
-            return True
-
-        if method == "trust":
-            raw_path = params_raw.get("path")
-            if not isinstance(raw_path, str) or not raw_path:
-                self._send_error(out, req_id, ERR_INVALID_PARAMS, "trust requires a 'path' string")
-                return True
-            try:
-                digest = self._trust_store.trust(Path(raw_path))
-            except (FileNotFoundError, SecurityBoundaryError) as exc:
-                self._send_error(out, req_id, ERR_INVALID_PARAMS, str(exc))
-                return True
-            self._send_result(out, req_id, {"trusted": True, "path": raw_path, "sha256": digest})
-            return True
-
-        if method == "diff":
-            left = self._resolve_diff_side(params_raw, "left_pane", "left_lines")
-            right = self._resolve_diff_side(params_raw, "right_pane", "right_lines")
-            if left is None or right is None:
-                self._send_error(
-                    out,
-                    req_id,
-                    ERR_INVALID_PARAMS,
-                    "diff requires left_lines/right_lines string lists or cached left_pane/right_pane IDs",
-                )
-                return True
-            self._send_result(out, req_id, semantic_diff(left, right).to_dict())
-            return True
-
-        if method == "explain_opcode":
-            raw_query = params_raw.get("mnemonic") or params_raw.get("line")
-            if not isinstance(raw_query, str) or not raw_query.strip():
-                self._send_error(
-                    out,
-                    req_id,
-                    ERR_INVALID_PARAMS,
-                    "explain_opcode requires a non-empty 'mnemonic' or 'line' string",
-                )
-                return True
-            arch = str(params_raw.get("arch", "auto"))
-            comp_id_raw = params_raw.get("compiler_id")
-            comp_id = comp_id_raw if isinstance(comp_id_raw, str) else None
-            target_raw = params_raw.get("target")
-            target = target_raw if isinstance(target_raw, str) else None
-            info = explain_opcode(raw_query, arch=arch, compiler_id=comp_id, target=target)
-            if info is None:
-                self._send_result(out, req_id, {"found": False, "query": raw_query})
-            else:
-                self._send_result(
-                    out,
-                    req_id,
-                    {"found": True, **info.to_dict(), "lines": info.format_lines()},
-                )
-            return True
-
-        if method == "shutdown":
-            self._cancel_all()
-            self._shutdown.set()
-            self._send_result(out, req_id, {"ok": True})
-            return False
-
-        self._send_error(out, req_id, ERR_METHOD_NOT_FOUND, f"Unknown method: {method!r}")
-        return True
+        return handler(out, req_id, params_raw)
 
     def serve(self, inp: BinaryIO, out: BinaryIO) -> int:
         """Read NDJSON requests until EOF or ``shutdown``, waiting cleanly for workers."""

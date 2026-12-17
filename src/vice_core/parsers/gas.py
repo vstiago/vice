@@ -15,11 +15,12 @@ Supports:
 
 from __future__ import annotations
 
-import os
 import re
 from dataclasses import dataclass
 
 from vice_core.demangle import Demangler, get_default_demangler, is_mangled
+from vice_core.parsers._common import ParsedAssembly as ParsedAssembly
+from vice_core.parsers._common import build_file_table as _build_file_table
 from vice_core.schema import AbiKind, AsmLine, LineKind, LineMappings
 
 # Data directives preserved when attached to a kept label (e.g. string/float constants).
@@ -134,17 +135,6 @@ _SIMPLE_SECTIONS: frozenset[str] = frozenset({".text", ".data", ".bss", ".rodata
 _ASSIGN_RE = re.compile(r"^[A-Za-z0-9_.@$]+\s*=")
 
 
-@dataclass(frozen=True)
-class ParsedAssembly:
-    """Normalized output of parsing raw assembly text."""
-
-    files: tuple[str, ...]
-    lines: tuple[AsmLine, ...]
-    mappings: LineMappings
-    instruction_count: int
-    truncated: bool = False
-
-
 @dataclass
 class _RawEntry:
     text: str
@@ -236,84 +226,6 @@ def _is_skipped_section(section_name: str, subsection: str | None = None) -> boo
     if subsection is not None and f"{clean},{subsection.lower()}" in _SKIPPED_MACHO_SECTIONS:
         return True
     return any(clean.startswith(prefix) for prefix in _SKIPPED_SECTION_PREFIXES)
-
-
-def _basename_lower(path: str) -> str:
-    norm = path.replace("\\", "/")
-    return os.path.basename(norm).lower()
-
-
-def _choose_primary_raw_file_id(
-    raw_files: dict[int, str],
-    source_path: str | None,
-) -> int | None:
-    if not raw_files:
-        return None
-
-    # 1. Explicit stdin match (preferred for stdin compilation). rustc names its
-    #    stdin crate root ``<anon>``; on Mach-O (no DWARF5 ``.file 0``) an inlined
-    #    libcore file can be ``.file 1``, so this must win over step 3.
-    for fid, path in sorted(raw_files.items()):
-        if path in ("<stdin>", "-", "<anon>"):
-            return fid
-
-    # 2. Match requested source_path (full normalized path first, then basename).
-    if source_path:
-        target_norm = _normalize_path(source_path).lower()
-        target_base = _basename_lower(source_path)
-        for fid, path in sorted(raw_files.items()):
-            if path.lower() == target_norm or path.lower().endswith("/" + target_norm):
-                return fid
-        for fid, path in sorted(raw_files.items()):
-            if _basename_lower(path) == target_base:
-                return fid
-
-    # 2b. Match vice runner temp input files (``.../vice_<rand>/source.<ext>``)
-    #     when input_mode="file" compiles a buffer under a generated filename
-    #     and the toolchain emits stdlib/builtin .file entries ahead of it
-    #     (e.g. Zig 0.17 emitting lib/std/lang.zig and builtin.zig first).
-    for fid, path in sorted(raw_files.items()):
-        if re.search(r"(?:^|/)vice_[^/]+/source\.[^/]+$", path.lower()):
-            return fid
-
-    # 3. Prefer first non-header file (DWARF5 often puts file 0 and file 1 as the main CU).
-    header_exts = (".h", ".hh", ".hpp", ".hxx", ".inl")
-    for fid, path in sorted(raw_files.items()):
-        if not path.lower().endswith(header_exts):
-            return fid
-
-    return min(raw_files)
-
-
-def _build_file_table(
-    raw_files: dict[int, str],
-    source_path: str | None,
-) -> tuple[tuple[str, ...], dict[int, int]]:
-    """Return deduplicated ``files[]`` with primary file at index 0 + raw_id -> file_id map."""
-    if not raw_files:
-        return (), {}
-
-    primary_raw_id = _choose_primary_raw_file_id(raw_files, source_path)
-    ordered_paths: list[str] = []
-    path_to_idx: dict[str, int] = {}
-    raw_to_idx: dict[int, int] = {}
-
-    if primary_raw_id is not None:
-        primary_path = raw_files[primary_raw_id]
-        path_to_idx[primary_path] = 0
-        ordered_paths.append(primary_path)
-        raw_to_idx[primary_raw_id] = 0
-
-    for fid in sorted(raw_files):
-        path = raw_files[fid]
-        idx = path_to_idx.get(path)
-        if idx is None:
-            idx = len(ordered_paths)
-            path_to_idx[path] = idx
-            ordered_paths.append(path)
-        raw_to_idx[fid] = idx
-
-    return tuple(ordered_paths), raw_to_idx
 
 
 def _is_local_label_name(label: str, *, is_quoted: bool, is_macho: bool = False) -> bool:
@@ -551,7 +463,31 @@ def parse_gas_assembly(
             )
         )
 
-    # Second pass: filter unused local labels and orphan data directives.
+    filtered = _filter_gas_entries(
+        entries,
+        referenced_labels,
+        filter_unused_labels=filter_unused_labels,
+        filter_directives=filter_directives,
+    )
+    return _finalize_gas_entries(
+        filtered,
+        raw_files,
+        source_path=source_path,
+        demangle=demangle,
+        abi=abi,
+        demangler=demangler,
+        max_lines=max_lines,
+    )
+
+
+def _filter_gas_entries(
+    entries: list[_RawEntry],
+    referenced_labels: set[str],
+    *,
+    filter_unused_labels: bool,
+    filter_directives: bool,
+) -> list[_RawEntry]:
+    """Drop unreferenced local labels and orphan data directives."""
     filtered: list[_RawEntry] = []
     active_label_kept = False
     for entry in entries:
@@ -580,8 +516,20 @@ def parse_gas_assembly(
             continue
 
         filtered.append(entry)
+    return filtered
 
-    # Batch demangle all mangled label names in ONE subprocess call.
+
+def _finalize_gas_entries(
+    filtered: list[_RawEntry],
+    raw_files: dict[int, str],
+    *,
+    source_path: str | None,
+    demangle: bool,
+    abi: AbiKind,
+    demangler: Demangler | None,
+    max_lines: int,
+) -> ParsedAssembly:
+    """Batch-demangle labels, normalize file IDs, and build :class:`ParsedAssembly`."""
     demangled_map: dict[str, str] = {}
     if demangle:
         mangled_names = [
@@ -595,7 +543,6 @@ def parse_gas_assembly(
             svc = demangler if demangler is not None else get_default_demangler()
             demangled_map = svc.demangle_many(mangled_names, abi=abi)
 
-    # Build deduplicated file table (primary file at index 0).
     files, raw_to_file_id = _build_file_table(raw_files, source_path)
 
     truncated = False

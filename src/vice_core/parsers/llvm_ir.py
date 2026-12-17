@@ -10,12 +10,11 @@ Supports:
 
 from __future__ import annotations
 
-import os
 import re
 from dataclasses import dataclass
 
 from vice_core.demangle import Demangler, get_default_demangler, is_mangled
-from vice_core.parsers.gas import ParsedAssembly
+from vice_core.parsers._common import ParsedAssembly, build_file_table
 from vice_core.schema import AsmLine, LineKind, LineMappings
 
 _DIFILE_RE = re.compile(
@@ -92,31 +91,6 @@ def _resolve_scope_file(
             return scope_to_file[cur]
         cur = scope_to_parent.get(cur)
     return None
-
-
-def _choose_primary_file_id(
-    di_files: dict[int, str],
-    source_path: str | None,
-) -> int | None:
-    if not di_files:
-        return None
-    for fid, path in sorted(di_files.items()):
-        if path in ("<stdin>", "-"):
-            return fid
-    if source_path:
-        norm_target = source_path.replace("\\", "/").lower()
-        base_target = os.path.basename(norm_target)
-        for fid, path in sorted(di_files.items()):
-            if path.lower() == norm_target or path.lower().endswith("/" + norm_target):
-                return fid
-        for fid, path in sorted(di_files.items()):
-            if os.path.basename(path.lower()) == base_target:
-                return fid
-    header_exts = (".h", ".hh", ".hpp", ".hxx", ".inl")
-    for fid, path in sorted(di_files.items()):
-        if not path.lower().endswith(header_exts):
-            return fid
-    return min(di_files)
 
 
 def _strip_ir_comment(line: str) -> str:
@@ -203,25 +177,7 @@ def parse_llvm_ir(
             di_locs[node_id] = _DiLocation(line=line_num, col=col_num, scope_id=scope_ref)
 
     # Build deduplicated files[] with primary source at index 0.
-    primary_raw_fid = _choose_primary_file_id(di_files, source_path)
-    ordered_files: list[str] = []
-    path_to_idx: dict[str, int] = {}
-    di_file_to_idx: dict[int, int] = {}
-
-    if primary_raw_fid is not None:
-        p_path = di_files[primary_raw_fid]
-        path_to_idx[p_path] = 0
-        ordered_files.append(p_path)
-        di_file_to_idx[primary_raw_fid] = 0
-
-    for fid in sorted(di_files):
-        p_path = di_files[fid]
-        idx = path_to_idx.get(p_path)
-        if idx is None:
-            idx = len(ordered_files)
-            path_to_idx[p_path] = idx
-            ordered_files.append(p_path)
-        di_file_to_idx[fid] = idx
+    ordered_files, di_file_to_idx = build_file_table(di_files, source_path)
 
     # Pass 2: collect visible IR lines & referenced mangled symbols.
     entries: list[_IrEntry] = []

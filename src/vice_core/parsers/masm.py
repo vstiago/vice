@@ -13,12 +13,12 @@ Parses:
 
 from __future__ import annotations
 
-import os
 import re
 from dataclasses import dataclass
 
 from vice_core.demangle import Demangler, get_default_demangler, is_mangled
-from vice_core.parsers.gas import ParsedAssembly, strip_comment
+from vice_core.parsers._common import ParsedAssembly, build_ordered_file_table
+from vice_core.parsers.gas import strip_comment
 from vice_core.schema import AsmLine, LineKind, LineMappings
 
 _FILE_RE = re.compile(r"^;\s*File\s+(?P<path>.+?)\s*$")
@@ -226,23 +226,7 @@ def parse_masm_assembly(
         filtered.append(entry)
 
     # Build deduplicated file table with primary file at index 0.
-    primary_file: str | None = None
-    if source_path and seen_files:
-        target_base = os.path.basename(source_path.replace("\\", "/")).lower()
-        for f in seen_files:
-            if os.path.basename(f).lower() == target_base:
-                primary_file = f
-                break
-    if primary_file is None and seen_files:
-        primary_file = seen_files[0]
-
-    ordered_files: list[str] = []
-    if primary_file is not None:
-        ordered_files.append(primary_file)
-    for f in seen_files:
-        if f not in ordered_files:
-            ordered_files.append(f)
-    file_to_idx = {f: idx for idx, f in enumerate(ordered_files)}
+    ordered_files, file_to_idx = build_ordered_file_table(seen_files, source_path)
 
     # Batch demangle MSVC symbols.
     demangled_map: dict[str, str] = {}

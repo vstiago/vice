@@ -19,16 +19,15 @@ import stat
 import sys
 import tempfile
 import tomllib
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, cast
 
-from vice_core.schema import InputMode, OutputMode
+from vice_core.schema import VALID_INPUT_MODES, VALID_OUTPUT_MODES, InputMode, OutputMode
 
 ParserPreset = Literal["gas", "llvm-ir", "passthrough"]
 VALID_PARSER_PRESETS: frozenset[str] = frozenset({"gas", "llvm-ir", "passthrough"})
-VALID_INPUT_MODES: frozenset[str] = frozenset({"stdin", "file"})
-VALID_OUTPUT_MODES: frozenset[str] = frozenset({"stdout", "file"})
 
 
 class SecurityBoundaryError(ValueError):
@@ -231,6 +230,37 @@ class WorkspaceTrustStore:
         """Return the recorded trusted SHA-256 for ``config_file`` (without reading it)."""
         return self._load().get(canonical_key(config_file))
 
+    @contextlib.contextmanager
+    def _file_lock(self) -> Iterator[None]:
+        """Acquire an exclusive cross-process lock around trust-store read-modify-write."""
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        lock_path = self.path.with_suffix(self.path.suffix + ".lock")
+        with lock_path.open("a+b") as lock_fh:
+            if sys.platform == "win32":
+                import msvcrt
+
+                lock_fh.seek(0)
+                if lock_fh.tell() == 0 and lock_path.stat().st_size == 0:
+                    lock_fh.write(b"\0")
+                    lock_fh.flush()
+                lock_fh.seek(0)
+                msvcrt.locking(lock_fh.fileno(), msvcrt.LK_LOCK, 1)
+                try:
+                    yield
+                finally:
+                    lock_fh.seek(0)
+                    with contextlib.suppress(OSError):
+                        msvcrt.locking(lock_fh.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
+                try:
+                    yield
+                finally:
+                    with contextlib.suppress(OSError):
+                        fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
+
     def trust(self, config_file: Path) -> str:
         """Record ``config_file``'s current SHA-256 hash as trusted and return the digest."""
         if is_symlink_path(config_file):
@@ -241,19 +271,21 @@ class WorkspaceTrustStore:
         if not config_file.is_file():
             raise FileNotFoundError(f"Cannot trust missing file: {config_file}")
         digest = file_sha256(config_file)
-        entries = self._load()
-        entries[canonical_key(config_file)] = digest
-        self._save(entries)
+        with self._file_lock():
+            entries = self._load()
+            entries[canonical_key(config_file)] = digest
+            self._save(entries)
         return digest
 
     def revoke(self, config_file: Path) -> bool:
         """Remove ``config_file`` from the trust allow-list."""
-        entries = self._load()
-        key = canonical_key(config_file)
-        if key not in entries:
-            return False
-        del entries[key]
-        self._save(entries)
+        with self._file_lock():
+            entries = self._load()
+            key = canonical_key(config_file)
+            if key not in entries:
+                return False
+            del entries[key]
+            self._save(entries)
         return True
 
     def list_trusted(self) -> dict[str, str]:
