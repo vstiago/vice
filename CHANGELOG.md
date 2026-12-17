@@ -1,6 +1,39 @@
 # Changelog
 
 All notable changes to `vice` are documented in this file.
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+---
+
+## [0.4.0] - 2026-12-17 — M10 + M11 Release
+
+### Security
+- **Per-Adapter MCP Compiler-Flag Allowlist (`flag_policy.py`)**: Replaced the MCP flag denylist with default-deny per-adapter `FlagPolicy` allowlists normalizing `--flag`/`-flag`, MSVC `/X`/`-X`, and joined/separate values across all built-in adapters (#161).
+- **MCP Request & Custom-Compiler Bounds**: Custom `compilers.toml` compilers accept MCP flags only when opting in via `mcp_allowed_args`; added `vice mcp --workspace-root DIR` (default: cwd) to confine `source_path`; clamped `CompileRequest` `timeout_ms` (<= 120 s), `max_output_bytes` (<= 64 MiB), and `max_lines` (<= 1,000,000) (#162).
+- **Java Adapter Trust & Annotation-Processor Hardening**: `javac` always receives `-proc:none` after user/project flags; unsafe processor/plugin/`-J`/`@argfile` flags are rejected from project config; Maven/Gradle auto-discovered classpaths require a trusted `.vice.toml` at or above the project root (#164).
+- **Trust Store, `.rsp` Containment & Sanitizer**: Refused symlinked `.vice.toml`, `compile_commands.json`, and `.rsp` files (`lstat`, `O_NOFOLLOW`, `fstat` identity check); restricted `.rsp` allowed roots to the DB directory and project root; expanded the compile-DB sanitizer strip list (#165).
+- **Process-Tree Isolation (`proctree.py`)**: Terminates the entire compiler process tree on timeout, cancellation, or output overflow (POSIX process groups + `killpg`, Windows Job Objects with `taskkill /T` fallback) with thread-safe pipe capture (#166).
+- **SQLite VDBE Sandbox**: Added SQLite authorizer (blocking `ATTACH`/`DETACH`/`PRAGMA`/non-allowlisted functions), progress-handler deadline & cancellation, `setlimit` caps, `CREATE ... AS SELECT` rejection, and `sqlite3.Warning` handling (#167).
+
+### Fixed
+- **GAS Comment Markers**: Per-architecture comment markers keep AArch64 `#imm` operands (`//` only), recognize ARM32 `@` comments and Apple ARM64 `;`, and preserve x86 `;` statement separators (`rep; movsb`, `lock; cmpxchg`) (#169).
+- **Mach-O Assembly & Section Stack**: Unified local-label regex preserves referenced `L_.str`/`l_.str` string literals and `LJTI` jump tables, hides `Ltmp*`/`Lfunc_*`, skips `__DWARF` and `__LD,__compact_unwind`, and tracks `.pushsection`/`.popsection`/`.previous` (#170).
+- **MASM Parser**: Keeps data outside `PROC` and referenced `??_C@`/`__real@`/`__xmm@` constants, matches noise directives on exact tokens (`ENDLOOP:` preserved), and parses real MSVC `/FAcs` interleaved `; <N> : <source>` line markers (#171, #191).
+- **Demangler**: Parses `llvm-undname` 18 output on Linux, strips the extra underscore on Mach-O `__Z` symbols, tightens Rust v0 `_R` detection, uses LRU eviction, and grows Windows `dbghelp` buffers up to 64 KiB (#172).
+- **Zig & Rust Live Codegen**: Passes `-fllvm` by default to Zig 0.14+ for `-femit-asm`; recognizes rustc `<anon>` on Mach-O and vice runner temp files (`vice_*/source.<ext>`) as primary file (#191).
+- **RPC Engine & `compile_commands.json` Robustness**: Catch-all `-32603` dispatch keeps `vice serve` alive; notifications never get replies; strict boolean validation; `health`/`list_compilers` run off the reader thread; additive Schema v1.x `error_kind = "cancelled"`; trusted DBs up to 256 MiB across all build dirs with `(path, mtime, size)` caching (#174, #175).
+- **Editor RPC Client (`rpc.vim`)**: Isolated callback errors without corrupting partial NDJSON framing; client-side per-request timeouts (`g:vice_rpc_timeout_ms`, `-32002`) with worker restart after 3 timeouts; bootstrap negative caching (`g:vice_bootstrap_retry_s`); `VimLeavePre` cleanup registered in `ensure_started()`; Vim `'noblock'` (#176).
+
+### Added & Improved
+- **Editor & Engine Performance**: Batched highlights (`sign_placelist()` in Vim, hoisted line count and single range extmark for stale dim in Neovim), per-pane re-render, cached cursor register/SSA highlighting with single-call window reads (#178); server-side per-pane line cache for `diff` RPC (#179); lazy runner temp dirs, `RunResult.total_bytes`, and unified TTL compiler-probe cache (#180).
+- **Editor UX & Lua API Parity**: In-flight `[…]` compiling indicator in `b:vice_status`, dynamic compiler completion (`pp`/`cpp-e` + cached IDs) and `:ViceFlags`/`:ViceSnapshot` completion, single-`echo` `:ViceCompilers`, synchronized multi-pane toggles, foreign Vim loclist preservation (`g:vice_diagnostics_loclist`), `<Plug>(ViceTrust)`/`<Plug>(ViceFlags)`, `require('vice').check_health()`, and unknown-key warnings in `setup()` (#186, #187).
+- **Core Refactoring & Schema Hygiene**: Extracted `parsers/_common.py`, split `RpcServer._dispatch` / `compile_source` / `parse_gas_assembly`, froze `CommandSpec.env` and `LineMappings` with `MappingProxyType`, added cross-platform file locking to `WorkspaceTrustStore`, and fixed joined `-x<lang>` detection (#182, #183, #184).
+- **CI, Packaging & Release Engineering**: 3-OS Vim (8.2/9.0/stable) + Neovim (0.10.4/stable/nightly) matrix, per-OS live toolchain jobs, macOS core, Python 3.14, Windows wheel smoke test, `conftest.py` `requires_tool` + `integration` marker, 88% coverage gate, ruff `S` rules, `.pre-commit-config.yaml`, single-sourced PEP 639 packaging, and least-privilege release workflow with provenance and opt-in PyPI trusted publishing (#190, #191, #192, #194, #195).
+- **Documentation**: Added `*vice-lua*` section, filetype-aware `:ViceCompare` defaults, engine resolution order, and diagnostics UI notes to `doc/vice.txt`; synced `README.md`, `SECURITY.md`, and `AGENTS.md` (#188).
+
+---
 
 ## [0.3.0] — M7 + M8 + M9 Release
 
