@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from types import MappingProxyType
 from typing import Any, Literal, cast
 
 SCHEMA_VERSION: int = 1
@@ -188,7 +189,7 @@ class CommandSpec:
     input_mode: InputMode = "stdin"
     output_mode: OutputMode = "stdout"
     cwd: str | None = None
-    env: dict[str, str] = field(default_factory=dict)
+    env: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
     stdin_filename: str = "<stdin>"
     temp_suffix: str = ".cpp"
     input_placeholder: str = "{input}"
@@ -202,6 +203,8 @@ class CommandSpec:
             raise ValueError(f"Invalid input_mode: {self.input_mode!r}")
         if self.output_mode not in VALID_OUTPUT_MODES:
             raise ValueError(f"Invalid output_mode: {self.output_mode!r}")
+        if not isinstance(self.env, MappingProxyType):
+            object.__setattr__(self, "env", MappingProxyType(dict(self.env)))
 
 
 @dataclass(frozen=True)
@@ -315,8 +318,18 @@ class SourceLocation:
 class LineMappings:
     """Bidirectional line mappings between the primary source buffer and output lines."""
 
-    source_to_asm: dict[int, tuple[int, ...]] = field(default_factory=dict)
-    asm_to_source: dict[int, SourceLocation] = field(default_factory=dict)
+    source_to_asm: Mapping[int, tuple[int, ...]] = field(
+        default_factory=lambda: MappingProxyType({})
+    )
+    asm_to_source: Mapping[int, SourceLocation] = field(
+        default_factory=lambda: MappingProxyType({})
+    )
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.source_to_asm, MappingProxyType):
+            object.__setattr__(self, "source_to_asm", MappingProxyType(dict(self.source_to_asm)))
+        if not isinstance(self.asm_to_source, MappingProxyType):
+            object.__setattr__(self, "asm_to_source", MappingProxyType(dict(self.asm_to_source)))
 
     @classmethod
     def from_lines(
