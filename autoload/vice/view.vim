@@ -613,25 +613,35 @@ function! vice#view#refresh_snapshot_diff(sess, pane) abort
   let l:src_bufnr = a:sess.src_bufnr
   let l:pane_id = a:pane.pane_id
   let l:dst_bufnr = a:pane.dst_bufnr
-  let l:cur_lines = map(copy(get(a:pane.last_result, 'lines', [])), 'get(v:val, "text", "")')
   call vice#rpc#request(
         \ 'diff',
-        \ {'left_lines': l:snap.lines, 'right_lines': l:cur_lines},
-        \ {err, res -> s:on_snapshot_diff_response(l:my_seq, l:src_bufnr, l:pane_id, l:dst_bufnr, err, res)}
+        \ {'left_lines': l:snap.lines, 'right_pane': l:pane_id},
+        \ {err, res -> s:on_snapshot_diff_response(l:my_seq, l:src_bufnr, l:pane_id, l:dst_bufnr, 1, err, res)}
         \ )
   return 1
 endfunction
 
-function! s:on_snapshot_diff_response(seq, src_bufnr, pane_id, dst_bufnr, err, res) abort
-  if type(a:err) == v:t_dict || type(a:res) != v:t_dict
-    return
-  endif
+function! s:on_snapshot_diff_response(seq, src_bufnr, pane_id, dst_bufnr, allow_fallback, err, res) abort
   let l:sess = vice#core#get_session(a:src_bufnr)
   if empty(l:sess) || !has_key(l:sess.mirrors, a:pane_id)
     return
   endif
   let l:pane = l:sess.mirrors[a:pane_id]
   if type(get(l:pane, 'snapshot', v:null)) != v:t_dict || get(l:pane, 'snapshot_diff_seq', 0) != a:seq
+    return
+  endif
+  if type(a:err) == v:t_dict
+    if a:allow_fallback && type(l:pane.last_result) == v:t_dict
+      let l:cur_lines = map(copy(get(l:pane.last_result, 'lines', [])), 'get(v:val, "text", "")')
+      call vice#rpc#request(
+            \ 'diff',
+            \ {'left_lines': l:pane.snapshot.lines, 'right_lines': l:cur_lines},
+            \ {err, res -> s:on_snapshot_diff_response(a:seq, a:src_bufnr, a:pane_id, a:dst_bufnr, 0, err, res)}
+            \ )
+    endif
+    return
+  endif
+  if type(a:res) != v:t_dict
     return
   endif
   call vice#compat#apply_diff_cues(a:dst_bufnr, get(a:res, 'right_cues', {}))
@@ -677,21 +687,39 @@ function! vice#view#refresh_semantic_diff(sess) abort
   let s:diff_seq += 1
   let l:my_seq = s:diff_seq
   let l:src_bufnr = a:sess.src_bufnr
-  let l:left_lines = map(copy(get(l:left.last_result, 'lines', [])), 'get(v:val, "text", "")')
-  let l:right_lines = map(copy(get(l:right.last_result, 'lines', [])), 'get(v:val, "text", "")')
   call vice#rpc#request(
         \ 'diff',
-        \ {'left_lines': l:left_lines, 'right_lines': l:right_lines},
-        \ {err, res -> s:on_diff_response(l:my_seq, l:src_bufnr, l:left.dst_bufnr, l:right.dst_bufnr, err, res)}
+        \ {'left_pane': l:left.pane_id, 'right_pane': l:right.pane_id},
+        \ {err, res -> s:on_diff_response(l:my_seq, l:src_bufnr, l:left.dst_bufnr, l:right.dst_bufnr, 1, err, res)}
         \ )
 endfunction
 
-function! s:on_diff_response(seq, src_bufnr, left_bufnr, right_bufnr, err, res) abort
-  if a:seq != s:diff_seq || type(a:err) == v:t_dict || type(a:res) != v:t_dict
+function! s:on_diff_response(seq, src_bufnr, left_bufnr, right_bufnr, allow_fallback, err, res) abort
+  if a:seq != s:diff_seq
     return
   endif
   let l:sess = vice#core#get_session(a:src_bufnr)
   if empty(l:sess) || len(l:sess.mirrors) != 2
+    return
+  endif
+  if type(a:err) == v:t_dict
+    if a:allow_fallback
+      let l:ids = vice#view#sorted_pane_ids(l:sess.mirrors)
+      let l:left = l:sess.mirrors[l:ids[0]]
+      let l:right = l:sess.mirrors[l:ids[1]]
+      if type(l:left.last_result) == v:t_dict && type(l:right.last_result) == v:t_dict
+        let l:left_lines = map(copy(get(l:left.last_result, 'lines', [])), 'get(v:val, "text", "")')
+        let l:right_lines = map(copy(get(l:right.last_result, 'lines', [])), 'get(v:val, "text", "")')
+        call vice#rpc#request(
+              \ 'diff',
+              \ {'left_lines': l:left_lines, 'right_lines': l:right_lines},
+              \ {err, res -> s:on_diff_response(a:seq, a:src_bufnr, a:left_bufnr, a:right_bufnr, 0, err, res)}
+              \ )
+      endif
+    endif
+    return
+  endif
+  if type(a:res) != v:t_dict
     return
   endif
   for l:p in values(l:sess.mirrors)

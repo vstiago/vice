@@ -15,6 +15,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections import OrderedDict
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -111,9 +112,40 @@ class RpcServer:
         self._jobs_lock = threading.Lock()
         self._active_by_pane: dict[str, _ActiveJob] = {}
         self._active_by_id: dict[int | str, _ActiveJob] = {}
+        self._pane_lines: OrderedDict[str, list[str]] = OrderedDict()
         self._threads: set[threading.Thread] = set()
         self._finishing_threads: set[threading.Thread] = set()
         self._shutdown = threading.Event()
+
+    _MAX_CACHED_PANES = 64
+
+    def _cache_pane_lines(self, pane_id: str, lines: list[str]) -> None:
+        with self._jobs_lock:
+            self._pane_lines[pane_id] = lines
+            self._pane_lines.move_to_end(pane_id)
+            while len(self._pane_lines) > self._MAX_CACHED_PANES:
+                self._pane_lines.popitem(last=False)
+
+    def _resolve_diff_side(
+        self,
+        params: Mapping[str, Any],
+        pane_key: str,
+        lines_key: str,
+    ) -> list[str] | None:
+        raw_pane = params.get(pane_key)
+        if raw_pane is not None:
+            if not isinstance(raw_pane, str) or not raw_pane:
+                return None
+            with self._jobs_lock:
+                cached = self._pane_lines.get(raw_pane)
+                if cached is not None:
+                    self._pane_lines.move_to_end(raw_pane)
+                    return list(cached)
+            # Fall back to explicit lines if caller supplied both.
+        raw_lines = params.get(lines_key)
+        if isinstance(raw_lines, list) and all(isinstance(x, str) for x in raw_lines):
+            return raw_lines
+        return None
 
     def _write_message(self, out: BinaryIO, payload: dict[str, Any]) -> None:
         encoded = (json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n").encode(
@@ -215,13 +247,16 @@ class RpcServer:
             return
 
         def _run(job: _ActiveJob) -> Any:
-            return compile_source(
+            result = compile_source(
                 compile_req,
                 registry=self._registry,
                 trust_store=self._trust_store,
                 cancel_event=job.cancel_event,
                 on_process_start=job.attach_process,
-            ).to_dict()
+            )
+            if result.ok and not job.cancel_event.is_set():
+                self._cache_pane_lines(pane_id, [ln.text for ln in result.lines])
+            return result.to_dict()
 
         self._spawn_job(out, req_id, pane_id, _run, "Compilation cancelled")
 
@@ -442,19 +477,14 @@ class RpcServer:
             return True
 
         if method == "diff":
-            left = params_raw.get("left_lines")
-            right = params_raw.get("right_lines")
-            if (
-                not isinstance(left, list)
-                or not isinstance(right, list)
-                or not all(isinstance(x, str) for x in left)
-                or not all(isinstance(x, str) for x in right)
-            ):
+            left = self._resolve_diff_side(params_raw, "left_pane", "left_lines")
+            right = self._resolve_diff_side(params_raw, "right_pane", "right_lines")
+            if left is None or right is None:
                 self._send_error(
                     out,
                     req_id,
                     ERR_INVALID_PARAMS,
-                    "diff requires string lists left_lines & right_lines",
+                    "diff requires left_lines/right_lines string lists or cached left_pane/right_pane IDs",
                 )
                 return True
             self._send_result(out, req_id, semantic_diff(left, right).to_dict())
