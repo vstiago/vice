@@ -18,6 +18,7 @@ _OBJDUMP_PREFIX_RE = re.compile(r"^\s*[0-9a-fA-F]+:\s+(?:[0-9a-fA-F]{2}\s+)+")
 _PY_DIS_PREFIX_RE = re.compile(r"^\s*(?:>>\s*)?\d+\s+")
 _JAVAP_PREFIX_RE = re.compile(r"^\s*\d+:\s+")
 _MCA_PREFIX_RE = re.compile(r"^\s*\d+\s+\d+\s+[\d.]+\s+(?:[*\sU]*)\s+")
+_PTX_PRED_PREFIX_RE = re.compile(r"^\s*@!?%[A-Za-z0-9_]+\s+|^\s*@!?P\d+\s+")
 
 _ATT_EXACT_ALIASES: dict[str, str] = {
     "movzbl": "movzx",
@@ -116,7 +117,7 @@ def _load_tables() -> dict[str, dict[str, OpcodeInfo]]:
 
 
 def extract_mnemonic_from_line(line_text: str) -> str | None:
-    """Extract the instruction mnemonic from an assembly, objdump, Python, JVM, or WAT line."""
+    """Extract the instruction mnemonic from an assembly, objdump, PTX, Python, JVM, or WAT line."""
     text = line_text.strip()
     if not text or text.endswith(":") or text.startswith((";", "#", "//")):
         return None
@@ -124,6 +125,7 @@ def extract_mnemonic_from_line(line_text: str) -> str | None:
     text = _MCA_PREFIX_RE.sub("", text)
     text = _JAVAP_PREFIX_RE.sub("", text)
     text = _PY_DIS_PREFIX_RE.sub("", text)
+    text = _PTX_PRED_PREFIX_RE.sub("", text)
     text = text.lstrip("(").strip()
     if not text:
         return None
@@ -174,6 +176,29 @@ def _lookup_arm64(raw: str, arm64: dict[str, OpcodeInfo]) -> OpcodeInfo | None:
     return None
 
 
+def _lookup_ptx(raw: str, ptx: dict[str, OpcodeInfo]) -> OpcodeInfo | None:
+    """Match PTX mnemonics with arbitrary dotted type/modifier suffixes (e.g. ``ld.global.f32``)."""
+    key = raw.lower()
+    if key in ptx:
+        return ptx[key]
+    parts = key.split(".")
+    for n in range(len(parts) - 1, 0, -1):
+        candidate = ".".join(parts[:n])
+        if candidate in ptx:
+            return ptx[candidate]
+    return None
+
+
+def _lookup_riscv(raw: str, riscv: dict[str, OpcodeInfo]) -> OpcodeInfo | None:
+    """Match RISC-V mnemonics including compressed ``c.*`` forms."""
+    key = raw.lower()
+    if key in riscv:
+        return riscv[key]
+    if key.startswith("c.") and key[2:] in riscv:
+        return riscv[key[2:]]
+    return None
+
+
 def explain_opcode(
     mnemonic_or_line: str,
     *,
@@ -195,6 +220,8 @@ def explain_opcode(
     python = tables.get("python", {})
     jvm = tables.get("jvm", {})
     wasm = tables.get("wasm", {})
+    ptx = tables.get("ptx", {})
+    riscv = tables.get("riscv", {})
 
     effective_arch = arch.strip().lower()
     if effective_arch == "auto" and target:
@@ -207,6 +234,10 @@ def explain_opcode(
             effective_arch = "python"
         elif tgt == "jvm":
             effective_arch = "jvm"
+        elif tgt.startswith(("nvptx", "ptx", "sm_")):
+            effective_arch = "ptx"
+        elif tgt.startswith("riscv"):
+            effective_arch = "riscv"
     if effective_arch == "auto" and compiler_id:
         cid = compiler_id.strip().lower()
         if cid in ("python-dis", "python", "py", "dis"):
@@ -215,6 +246,10 @@ def explain_opcode(
             effective_arch = "jvm"
         elif cid in ("wasm", "wat"):
             effective_arch = "wasm"
+        elif cid in ("cuda-ptx", "cuda-sass", "cuda", "ptx", "nvcc", "sass"):
+            effective_arch = "ptx"
+        elif "riscv" in cid:
+            effective_arch = "riscv"
         elif "arm64" in cid or "aarch64" in cid:
             effective_arch = "arm64"
 
@@ -226,18 +261,29 @@ def explain_opcode(
         return wasm.get(token.lower())
     if effective_arch == "arm64":
         return _lookup_arm64(token, arm64)
+    if effective_arch in ("ptx", "cuda", "nvptx"):
+        return _lookup_ptx(token, ptx)
+    if effective_arch in ("riscv", "riscv64", "riscv32", "rv64", "rv32"):
+        return _lookup_riscv(token, riscv)
     if effective_arch in ("x86", "x86-64", "x86_64"):
         return _lookup_x86(token, x86)
 
-    # Auto cross-ISA order: Python UPPER_CASE -> WASM dotted -> x86 -> JVM -> ARM64
+    # Auto cross-ISA order: Python UPPER_CASE -> WASM/PTX dotted -> x86 -> JVM -> ARM64 -> RISC-V
     if token.isupper() and token in python:
         return python[token]
-    if "." in token and token.lower() in wasm:
-        return wasm[token.lower()]
+    if "." in token:
+        if token.lower() in wasm:
+            return wasm[token.lower()]
+        if found := _lookup_ptx(token, ptx):
+            return found
+        if found := _lookup_riscv(token, riscv):
+            return found
     return (
         _lookup_x86(token, x86)
         or _lookup_jvm(token, jvm)
         or _lookup_arm64(token, arm64)
+        or _lookup_riscv(token, riscv)
+        or _lookup_ptx(token, ptx)
         or python.get(token.upper())
         or wasm.get(token.lower())
     )

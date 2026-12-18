@@ -124,3 +124,48 @@ def test_rpc_explain_opcode_and_cli_explain(capsys: object) -> None:
     _ = capsys
     rc_missing = cli_main(["explain", "totally_unknown_insn"])
     assert rc_missing == 1
+
+
+def test_ptx_and_riscv_opcode_coverage_and_routing() -> None:
+    # PTX predicate guard stripping + dotted suffix fallback
+    assert extract_mnemonic_from_line("  @%p1 bra $L__BB0_2;") == "bra"
+    assert extract_mnemonic_from_line("  @!P0 FFMA R4, R2, R3, R4;") == "FFMA"
+
+    ld_glob = explain_opcode("  ld.global.f32 %f2, [%rd7];", compiler_id="cuda-ptx")
+    assert ld_glob is not None
+    assert ld_glob.arch == "ptx"
+    assert ld_glob.mnemonic == "ld.global"
+
+    fma = explain_opcode("  fma.rn.f32 %f4, %f2, %f1, %f3;", target="nvptx64")
+    assert fma is not None
+    assert fma.arch == "ptx"
+    assert fma.mnemonic == "fma"
+
+    mma = explain_opcode("mma.sync.aligned.m16n8k16.row.col.f32.f16.f16.f32", arch="ptx")
+    assert mma is not None
+    assert mma.mnemonic == "mma.sync"
+    assert mma.category == "tensor"
+
+    bar = explain_opcode("bar.sync 0;", compiler_id="cuda-ptx")
+    assert bar is not None
+    assert bar.mnemonic == "bar.sync"
+
+    # RISC-V rv64gc + compressed c.* + RVV vector opcodes
+    addi = explain_opcode("  addi sp, sp, -16", target="riscv64-unknown-linux-gnu")
+    assert addi is not None
+    assert addi.arch == "riscv"
+    assert addi.mnemonic == "addi"
+
+    c_mv = explain_opcode("c.mv a0, a1", arch="riscv64")
+    assert c_mv is not None
+    assert c_mv.arch == "riscv"
+    assert c_mv.mnemonic == "mv"
+
+    rvv = explain_opcode("  vfmacc.vv v8, v4, v2", arch="riscv")
+    assert rvv is not None
+    assert rvv.arch == "riscv"
+    assert rvv.category == "vector"
+
+    # Auto cross-ISA detection for unique dotted PTX/RISC-V opcodes without explicit arch
+    assert explain_opcode("shfl.sync.bfly.b32") is not None
+    assert explain_opcode("fmadd.d") is not None
