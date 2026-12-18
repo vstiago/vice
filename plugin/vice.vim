@@ -16,6 +16,9 @@ let g:vice_highlights_enabled = get(g:, 'vice_highlights_enabled', 1)
 let g:vice_diff_cues          = get(g:, 'vice_diff_cues', 1)
 let g:vice_folding            = get(g:, 'vice_folding', 1)
 let g:vice_show_metrics       = get(g:, 'vice_show_metrics', 0)
+let g:vice_show_jumps         = get(g:, 'vice_show_jumps', 0)
+let g:vice_show_heatmap       = get(g:, 'vice_show_heatmap', 0)
+let g:vice_show_inlined       = get(g:, 'vice_show_inlined', 0)
 let g:vice_reg_highlight      = get(g:, 'vice_reg_highlight', 1)
 let g:vice_sync_cursor        = get(g:, 'vice_sync_cursor', 1)
 let g:vice_python_cmd         = get(g:, 'vice_python_cmd', '')
@@ -113,6 +116,12 @@ command! -nargs=0 ViceToggleDemangle
       \ call vice#core#toggle_demangle()
 command! -nargs=0 ViceToggleMetrics
       \ call vice#view#toggle_metrics()
+command! -nargs=0 ViceToggleJumps
+      \ call vice#view#toggle_jumps()
+command! -nargs=0 ViceMcaHeatmap
+      \ call vice#view#toggle_heatmap()
+command! -nargs=0 ViceShowInlined
+      \ call vice#view#toggle_inlined()
 command! -nargs=0 ViceToggleRegHighlight
       \ call vice#view#toggle_reg_highlight()
 command! -nargs=0 ViceCompilers
@@ -133,6 +142,9 @@ nnoremap <silent> <Plug>(ViceToggleHighlight) :<C-u>ViceToggleHighlight<CR>
 nnoremap <silent> <Plug>(ViceToggleSyntax)    :<C-u>ViceToggleSyntax<CR>
 nnoremap <silent> <Plug>(ViceToggleDemangle)  :<C-u>ViceToggleDemangle<CR>
 nnoremap <silent> <Plug>(ViceToggleMetrics)   :<C-u>ViceToggleMetrics<CR>
+nnoremap <silent> <Plug>(ViceToggleJumps)     :<C-u>ViceToggleJumps<CR>
+nnoremap <silent> <Plug>(ViceMcaHeatmap)      :<C-u>ViceMcaHeatmap<CR>
+nnoremap <silent> <Plug>(ViceShowInlined)     :<C-u>ViceShowInlined<CR>
 nnoremap <silent> <Plug>(ViceToggleRegHighlight) :<C-u>ViceToggleRegHighlight<CR>
 nnoremap <silent> <Plug>(ViceRemarks)         :<C-u>ViceRemarks<CR>
 nnoremap <silent> <Plug>(ViceExplain)         :<C-u>ViceExplain<CR>
