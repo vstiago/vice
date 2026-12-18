@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
+from typing import Any, Literal
 
 from vice_core.parsers.gas import ParsedAssembly
 from vice_core.schema import AsmLine, LineKind, LineMappings
+
+HeatLevel = Literal["cool", "warm", "hot"]
 
 _SECTION_HDR_RE = re.compile(
     r"^(?:\[\d+\]\s+Code Region\b.*|"
@@ -22,7 +26,86 @@ _SECTION_HDR_RE = re.compile(
     r"Retire Control Unit -.*|"
     r"Bottleneck analysis:)\s*$"
 )
-_INSTR_INFO_ROW_RE = re.compile(r"^\s*\d+\s+\d+\s+[\d.]+\s+(?:[*\sU]*)\s+\S")
+_INSTR_INFO_ROW_RE = re.compile(
+    r"^\s*(?P<uops>\d+)\s+(?P<latency>\d+)\s+(?P<rt>[\d.]+)\s+(?:[*\sU]*)\s+(?P<insn>\S.*)$"
+)
+
+
+@dataclass(frozen=True)
+class McaInstructionMetric:
+    """Per-instruction cycle latency & reciprocal throughput parsed from ``llvm-mca``."""
+
+    asm_line: int
+    uops: int
+    latency: int
+    rthroughput: float
+    instruction: str
+    heat: HeatLevel
+
+    @property
+    def badge(self) -> str:
+        return f"[{self.latency}c · {self.rthroughput:.2g} RT]"
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "asm_line": self.asm_line,
+            "uops": self.uops,
+            "latency": self.latency,
+            "rthroughput": self.rthroughput,
+            "instruction": self.instruction,
+            "heat": self.heat,
+            "badge": self.badge,
+        }
+
+
+def _classify_heat(latency: int, rthroughput: float) -> HeatLevel:
+    if latency >= 5 or rthroughput >= 2.0:
+        return "hot"
+    if latency >= 2 or rthroughput >= 1.0:
+        return "warm"
+    return "cool"
+
+
+def parse_llvm_mca_metrics(raw_text: str) -> tuple[McaInstructionMetric, ...]:
+    """Extract per-instruction latency, uOps, and RThroughput from an ``llvm-mca`` report.
+
+    ``asm_line`` is the 1-based line number matching :func:`parse_llvm_mca_report`
+    (which skips blank lines).
+    """
+    metrics: list[McaInstructionMetric] = []
+    in_instr_info = False
+    asm_line = 0
+
+    for raw_line in raw_text.replace("\r\n", "\n").splitlines():
+        text = raw_line.rstrip()
+        stripped = text.strip()
+        if not stripped:
+            continue
+        asm_line += 1
+
+        if _SECTION_HDR_RE.match(stripped):
+            in_instr_info = stripped == "Instruction Info:"
+            continue
+
+        if in_instr_info:
+            m = _INSTR_INFO_ROW_RE.match(text)
+            if m is not None:
+                uops = int(m.group("uops"))
+                latency = int(m.group("latency"))
+                rt = float(m.group("rt"))
+                insn = m.group("insn").strip()
+                metrics.append(
+                    McaInstructionMetric(
+                        asm_line=asm_line,
+                        uops=uops,
+                        latency=latency,
+                        rthroughput=rt,
+                        instruction=insn,
+                        heat=_classify_heat(latency, rt),
+                    )
+                )
+
+    return tuple(metrics)
 
 
 def parse_llvm_mca_report(

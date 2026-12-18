@@ -526,6 +526,53 @@ class RpcServer:
             )
         return True
 
+    def _handle_cfg_layout(
+        self, out: BinaryIO, req_id: int | str | None, params: Mapping[str, Any]
+    ) -> bool:
+        from vice_core.cfg import compute_cfg_layout
+
+        lines = self._resolve_diff_side(params, pane_key="pane_id", lines_key="lines")
+        if lines is None:
+            self._send_error(
+                out,
+                req_id,
+                ERR_INVALID_PARAMS,
+                "cfg_layout requires 'lines' (list of strings) or a cached 'pane_id'",
+            )
+            return True
+        max_lanes_raw = params.get("max_lanes", 5)
+        max_lanes = int(max_lanes_raw) if isinstance(max_lanes_raw, int) else 5
+        layout = compute_cfg_layout(lines, max_lanes=max(1, min(max_lanes, 8)))
+        self._send_result(out, req_id, layout.to_dict())
+        return True
+
+    def _handle_mca_heatmap(
+        self, out: BinaryIO, req_id: int | str | None, params: Mapping[str, Any]
+    ) -> bool:
+        from vice_core.parsers.llvm_mca import parse_llvm_mca_metrics
+
+        raw_text = params.get("raw_text")
+        if isinstance(raw_text, str):
+            text = raw_text
+        else:
+            lines = self._resolve_diff_side(params, pane_key="pane_id", lines_key="lines")
+            if lines is None:
+                self._send_error(
+                    out,
+                    req_id,
+                    ERR_INVALID_PARAMS,
+                    "mca_heatmap requires 'raw_text', 'lines', or a cached 'pane_id'",
+                )
+                return True
+            text = "\n".join(lines)
+        metrics = parse_llvm_mca_metrics(text)
+        self._send_result(
+            out,
+            req_id,
+            {"ok": True, "count": len(metrics), "metrics": [m.to_dict() for m in metrics]},
+        )
+        return True
+
     def _handle_shutdown(
         self, out: BinaryIO, req_id: int | str | None, _params: Mapping[str, Any]
     ) -> bool:
@@ -552,6 +599,8 @@ class RpcServer:
             "trust": self._handle_trust,
             "diff": self._handle_diff,
             "explain_opcode": self._handle_explain_opcode,
+            "cfg_layout": self._handle_cfg_layout,
+            "mca_heatmap": self._handle_mca_heatmap,
             "shutdown": self._handle_shutdown,
         }
         handler = handlers.get(method)
