@@ -19,6 +19,7 @@ from vice_core.adapters.go import GoAdapter
 from vice_core.adapters.java import JavaAdapter
 from vice_core.adapters.llvm_ir import LlvmIrAdapter
 from vice_core.adapters.llvm_mca import LlvmMcaAdapter
+from vice_core.adapters.mlir import MlirAdapter
 from vice_core.adapters.msvc import MsvcAdapter
 from vice_core.adapters.objdump import ObjdumpAdapter
 from vice_core.adapters.preprocess import PreprocessAdapter
@@ -59,6 +60,7 @@ _FILETYPE_TO_LANG: dict[str, str] = {
     "cc": "cpp",
     "cuda": "cuda",
     "cu": "cuda",
+    "mlir": "mlir",
     "python": "python",
     "py": "python",
     "java": "java",
@@ -81,6 +83,7 @@ _EXT_TO_LANG: dict[str, str] = {
     ".h": "cpp",
     ".cu": "cuda",
     ".cuh": "cuda",
+    ".mlir": "mlir",
     ".py": "python",
     ".pyi": "python",
     ".java": "java",
@@ -143,6 +146,7 @@ class CompilerRegistry:
             self.register(SqliteVdbeAdapter(adapter_id="sqlite"))
             self.register(CudaPtxAdapter(adapter_id="cuda-ptx", demangler=demangler))
             self.register(CudaSassAdapter(adapter_id="cuda-sass", demangler=demangler))
+            self.register(MlirAdapter(adapter_id="mlir"))
             self._aliases["clang++"] = "clang"
             self._aliases["g++"] = "gcc"
             self._aliases["ir"] = "llvm-ir"
@@ -167,6 +171,7 @@ class CompilerRegistry:
             self._aliases["ptx"] = "cuda-ptx"
             self._aliases["nvcc"] = "cuda-ptx"
             self._aliases["sass"] = "cuda-sass"
+            self._aliases["mlir-opt"] = "mlir"
             if load_plugins:
                 plugin_adapters, plugin_errors = discover_plugin_adapters()
                 self._plugin_errors.extend(plugin_errors)
