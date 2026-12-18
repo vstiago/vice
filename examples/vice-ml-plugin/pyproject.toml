@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vice-ml-plugin"
+version = "0.1.0"
+description = "Reference out-of-core vice plugin for Triton, TorchInductor, and JAX HLO/StableHLO"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+triton = ["triton>=2.1"]
+torch = ["torch>=2.2"]
+jax = ["jax>=0.4.25"]
+
+[project.entry-points."vice.compilers"]
+ml = "vice_ml_plugin:create_adapters"
+
+[tool.setuptools.packages.find]
+where = ["src"]
