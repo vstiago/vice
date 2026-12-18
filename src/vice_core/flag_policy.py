@@ -665,6 +665,44 @@ ZIG_POLICY = FlagPolicy(
     ),
 )
 
+_CUDA_ARCH_RE = r"(sm|compute|lto)_[0-9]{2,3}[a-z]?"
+_CUDA_GENCODE_RE = r"arch=compute_[0-9]{2,3}[a-z]?,code=(sm|compute)_[0-9]{2,3}[a-z]?"
+
+CUDA_POLICY = FlagPolicy(
+    name="cuda",
+    style="gnu",
+    exact=frozenset(
+        {
+            "-g",
+            "-G",
+            "-lineinfo",
+            "-use_fast_math",
+            "-rdc=true",
+            "-rdc=false",
+            "-expt-relaxed-constexpr",
+            "-expt-extended-lambda",
+            "-extended-lambda",
+            "-default-stream=per-thread",
+            "-default-stream=legacy",
+        }
+    ),
+    patterns=_re(
+        r"-O[0-3s]?",
+        r"-std=(c|c\+\+|gnu\+\+)[0-9a-z]{2,4}",
+        r"-(ftz|prec-div|prec-sqrt|fmad)=(true|false)",
+        r"-cuda-gpu-arch=sm_[0-9]{2,3}[a-z]?",
+    ),
+    value_flags=(
+        ValueFlag("-arch", regex_value(_CUDA_ARCH_RE), joiners=("=",)),
+        ValueFlag("-gpu-architecture", regex_value(_CUDA_ARCH_RE), joiners=("=",)),
+        ValueFlag("-gencode", regex_value(_CUDA_GENCODE_RE), joiners=("=",)),
+        ValueFlag("-maxrregcount", regex_value(r"[0-9]{1,3}"), joiners=("=",)),
+        ValueFlag("-D", is_macro_definition),
+        ValueFlag("-U", is_macro_name),
+        ValueFlag("-I", is_project_relative_path),
+    ),
+)
+
 #: For in-process adapters that ignore flags (or only read an optimization level).
 OPT_LEVEL_ONLY_POLICY = FlagPolicy(
     name="optimization level",
