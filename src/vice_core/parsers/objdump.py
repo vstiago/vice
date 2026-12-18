@@ -17,9 +17,11 @@ _FUNC_HDR_RE = re.compile(r"^[0-9a-fA-F]+\s+<(?P<sym>.+)>:\s*$")
 _LOC_LINE_RE = re.compile(
     r"^(?:;\s*)?(?P<file>(?:[A-Za-z]:)?[^\r\n:]+?):(?P<line>\d+)(?:\s*\(.*\))?\s*$"
 )
-# Instruction line: `       2: 0f af c7                     	imul	eax, edi`
+# Instruction line:
+#   x86-64: `       2: 0f af c7                     	imul	eax, edi`
+#   ARM64:  `       0: 0b010000     	add	w0, w0, w1`
 _INST_LINE_RE = re.compile(
-    r"^\s*(?P<addr>[0-9a-fA-F]+):\s+(?P<bytes>(?:[0-9a-fA-F]{2}\s+)+)\s*(?P<inst>.*?)\s*$"
+    r"^\s*(?P<addr>[0-9a-fA-F]+):\s+(?P<bytes>(?:[0-9a-fA-F]{2,8}\s+)+)\s*(?P<inst>.*?)\s*$"
 )
 # Relocation line: `		0000000000000003:  R_X86_64_PC32	foo-0x4`
 _RELOC_LINE_RE = re.compile(r"^\s+[0-9a-fA-F]+:\s+(?P<reloc>R_[A-Za-z0-9_]+.+?)\s*$")

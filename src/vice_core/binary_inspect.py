@@ -244,7 +244,7 @@ def disassemble_binary_symbol(
     if symbol and symbol != "*":
         safe_sym = validate_symbol_name(symbol)
         if "llvm-objdump" in Path(objd_exe).name.lower() or sys.platform == "darwin":
-            argv.append(f"--disassemble-symbols={safe_sym}")
+            argv.extend(["-d", f"--disassemble-symbols={safe_sym}"])
         else:
             argv.append(f"--disassemble={safe_sym}")
     else:
