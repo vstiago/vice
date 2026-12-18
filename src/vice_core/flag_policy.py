@@ -703,6 +703,41 @@ CUDA_POLICY = FlagPolicy(
     ),
 )
 
+#: Safe MLIR pass pipeline expression (dialect/pass names, parens, commas, key=val options).
+_MLIR_PIPELINE_RE = r"[A-Za-z0-9_.,()=:+/-]{1,512}"
+
+#: ``mlir-opt`` allowlist: read-only canonicalization/lowering/transformation passes only.
+#: Rejects ``-o``/``--output``, ``--load-pass-plugin``, ``--load-dialect-plugin``,
+#: ``--mlir-print-ir-tree-dir``, ``@rsp``, and arbitrary filesystem flags.
+MLIR_POLICY = FlagPolicy(
+    name="mlir-opt",
+    style="gnu",
+    exact=frozenset(
+        {
+            "-canonicalize",
+            "-cse",
+            "-sccp",
+            "-inliner",
+            "-symbol-dce",
+            "-loop-invariant-code-motion",
+            "-licm",
+            "-one-shot-bufferize",
+            "-allow-unregistered-dialect",
+            "-verify-each",
+            "-split-input-file",
+            "-mlir-print-op-generic",
+            "-mlir-print-local-scope",
+            "-reconcile-unrealized-casts",
+            "-lower-affine",
+            "-test-lower-to-llvm",
+        }
+    ),
+    patterns=_re(
+        r"-(convert|lower|linalg|affine|scf|gpu|tosa|arith|memref|vector|tensor|bufferization|func|llvm|nvvm|nvgpu|rocdl|spirv|math|cf|sparse-tensor)-[a-z0-9-]+(=[A-Za-z0-9_.,+-]+)?",
+    ),
+    value_flags=(ValueFlag("-pass-pipeline", regex_value(_MLIR_PIPELINE_RE), joiners=("=",)),),
+)
+
 #: For in-process adapters that ignore flags (or only read an optimization level).
 OPT_LEVEL_ONLY_POLICY = FlagPolicy(
     name="optimization level",

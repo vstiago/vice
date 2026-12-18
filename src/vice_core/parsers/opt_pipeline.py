@@ -18,7 +18,12 @@ from vice_core.diff import DiffCue, semantic_diff
 # Matches both modern LLVM (`; *** IR Dump After SROAPass on foo ***`)
 # and older LLVM (`*** IR Dump After SROAPass ***`).
 _PASS_HEADER_RE = re.compile(r"^\s*;?\s*\*\*\*\s+IR Dump After\s+(.+?)\s*\*\*\*\s*$")
+# Matches MLIR (`// -----// IR Dump After Canonicalizer (canonicalize) //----- //`).
+_MLIR_PASS_HEADER_RE = re.compile(r"^\s*//\s*-+//\s*IR Dump After\s+(.+?)\s*//-+\s*//\s*$")
 _PASS_SCOPE_RE = re.compile(r"^(?P<name>.+?)\s+on\s+(?P<scope>.+?)\s*$")
+_MLIR_OP_SCOPE_RE = re.compile(
+    r"^(?P<name>.+?)\s+\((?:'[^']+'\s+operation:\s*(?P<scope>[^)]+))\)\s*$"
+)
 _IR_SYMBOL_RE = re.compile(r'@(?:"(?P<quoted>(?:[^"\\]|\\.)+)"|(?P<bare>[A-Za-z0-9_.$-]+))')
 
 _METADATA_PREFIXES: tuple[str, ...] = (
@@ -33,7 +38,7 @@ _METADATA_PREFIXES: tuple[str, ...] = (
 
 @dataclass(frozen=True)
 class OptPass:
-    """Single LLVM optimization pass snapshot and diff against the previous pass."""
+    """Single LLVM or MLIR optimization pass snapshot and diff against the previous pass."""
 
     index: int
     raw_index: int
@@ -92,9 +97,12 @@ class OptPipelineResult:
 def _split_pass_header(header_body: str) -> tuple[str, str]:
     body = header_body.strip()
     m = _PASS_SCOPE_RE.match(body)
-    if m is None:
-        return body, "[module]"
-    return m.group("name").strip(), m.group("scope").strip()
+    if m is not None:
+        return m.group("name").strip(), m.group("scope").strip()
+    mlir_m = _MLIR_OP_SCOPE_RE.match(body)
+    if mlir_m is not None:
+        return mlir_m.group("name").strip(), mlir_m.group("scope").strip()
+    return body, "[module]"
 
 
 def _clean_pass_lines(raw_lines: list[str], *, strip_metadata: bool) -> list[str]:
@@ -182,7 +190,7 @@ def parse_opt_pipeline(
     cur_lines: list[str] = []
 
     for line in raw_stderr.replace("\r\n", "\n").splitlines():
-        m = _PASS_HEADER_RE.match(line)
+        m = _PASS_HEADER_RE.match(line) or _MLIR_PASS_HEADER_RE.match(line)
         if m is not None:
             if cur_name is not None:
                 cleaned = _clean_pass_lines(cur_lines, strip_metadata=strip_metadata)
