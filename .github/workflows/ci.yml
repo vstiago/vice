@@ -250,3 +250,28 @@ jobs:
           "$VICE" diff tests/fixtures/python/math_py.py tests/fixtures/python/math_py.py --fail-on-regression 0 --format markdown
           printf '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}\n' | "$VICE" mcp > mcp.json
           grep -q compare_implementations mcp.json
+
+  vscode-extension:
+    name: VS Code Extension (TypeScript & RPC tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: editors/vscode
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type check (tsc --noEmit)
+        run: npm run typecheck
+
+      - name: Run unit tests
+        run: npm test
