@@ -548,6 +548,9 @@ function! vice#view#on_compile_response(src_bufnr, pane_id, sent_tick, err, res)
     call vice#view#update_pane_status(l:pane)
     call vice#view#render_highlights(l:sess, l:pane.pane_id)
     call vice#view#render_metrics(l:sess)
+    call vice#view#render_jumps(l:pane)
+    call vice#view#render_heatmap(l:pane)
+    call vice#view#render_inlined(l:pane)
     call vice#view#refresh_semantic_diff(l:sess)
   elseif get(a:res, 'error_kind', '') ==# 'cancelled'
     " Schema v1.x: a cancelled run was superseded by a newer request; leave the
@@ -903,4 +906,198 @@ function! vice#view#jump_to_label() abort
   call cursor(l:dest, 1)
   silent! normal! zvzz
   return l:dest
+endfunction
+
+function! s:target_panes_for_current_buf() abort
+  let l:cur = bufnr('%')
+  let l:pane = vice#core#get_pane_for_buf(l:cur)
+  if !empty(l:pane)
+    return [l:pane]
+  endif
+  let l:sess = vice#core#get_session(l:cur)
+  if empty(l:sess)
+    return []
+  endif
+  let l:out = []
+  for l:pid in vice#view#sorted_pane_ids(l:sess.mirrors)
+    call add(l:out, l:sess.mirrors[l:pid])
+  endfor
+  return l:out
+endfunction
+
+function! s:on_cfg_layout_response(dst_bufnr, err, res) abort
+  if type(a:err) == v:t_dict || type(a:res) != v:t_dict
+    return
+  endif
+  if !bufexists(a:dst_bufnr) || !get(g:, 'vice_show_jumps', 0)
+    return
+  endif
+  call vice#compat#set_jumps(a:dst_bufnr, get(a:res, 'gutter', {}))
+endfunction
+
+function! vice#view#render_jumps(pane) abort
+  if empty(a:pane) || !bufexists(a:pane.dst_bufnr)
+    return 0
+  endif
+  if !get(g:, 'vice_show_jumps', 0)
+    call vice#compat#clear_jumps(a:pane.dst_bufnr)
+    return 0
+  endif
+  if !vice#rpc#is_running()
+    return 0
+  endif
+  let l:dst = a:pane.dst_bufnr
+  let l:lines = getbufline(l:dst, 1, '$')
+  if empty(l:lines)
+    call vice#compat#clear_jumps(l:dst)
+    return 0
+  endif
+  return vice#rpc#request(
+        \ 'cfg_layout',
+        \ {'lines': l:lines},
+        \ {err, res -> s:on_cfg_layout_response(l:dst, err, res)}
+        \ )
+endfunction
+
+function! vice#view#toggle_jumps() abort
+  let g:vice_show_jumps = get(g:, 'vice_show_jumps', 0) ? 0 : 1
+  for l:sess in values(vice#core#all_sessions())
+    for l:p in values(l:sess.mirrors)
+      call vice#view#render_jumps(l:p)
+    endfor
+  endfor
+  call vice#compat#notify('CFG jump arrows ' . (g:vice_show_jumps ? 'enabled' : 'disabled'), 'info')
+  return g:vice_show_jumps
+endfunction
+
+function! s:on_mca_heatmap_response(dst_bufnr, err, res) abort
+  if type(a:err) == v:t_dict || type(a:res) != v:t_dict
+    return
+  endif
+  if !bufexists(a:dst_bufnr) || !get(g:, 'vice_show_heatmap', 0)
+    return
+  endif
+  call vice#compat#set_heatmap(a:dst_bufnr, get(a:res, 'metrics', []))
+endfunction
+
+function! vice#view#render_heatmap(pane) abort
+  if empty(a:pane) || !bufexists(a:pane.dst_bufnr)
+    return 0
+  endif
+  if !get(g:, 'vice_show_heatmap', 0)
+    call vice#compat#clear_heatmap(a:pane.dst_bufnr)
+    return 0
+  endif
+  if !vice#rpc#is_running()
+    return 0
+  endif
+  let l:dst = a:pane.dst_bufnr
+  let l:lines = getbufline(l:dst, 1, '$')
+  if empty(l:lines)
+    call vice#compat#clear_heatmap(l:dst)
+    return 0
+  endif
+  return vice#rpc#request(
+        \ 'mca_heatmap',
+        \ {'lines': l:lines},
+        \ {err, res -> s:on_mca_heatmap_response(l:dst, err, res)}
+        \ )
+endfunction
+
+function! vice#view#toggle_heatmap() abort
+  let g:vice_show_heatmap = get(g:, 'vice_show_heatmap', 0) ? 0 : 1
+  for l:sess in values(vice#core#all_sessions())
+    for l:p in values(l:sess.mirrors)
+      call vice#view#render_heatmap(l:p)
+    endfor
+  endfor
+  call vice#compat#notify('MCA latency heatmap ' . (g:vice_show_heatmap ? 'enabled' : 'disabled'), 'info')
+  return g:vice_show_heatmap
+endfunction
+
+function! vice#view#render_inlined(pane) abort
+  if empty(a:pane) || !bufexists(a:pane.dst_bufnr)
+    return 0
+  endif
+  if !get(g:, 'vice_show_inlined', 0)
+    call vice#compat#clear_inlined(a:pane.dst_bufnr)
+    return 0
+  endif
+  if type(a:pane.last_result) != v:t_dict || !get(a:pane.last_result, 'ok', 0)
+    call vice#compat#clear_inlined(a:pane.dst_bufnr)
+    return 0
+  endif
+  let l:files = get(a:pane.last_result, 'files', [])
+  let l:notes = {}
+  let l:prev_key = ''
+  for l:line in get(a:pane.last_result, 'lines', [])
+    let l:fid = get(l:line, 'source_file_id', v:null)
+    let l:sline = get(l:line, 'source_line', v:null)
+    if type(l:fid) == v:t_number && l:fid > 0 && l:fid < len(l:files) && type(l:sline) == v:t_number && l:sline > 0
+      let l:key = string(l:fid) . ':' . string(l:sline)
+      if l:key !=# l:prev_key
+        let l:base = fnamemodify(l:files[l:fid], ':t')
+        let l:notes[string(l:line.asm_line)] = '  // inlined from ' . l:base . ':' . string(l:sline)
+        let l:prev_key = l:key
+      endif
+    else
+      let l:prev_key = ''
+    endif
+  endfor
+  return vice#compat#set_inlined(a:pane.dst_bufnr, l:notes)
+endfunction
+
+function! vice#view#toggle_inlined() abort
+  let g:vice_show_inlined = get(g:, 'vice_show_inlined', 0) ? 0 : 1
+  for l:sess in values(vice#core#all_sessions())
+    for l:p in values(l:sess.mirrors)
+      call vice#view#render_inlined(l:p)
+    endfor
+  endfor
+  call vice#compat#notify('Inlined-function annotations ' . (g:vice_show_inlined ? 'enabled' : 'disabled'), 'info')
+  return g:vice_show_inlined
+endfunction
+
+function! vice#view#goto_inlined_source() abort
+  let l:cur_buf = bufnr('%')
+  let l:pane = vice#core#get_pane_for_buf(l:cur_buf)
+  if empty(l:pane) || type(l:pane.last_result) != v:t_dict || !get(l:pane.last_result, 'ok', 0)
+    call vice#compat#notify('No compiled assembly pane active.', 'warn')
+    return 0
+  endif
+  let l:lnum = line('.')
+  let l:mappings = get(l:pane.last_result, 'mappings', {})
+  let l:a2s = get(l:mappings, 'asm_to_source', {})
+  let l:loc = get(l:a2s, string(l:lnum), v:null)
+  if type(l:loc) != v:t_dict
+    call vice#compat#notify('No source mapping on current assembly line.', 'info')
+    return 0
+  endif
+  let l:fid = get(l:loc, 'file_id', 0)
+  let l:sline = get(l:loc, 'line', 1)
+  let l:files = get(l:pane.last_result, 'files', [])
+  if l:fid < 0 || l:fid >= len(l:files)
+    return 0
+  endif
+  let l:path = l:files[l:fid]
+  if l:fid == 0
+    let l:src_win = bufwinid(l:pane.src_bufnr)
+    if l:src_win != -1
+      call win_gotoid(l:src_win)
+      call cursor(l:sline, 1)
+      silent! normal! zvzz
+      return 1
+    endif
+  endif
+  if filereadable(l:path)
+    let l:src_win = bufwinid(l:pane.src_bufnr)
+    if l:src_win != -1
+      call win_gotoid(l:src_win)
+    endif
+    execute 'edit +' . string(l:sline) . ' ' . fnameescape(l:path)
+    silent! normal! zvzz
+    return 1
+  endif
+  call vice#compat#notify('Inlined from ' . l:path . ':' . string(l:sline) . ' (file not on disk)', 'info')
+  return 0
 endfunction

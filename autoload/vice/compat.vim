@@ -8,9 +8,15 @@ let s:nvim_diff_ns = has('nvim') ? nvim_create_namespace('vice_diff') : 0
 let s:nvim_metrics_ns = has('nvim') ? nvim_create_namespace('vice_metrics') : 0
 let s:nvim_reg_ns = has('nvim') ? nvim_create_namespace('vice_reg_hl') : 0
 let s:nvim_diag_ns = has('nvim') ? nvim_create_namespace('vice_diagnostics') : 0
+let s:nvim_jumps_ns = has('nvim') ? nvim_create_namespace('vice_jumps') : 0
+let s:nvim_heatmap_ns = has('nvim') ? nvim_create_namespace('vice_heatmap') : 0
+let s:nvim_inlined_ns = has('nvim') ? nvim_create_namespace('vice_inlined') : 0
 let s:vim_reg_matches = {}
 let s:signs_defined = 0
 let s:metric_prop_defined = 0
+let s:jump_prop_defined = 0
+let s:heat_prop_defined = 0
+let s:inlined_prop_defined = 0
 
 function! vice#compat#hl_count() abort
   return s:hl_count
@@ -29,6 +35,9 @@ function! vice#compat#ensure_signs_defined() abort
   call sign_define('ViceDiffAddSign', {'text': '+', 'texthl': 'ViceDiffAdd'})
   call sign_define('ViceDiffDeleteSign', {'text': '-', 'texthl': 'ViceDiffDelete'})
   call sign_define('ViceDiffChangeSign', {'text': '~', 'texthl': 'ViceDiffChange'})
+  call sign_define('ViceHeatCoolSign', {'linehl': 'ViceHeatCool'})
+  call sign_define('ViceHeatWarmSign', {'linehl': 'ViceHeatWarm'})
+  call sign_define('ViceHeatHotSign', {'linehl': 'ViceHeatHot'})
   let s:signs_defined = 1
 endfunction
 
@@ -55,10 +64,15 @@ function! vice#compat#define_default_highlights(...) abort
     execute l:hi . ' ViceLine16 ctermbg=225 guibg=#f3e5f5'
     execute l:hi . ' ViceStale  ctermfg=244 guifg=#8a8a8a'
     execute l:hi . ' ViceRegHighlight ctermbg=229 guibg=#fff3b0 cterm=underline gui=underline'
+    execute l:hi . ' ViceHeatCool ctermbg=194 guibg=#e8f5e9'
+    execute l:hi . ' ViceHeatWarm ctermbg=230 guibg=#fff3cd'
+    execute l:hi . ' ViceHeatHot  ctermbg=224 guibg=#fde2e2'
     execute l:hilink . ' ViceDiffAdd DiffAdd'
     execute l:hilink . ' ViceDiffDelete DiffDelete'
     execute l:hilink . ' ViceDiffChange DiffChange'
     execute l:hilink . ' ViceMetric Comment'
+    execute l:hilink . ' ViceJumpArrow Special'
+    execute l:hilink . ' ViceInlined Comment'
   else
     execute l:hi . ' ViceLine1  ctermbg=17  guibg=#1a2639'
     execute l:hi . ' ViceLine2  ctermbg=22  guibg=#1a2e22'
@@ -78,10 +92,15 @@ function! vice#compat#define_default_highlights(...) abort
     execute l:hi . ' ViceLine16 ctermbg=53  guibg=#2e1e36'
     execute l:hi . ' ViceStale  ctermfg=242 guifg=#6e7681'
     execute l:hi . ' ViceRegHighlight ctermbg=60 guibg=#3a3f58 cterm=underline gui=underline'
+    execute l:hi . ' ViceHeatCool ctermbg=22  guibg=#172b1f'
+    execute l:hi . ' ViceHeatWarm ctermbg=58  guibg=#362c14'
+    execute l:hi . ' ViceHeatHot  ctermbg=52  guibg=#3d1a1f'
     execute l:hilink . ' ViceDiffAdd DiffAdd'
     execute l:hilink . ' ViceDiffDelete DiffDelete'
     execute l:hilink . ' ViceDiffChange DiffChange'
     execute l:hilink . ' ViceMetric Comment'
+    execute l:hilink . ' ViceJumpArrow Special'
+    execute l:hilink . ' ViceInlined Comment'
   endif
   call vice#compat#ensure_signs_defined()
 endfunction
@@ -544,4 +563,220 @@ function! vice#compat#set_metrics(bufnr, counts) abort
       endtry
     endfor
   endif
+endfunction
+
+function! vice#compat#clear_jumps(bufnr) abort
+  if !bufexists(a:bufnr)
+    return
+  endif
+  if has('nvim')
+    call nvim_buf_clear_namespace(a:bufnr, s:nvim_jumps_ns, 0, -1)
+  elseif has('textprop') && exists('*prop_remove') && s:jump_prop_defined
+    silent! call prop_remove({'type': 'ViceJumpProp', 'bufnr': a:bufnr, 'all': 1})
+  endif
+endfunction
+
+function! vice#compat#set_jumps(bufnr, gutter_map) abort
+  if !bufexists(a:bufnr)
+    return 0
+  endif
+  call vice#compat#clear_jumps(a:bufnr)
+  if empty(a:gutter_map)
+    return 0
+  endif
+
+  let l:applied = 0
+  if has('nvim')
+    let l:max_ln = nvim_buf_line_count(a:bufnr)
+    for [l:ln_str, l:text] in items(a:gutter_map)
+      let l:ln = str2nr(l:ln_str)
+      if l:ln < 1 || l:ln > l:max_ln || empty(l:text)
+        continue
+      endif
+      call nvim_buf_set_extmark(a:bufnr, s:nvim_jumps_ns, l:ln - 1, 0, {
+            \ 'virt_text': [[l:text, 'ViceJumpArrow']],
+            \ 'virt_text_pos': 'inline',
+            \ 'priority': 18,
+            \ })
+      let l:applied += 1
+    endfor
+  elseif has('textprop') && exists('*prop_add') && exists('*prop_type_add')
+    if !s:jump_prop_defined
+      if empty(prop_type_get('ViceJumpProp'))
+        silent! call prop_type_add('ViceJumpProp', {'highlight': 'ViceJumpArrow'})
+      endif
+      let s:jump_prop_defined = 1
+    endif
+    let l:max_ln = len(getbufline(a:bufnr, 1, '$'))
+    for [l:ln_str, l:text] in items(a:gutter_map)
+      let l:ln = str2nr(l:ln_str)
+      if l:ln < 1 || l:ln > l:max_ln || empty(l:text)
+        continue
+      endif
+      try
+        call prop_add(l:ln, 1, {
+              \ 'bufnr': a:bufnr,
+              \ 'type': 'ViceJumpProp',
+              \ 'text': l:text,
+              \ })
+        let l:applied += 1
+      catch
+        break
+      endtry
+    endfor
+  endif
+  return l:applied
+endfunction
+
+function! vice#compat#clear_heatmap(bufnr) abort
+  if !bufexists(a:bufnr)
+    return
+  endif
+  if has('nvim')
+    call nvim_buf_clear_namespace(a:bufnr, s:nvim_heatmap_ns, 0, -1)
+  else
+    call sign_unplace('vice_heatmap', {'buffer': a:bufnr})
+    if has('textprop') && exists('*prop_remove') && s:heat_prop_defined
+      silent! call prop_remove({'type': 'ViceHeatProp', 'bufnr': a:bufnr, 'all': 1})
+    endif
+  endif
+endfunction
+
+function! vice#compat#set_heatmap(bufnr, metrics) abort
+  if !bufexists(a:bufnr)
+    return 0
+  endif
+  call vice#compat#clear_heatmap(a:bufnr)
+  if empty(a:metrics)
+    return 0
+  endif
+
+  let l:applied = 0
+  if has('nvim')
+    let l:max_ln = nvim_buf_line_count(a:bufnr)
+    for l:m in a:metrics
+      let l:ln = get(l:m, 'asm_line', 0)
+      if l:ln < 1 || l:ln > l:max_ln
+        continue
+      endif
+      let l:heat = get(l:m, 'heat', 'cool')
+      let l:hl = l:heat ==# 'hot' ? 'ViceHeatHot' : (l:heat ==# 'warm' ? 'ViceHeatWarm' : 'ViceHeatCool')
+      let l:badge = '  ' . get(l:m, 'badge', '')
+      call nvim_buf_set_extmark(a:bufnr, s:nvim_heatmap_ns, l:ln - 1, 0, {
+            \ 'line_hl_group': l:hl,
+            \ 'virt_text': [[l:badge, 'ViceMetric']],
+            \ 'virt_text_pos': 'eol',
+            \ 'priority': 22,
+            \ })
+      let l:applied += 1
+    endfor
+  else
+    call vice#compat#ensure_signs_defined()
+    let l:max_ln = len(getbufline(a:bufnr, 1, '$'))
+    let l:signs = []
+    if has('textprop') && exists('*prop_add') && exists('*prop_type_add') && !s:heat_prop_defined
+      if empty(prop_type_get('ViceHeatProp'))
+        silent! call prop_type_add('ViceHeatProp', {'highlight': 'ViceMetric'})
+      endif
+      let s:heat_prop_defined = 1
+    endif
+    let l:props_ok = s:heat_prop_defined
+    for l:m in a:metrics
+      let l:ln = get(l:m, 'asm_line', 0)
+      if l:ln < 1 || l:ln > l:max_ln
+        continue
+      endif
+      let l:heat = get(l:m, 'heat', 'cool')
+      let l:sname = l:heat ==# 'hot' ? 'ViceHeatHotSign' : (l:heat ==# 'warm' ? 'ViceHeatWarmSign' : 'ViceHeatCoolSign')
+      call add(l:signs, {
+            \ 'id': 0,
+            \ 'group': 'vice_heatmap',
+            \ 'name': l:sname,
+            \ 'buffer': a:bufnr,
+            \ 'lnum': l:ln,
+            \ 'priority': 22,
+            \ })
+      if l:props_ok
+        try
+          call prop_add(l:ln, 0, {
+                \ 'bufnr': a:bufnr,
+                \ 'type': 'ViceHeatProp',
+                \ 'text': '  ' . get(l:m, 'badge', ''),
+                \ 'text_align': 'after',
+                \ })
+        catch
+          let l:props_ok = 0
+        endtry
+      endif
+      let l:applied += 1
+    endfor
+    if !empty(l:signs)
+      call sign_placelist(l:signs)
+    endif
+  endif
+  return l:applied
+endfunction
+
+function! vice#compat#clear_inlined(bufnr) abort
+  if !bufexists(a:bufnr)
+    return
+  endif
+  if has('nvim')
+    call nvim_buf_clear_namespace(a:bufnr, s:nvim_inlined_ns, 0, -1)
+  elseif has('textprop') && exists('*prop_remove') && s:inlined_prop_defined
+    silent! call prop_remove({'type': 'ViceInlinedProp', 'bufnr': a:bufnr, 'all': 1})
+  endif
+endfunction
+
+function! vice#compat#set_inlined(bufnr, notes) abort
+  if !bufexists(a:bufnr)
+    return 0
+  endif
+  call vice#compat#clear_inlined(a:bufnr)
+  if empty(a:notes)
+    return 0
+  endif
+
+  let l:applied = 0
+  if has('nvim')
+    let l:max_ln = nvim_buf_line_count(a:bufnr)
+    for [l:ln_str, l:label] in items(a:notes)
+      let l:ln = str2nr(l:ln_str)
+      if l:ln < 1 || l:ln > l:max_ln || empty(l:label)
+        continue
+      endif
+      call nvim_buf_set_extmark(a:bufnr, s:nvim_inlined_ns, l:ln - 1, 0, {
+            \ 'virt_text': [[l:label, 'ViceInlined']],
+            \ 'virt_text_pos': 'eol',
+            \ 'priority': 19,
+            \ })
+      let l:applied += 1
+    endfor
+  elseif has('textprop') && exists('*prop_add') && exists('*prop_type_add')
+    if !s:inlined_prop_defined
+      if empty(prop_type_get('ViceInlinedProp'))
+        silent! call prop_type_add('ViceInlinedProp', {'highlight': 'ViceInlined'})
+      endif
+      let s:inlined_prop_defined = 1
+    endif
+    let l:max_ln = len(getbufline(a:bufnr, 1, '$'))
+    for [l:ln_str, l:label] in items(a:notes)
+      let l:ln = str2nr(l:ln_str)
+      if l:ln < 1 || l:ln > l:max_ln || empty(l:label)
+        continue
+      endif
+      try
+        call prop_add(l:ln, 0, {
+              \ 'bufnr': a:bufnr,
+              \ 'type': 'ViceInlinedProp',
+              \ 'text': l:label,
+              \ 'text_align': 'after',
+              \ })
+        let l:applied += 1
+      catch
+        break
+      endtry
+    endfor
+  endif
+  return l:applied
 endfunction

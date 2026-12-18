@@ -1164,3 +1164,68 @@ qa!
     assert res["warn_count"] == 2, res
     assert "<Plug>(ViceTrust)" in str(res["trust_map"]), res
     assert "<Plug>(ViceFlags)" in str(res["flags_map"]), res
+
+
+@pytest.mark.parametrize("editor", ["nvim", "vim"])
+def test_headless_visual_assembly_intelligence(editor: str, tmp_path: Path) -> None:
+    out_json = tmp_path / f"{editor}_visual_intel.json"
+    script_path = tmp_path / f"run_{editor}_visual_intel.vim"
+    script_path.write_text(
+        r"""
+set nocompatible
+execute 'set rtp+=' . fnameescape($VICE_TEST_REPO)
+runtime plugin/vice.vim
+
+enew
+let s:buf = bufnr('%')
+call setline(1, ['f:', '  jne .L1', '  imul eax, edi', '.L1:', '  ret'])
+let s:res = {}
+
+" Verify commands and <Plug> mappings exist.
+let s:res.cmds_ok = exists(':ViceToggleJumps') == 2
+      \ && exists(':ViceMcaHeatmap') == 2
+      \ && exists(':ViceShowInlined') == 2
+let s:res.plugs_ok = !empty(maparg('<Plug>(ViceToggleJumps)', 'n'))
+      \ && !empty(maparg('<Plug>(ViceMcaHeatmap)', 'n'))
+      \ && !empty(maparg('<Plug>(ViceShowInlined)', 'n'))
+
+" Verify highlight groups exist for dark and light themes.
+call vice#compat#define_default_highlights(1)
+let s:res.hl_ok = hlexists('ViceJumpArrow') && hlexists('ViceHeatCool')
+      \ && hlexists('ViceHeatWarm') && hlexists('ViceHeatHot') && hlexists('ViceInlined')
+
+" Exercise compat shims directly without errors (handles Vim 8.2, Vim 9+, Neovim 0.10+).
+call vice#compat#set_jumps(s:buf, {'2': '┌─ ', '3': '│  ', '4': '└► '})
+call vice#compat#clear_jumps(s:buf)
+
+let s:hm = vice#compat#set_heatmap(s:buf, [
+      \ {'asm_line': 2, 'heat': 'cool', 'badge': '[1c · 0.25 RT]'},
+      \ {'asm_line': 3, 'heat': 'hot', 'badge': '[14c · 3 RT]'},
+      \ ])
+let s:res.heatmap_applied = s:hm
+call vice#compat#clear_heatmap(s:buf)
+
+call vice#compat#set_inlined(s:buf, {'3': '  // inlined from math.h:42'})
+call vice#compat#clear_inlined(s:buf)
+
+" Toggle state flips cleanly.
+let s:res.jumps_on = vice#view#toggle_jumps()
+let s:res.jumps_off = vice#view#toggle_jumps()
+let s:res.heat_on = vice#view#toggle_heatmap()
+let s:res.heat_off = vice#view#toggle_heatmap()
+let s:res.inlined_on = vice#view#toggle_inlined()
+let s:res.inlined_off = vice#view#toggle_inlined()
+
+call writefile([json_encode(s:res)], $VICE_TEST_OUT)
+qa!
+""",
+        encoding="utf-8",
+    )
+    res = _run_editor_script(editor, script_path, out_json)
+    assert res["cmds_ok"], res
+    assert res["plugs_ok"], res
+    assert res["hl_ok"], res
+    assert res["heatmap_applied"] == 2, res
+    assert res["jumps_on"] == 1 and res["jumps_off"] == 0, res
+    assert res["heat_on"] == 1 and res["heat_off"] == 0, res
+    assert res["inlined_on"] == 1 and res["inlined_off"] == 0, res
