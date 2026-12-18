@@ -573,6 +573,113 @@ class RpcServer:
         )
         return True
 
+    def _handle_git_snapshot(
+        self, out: BinaryIO, req_id: int | str | None, params: Mapping[str, Any]
+    ) -> bool:
+        from vice_core.git_source import GitSourceError, read_file_at_git_ref
+
+        source_path = params.get("source_path")
+        if not isinstance(source_path, str) or not source_path.strip():
+            self._send_error(
+                out, req_id, ERR_INVALID_PARAMS, "git_snapshot requires a non-empty 'source_path'"
+            )
+            return True
+        ref_raw = params.get("ref", "HEAD")
+        ref = ref_raw if isinstance(ref_raw, str) and ref_raw.strip() else "HEAD"
+        try:
+            source_text, label = read_file_at_git_ref(source_path, ref)
+        except GitSourceError as exc:
+            self._send_result(out, req_id, {"ok": False, "error": str(exc)})
+            return True
+
+        req_dict: dict[str, Any] = {
+            "source_text": source_text,
+            "source_path": source_path,
+            "filetype": params.get("filetype"),
+            "compiler_id": params.get("compiler_id", "auto"),
+            "extra_args": params.get("extra_args", []),
+            "syntax": params.get("syntax", "intel"),
+            "demangle": bool(params.get("demangle", True)),
+            "cwd": params.get("cwd"),
+        }
+        try:
+            compile_req = CompileRequest.from_dict(req_dict)
+        except ValueError as exc:
+            self._send_error(out, req_id, ERR_INVALID_PARAMS, str(exc))
+            return True
+
+        res = compile_source(
+            compile_req,
+            registry=self._registry,
+            trust_store=self._trust_store,
+        )
+        if not res.ok:
+            self._send_result(
+                out,
+                req_id,
+                {
+                    "ok": False,
+                    "label": label,
+                    "error": res.error_kind or "compile_error",
+                    "raw_stderr": res.raw_stderr,
+                },
+            )
+            return True
+        lines = [ln.text for ln in res.lines]
+        insns = sum(1 for ln in res.lines if ln.kind == "instruction")
+        self._send_result(
+            out,
+            req_id,
+            {
+                "ok": True,
+                "ref": ref,
+                "label": label,
+                "lines": lines,
+                "instruction_count": insns,
+                "line_count": len(lines),
+            },
+        )
+        return True
+
+    def _handle_inspect_binary(
+        self, out: BinaryIO, req_id: int | str | None, params: Mapping[str, Any]
+    ) -> bool:
+        from vice_core.binary_inspect import (
+            BinaryInspectError,
+            disassemble_binary_symbol,
+            list_binary_symbols,
+        )
+
+        bin_path = params.get("path")
+        if not isinstance(bin_path, str) or not bin_path.strip():
+            self._send_error(
+                out, req_id, ERR_INVALID_PARAMS, "inspect_binary requires a non-empty 'path'"
+            )
+            return True
+        sym_raw = params.get("symbol")
+        symbol = sym_raw.strip() if isinstance(sym_raw, str) and sym_raw.strip() else None
+        syntax = str(params.get("syntax", "intel"))
+        demangle = bool(params.get("demangle", True))
+        max_lines_raw = params.get("max_lines", 10_000)
+        max_lines = int(max_lines_raw) if isinstance(max_lines_raw, int) else 10_000
+
+        try:
+            if symbol is None:
+                res = list_binary_symbols(bin_path, demangle=demangle)
+            else:
+                res = disassemble_binary_symbol(
+                    bin_path,
+                    symbol,
+                    syntax=syntax,
+                    demangle=demangle,
+                    max_lines=max(100, min(max_lines, 50_000)),
+                )
+        except BinaryInspectError as exc:
+            self._send_error(out, req_id, ERR_INVALID_PARAMS, str(exc))
+            return True
+        self._send_result(out, req_id, res.to_dict())
+        return True
+
     def _handle_shutdown(
         self, out: BinaryIO, req_id: int | str | None, _params: Mapping[str, Any]
     ) -> bool:
@@ -601,6 +708,8 @@ class RpcServer:
             "explain_opcode": self._handle_explain_opcode,
             "cfg_layout": self._handle_cfg_layout,
             "mca_heatmap": self._handle_mca_heatmap,
+            "git_snapshot": self._handle_git_snapshot,
+            "inspect_binary": self._handle_inspect_binary,
             "shutdown": self._handle_shutdown,
         }
         handler = handlers.get(method)

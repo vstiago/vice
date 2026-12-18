@@ -87,7 +87,7 @@ function! s:complete_flags(arglead, cmdline, cursorpos) abort
 endfunction
 
 function! s:complete_snapshot(arglead, cmdline, cursorpos) abort
-  return s:filter_prefix(['clear'], a:arglead)
+  return s:filter_prefix(['git', 'clear'], a:arglead)
 endfunction
 
 command! -nargs=* -complete=customlist,s:complete_open ViceOpen
@@ -108,6 +108,8 @@ command! -bang -nargs=* VicePasses
       \ call vice#passes#open(<bang>0, [<f-args>])
 command! -nargs=* VicePreprocess
       \ call vice#core#open('preprocess', [<f-args>])
+command! -nargs=+ -complete=file ViceInspectBin
+      \ call vice#core#inspect_bin([<f-args>])
 command! -nargs=0 ViceToggleHighlight
       \ call vice#view#toggle_highlights()
 command! -nargs=0 ViceToggleSyntax
@@ -151,6 +153,7 @@ nnoremap <silent> <Plug>(ViceExplain)         :<C-u>ViceExplain<CR>
 nnoremap <silent> <Plug>(ViceSnapshot)        :<C-u>ViceSnapshot<CR>
 nnoremap <silent> <Plug>(VicePasses)          :<C-u>VicePasses<CR>
 nnoremap <silent> <Plug>(VicePreprocess)      :<C-u>VicePreprocess<CR>
+nnoremap          <Plug>(ViceInspectBin)      :ViceInspectBin<Space>
 nnoremap <silent> <Plug>(ViceCompilers)       :<C-u>ViceCompilers<CR>
 nnoremap <silent> <Plug>(ViceTrust)           :<C-u>ViceTrust<CR>
 nnoremap <silent> <Plug>(ViceCheckHealth)     :<C-u>ViceCheckHealth<CR>

@@ -452,6 +452,41 @@ function! vice#core#snapshot(bang, arg) abort
     return 0
   endif
 
+  " :ViceSnapshot git [ref] — compile the historical Git revision as baseline.
+  if l:arg ==? 'git' || l:arg =~? '^git\s\+'
+    let l:parts = split(l:arg)
+    let l:ref = len(l:parts) >= 2 ? l:parts[1] : 'HEAD'
+    let l:src_path = fnamemodify(bufname(l:sess.src_bufnr), ':p')
+    if empty(l:src_path) || !filereadable(l:src_path)
+      call vice#compat#notify('Save buffer to a Git-tracked file before using :ViceSnapshot git.', 'warn')
+      return 0
+    endif
+    if !vice#rpc#ensure_started()
+      return 0
+    endif
+    let l:sent = 0
+    for l:p in l:panes
+      let l:params = {
+            \ 'source_path': l:src_path,
+            \ 'ref': l:ref,
+            \ 'filetype': getbufvar(l:sess.src_bufnr, '&filetype', ''),
+            \ 'compiler_id': l:p.compiler_id,
+            \ 'extra_args': l:p.extra_args,
+            \ 'syntax': l:p.syntax,
+            \ 'demangle': l:p.demangle ? v:true : v:false,
+            \ }
+      let l:src_bufnr = l:sess.src_bufnr
+      let l:pid = l:p.pane_id
+      call vice#rpc#request(
+            \ 'git_snapshot',
+            \ l:params,
+            \ {err, res -> s:on_git_snapshot_response(l:src_bufnr, l:pid, err, res)}
+            \ )
+      let l:sent += 1
+    endfor
+    return l:sent
+  endif
+
   let l:pinned = 0
   let l:summary = ''
   for l:p in l:panes
@@ -480,6 +515,36 @@ function! vice#core#snapshot(bang, arg) abort
   call vice#view#refresh_semantic_diff(l:sess)
   call vice#compat#notify('Pinned snapshot baseline (' . l:summary . ').', 'info')
   return l:pinned
+endfunction
+
+function! s:on_git_snapshot_response(src_bufnr, pane_id, err, res) abort
+  if type(a:err) == v:t_dict
+    call vice#compat#notify('Git snapshot failed: ' . get(a:err, 'message', ''), 'error')
+    return
+  endif
+  if type(a:res) != v:t_dict || !get(a:res, 'ok', 0)
+    let l:msg = type(a:res) == v:t_dict ? get(a:res, 'error', 'unknown error') : 'invalid response'
+    call vice#compat#notify('Git snapshot failed: ' . l:msg, 'warn')
+    return
+  endif
+  let l:sess = vice#core#get_session(a:src_bufnr)
+  if empty(l:sess) || !has_key(l:sess.mirrors, a:pane_id)
+    return
+  endif
+  let l:p = l:sess.mirrors[a:pane_id]
+  let l:lines = get(a:res, 'lines', [])
+  let l:insns = get(a:res, 'instruction_count', 0)
+  let l:label = get(a:res, 'label', 'git:HEAD')
+  let l:p.snapshot = {
+        \ 'lines': l:lines,
+        \ 'instruction_count': l:insns,
+        \ 'line_count': len(l:lines),
+        \ 'has_instructions': l:insns > 0 ? 1 : 0,
+        \ 'label': l:label,
+        \ }
+  call vice#view#update_pane_status(l:p)
+  call vice#view#refresh_semantic_diff(l:sess)
+  call vice#compat#notify('Pinned ' . l:label . ' baseline (' . l:insns . ' insns).', 'info')
 endfunction
 
 function! vice#core#toggle_demangle() abort
@@ -718,4 +783,84 @@ function! vice#core#shutdown_all() abort
     call vice#core#on_src_closed(str2nr(l:src_key))
   endfor
   call vice#rpc#stop()
+endfunction
+
+function! vice#core#inspect_bin(fargs) abort
+  if empty(a:fargs) || empty(trim(a:fargs[0]))
+    call vice#compat#notify('Usage: :ViceInspectBin <file> [symbol]', 'warn')
+    return 0
+  endif
+  if !vice#rpc#ensure_started()
+    return 0
+  endif
+  let l:path = fnamemodify(a:fargs[0], ':p')
+  let l:symbol = len(a:fargs) >= 2 ? join(a:fargs[1:], ' ') : ''
+  let l:params = {
+        \ 'path': l:path,
+        \ 'syntax': get(g:, 'vice_syntax', 'intel'),
+        \ 'demangle': get(g:, 'vice_demangle', 1) ? v:true : v:false,
+        \ }
+  if !empty(l:symbol)
+    let l:params.symbol = l:symbol
+  endif
+  return vice#rpc#request(
+        \ 'inspect_binary',
+        \ l:params,
+        \ {err, res -> s:on_inspect_bin_response(l:path, err, res)}
+        \ )
+endfunction
+
+function! s:inspect_bin_select_symbol() abort
+  let l:bin = get(b:, 'vice_inspect_bin_path', '')
+  let l:syms = get(b:, 'vice_inspect_symbols', [])
+  let l:idx = line('.') - 3
+  if empty(l:bin) || l:idx < 0 || l:idx >= len(l:syms)
+    return
+  endif
+  call vice#core#inspect_bin([l:bin, l:syms[l:idx].name])
+endfunction
+
+function! s:on_inspect_bin_response(path, err, res) abort
+  if type(a:err) == v:t_dict
+    call vice#compat#notify('Binary inspect failed: ' . get(a:err, 'message', ''), 'error')
+    return
+  endif
+  if type(a:res) != v:t_dict || !get(a:res, 'ok', 0)
+    let l:msg = type(a:res) == v:t_dict ? get(a:res, 'error', 'unknown error') : 'invalid response'
+    call vice#compat#notify('Binary inspect failed: ' . l:msg, 'error')
+    return
+  endif
+
+  let l:mode = get(a:res, 'mode', 'symbols')
+  let l:base = fnamemodify(a:path, ':t')
+  rightbelow vnew
+  setlocal buftype=nofile bufhidden=wipe nobuflisted noswapfile nowrap
+  let l:buf = bufnr('%')
+
+  if l:mode ==# 'symbols'
+    let l:syms = get(a:res, 'symbols', [])
+    let l:out = ['; vice binary symbols: ' . l:base . ' (' . len(l:syms) . ' functions — press <CR> to disassemble)', '']
+    for l:s in l:syms
+      let l:sz = type(get(l:s, 'size', v:null)) == v:t_number ? printf('%6dB', l:s.size) : '      -'
+      call add(l:out, printf('%s  %s  %s', get(l:s, 'address', ''), l:sz, get(l:s, 'demangled', get(l:s, 'name', ''))))
+    endfor
+    call setline(1, l:out)
+    let b:vice_inspect_bin_path = a:path
+    let b:vice_inspect_symbols = l:syms
+    let b:vice_status = 'inspect-bin:' . l:base
+    setlocal nomodifiable
+    nnoremap <buffer> <silent> <CR> :<C-u>call <SID>inspect_bin_select_symbol()<CR>
+    nnoremap <buffer> <silent> q    :<C-u>bwipeout!<CR>
+  else
+    let l:lines = map(copy(get(a:res, 'lines', [])), 'get(v:val, "text", "")')
+    if empty(l:lines)
+      let l:lines = ['; No disassembly lines returned for symbol: ' . string(get(a:res, 'symbol', ''))]
+    endif
+    call setline(1, l:lines)
+    let b:vice_status = 'inspect-bin:' . l:base . ':' . get(a:res, 'symbol', '*')
+    setlocal filetype=asm nomodifiable
+    nnoremap <buffer> <silent> K  :<C-u>call vice#view#explain_opcode('')<CR>
+    nnoremap <buffer> <silent> gd :<C-u>call vice#view#jump_to_label()<CR>
+    nnoremap <buffer> <silent> q  :<C-u>bwipeout!<CR>
+  endif
 endfunction
