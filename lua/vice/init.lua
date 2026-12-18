@@ -78,6 +78,7 @@ function M.setup(opts)
       snapshot = "<Plug>(ViceSnapshot)",
       passes = "<Plug>(VicePasses)",
       preprocess = "<Plug>(VicePreprocess)",
+      inspect_bin = "<Plug>(ViceInspectBin)",
       compilers = "<Plug>(ViceCompilers)",
       trust = "<Plug>(ViceTrust)",
       check_health = "<Plug>(ViceCheckHealth)",
@@ -167,6 +168,14 @@ end
 
 function M.preprocess(extra_args)
   return vim.fn["vice#core#open"]("preprocess", extra_args or {})
+end
+
+function M.inspect_bin(path, symbol)
+  local args = { path or "" }
+  if symbol ~= nil and symbol ~= "" then
+    table.insert(args, symbol)
+  end
+  return vim.fn["vice#core#inspect_bin"](args)
 end
 
 function M.trust(path)
