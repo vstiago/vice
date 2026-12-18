@@ -1,0 +1,108 @@
+{
+  "name": "vice-vscode",
+  "displayName": "vice — Interactive Compiler Explorer",
+  "description": "Live assembly, LLVM IR, CUDA PTX/SASS, MLIR, and bytecode inspector powered by vice-core (NDJSON JSON-RPC 2.0).",
+  "version": "0.5.0",
+  "publisher": "vstiago",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/vstiago/vice"
+  },
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Visualization",
+    "Debuggers"
+  ],
+  "activationEvents": [
+    "onCommand:vice.open",
+    "onCommand:vice.compare",
+    "onCommand:vice.setFlags",
+    "onCommand:vice.trustConfig",
+    "onCommand:vice.toggleMetrics",
+    "onCommand:vice.close"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "vice.open",
+        "title": "Vice: Open Compiler Output"
+      },
+      {
+        "command": "vice.compare",
+        "title": "Vice: Compare Two Compilers / Flags"
+      },
+      {
+        "command": "vice.setFlags",
+        "title": "Vice: Set Compiler Flags"
+      },
+      {
+        "command": "vice.trustConfig",
+        "title": "Vice: Trust Project Config (.vice.toml / compile_commands.json)"
+      },
+      {
+        "command": "vice.toggleMetrics",
+        "title": "Vice: Toggle Instruction Count CodeLens"
+      },
+      {
+        "command": "vice.close",
+        "title": "Vice: Close Compiler Output"
+      }
+    ],
+    "configuration": {
+      "title": "vice",
+      "properties": {
+        "vice.pythonPath": {
+          "type": "string",
+          "default": "",
+          "description": "Path to Python 3.11+ interpreter with vice-core installed (leave empty to auto-detect `vice` or `python3`)."
+        },
+        "vice.defaultCompiler": {
+          "type": "string",
+          "default": "auto",
+          "description": "Default compiler adapter ID (auto, clang, gcc, llvm-ir, rustc, go, zig, cuda-ptx, mlir, python-dis, java, wasm, etc.)."
+        },
+        "vice.syntax": {
+          "type": "string",
+          "enum": [
+            "intel",
+            "att"
+          ],
+          "default": "intel",
+          "description": "Assembly syntax dialect for x86/x86-64 targets."
+        },
+        "vice.demangle": {
+          "type": "boolean",
+          "default": true,
+          "description": "Demangle C++/Rust/Itanium/MSVC symbols in assembly output."
+        },
+        "vice.debounceMs": {
+          "type": "number",
+          "default": 400,
+          "minimum": 50,
+          "description": "Debounce delay in milliseconds before recompiling on edit."
+        },
+        "vice.showMetrics": {
+          "type": "boolean",
+          "default": false,
+          "description": "Show [N insns] CodeLens instruction counts above mapped source lines."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p ./",
+    "typecheck": "tsc --noEmit -p ./",
+    "watch": "tsc -watch -p ./",
+    "test": "npm run compile && node --test test/*.test.js"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/vscode": "^1.85.0",
+    "typescript": "^5.6.0"
+  }
+}
