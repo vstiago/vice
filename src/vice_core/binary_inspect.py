@@ -238,10 +238,12 @@ def disassemble_binary_symbol(
             error="Neither `llvm-objdump` nor `objdump` found on PATH.",
         )
 
+    import sys
+
     argv: list[str] = [objd_exe]
     if symbol and symbol != "*":
         safe_sym = validate_symbol_name(symbol)
-        if "llvm-objdump" in Path(objd_exe).name.lower():
+        if "llvm-objdump" in Path(objd_exe).name.lower() or sys.platform == "darwin":
             argv.append(f"--disassemble-symbols={safe_sym}")
         else:
             argv.append(f"--disassemble={safe_sym}")
