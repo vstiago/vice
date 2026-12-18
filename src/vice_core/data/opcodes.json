@@ -1424,5 +1424,881 @@
       "details": "Immediately traps execution; emitted for dead/UB paths.",
       "effect": "trap"
     }
+  },
+  "ptx": {
+    "ld.global": {
+      "mnemonic": "ld.global",
+      "arch": "ptx",
+      "category": "memory",
+      "summary": "Load from GPU global memory (DRAM/L2/L1).",
+      "details": "Reads typed scalar or vector data from the global address space into registers.",
+      "effect": "dst <- global[addr]"
+    },
+    "ld.shared": {
+      "mnemonic": "ld.shared",
+      "arch": "ptx",
+      "category": "memory",
+      "summary": "Load from on-chip CTA shared memory.",
+      "details": "Reads data from low-latency per-block shared memory; watch for bank conflicts.",
+      "effect": "dst <- shared[addr]"
+    },
+    "ld.param": {
+      "mnemonic": "ld.param",
+      "arch": "ptx",
+      "category": "memory",
+      "summary": "Load kernel parameter from parameter space.",
+      "details": "Reads a kernel launch argument passed from the host into a virtual register.",
+      "effect": "dst <- param[addr]"
+    },
+    "ld.local": {
+      "mnemonic": "ld.local",
+      "arch": "ptx",
+      "category": "memory",
+      "summary": "Load from thread-local memory (register spill).",
+      "details": "Reads from per-thread local memory backed by L1/L2/DRAM; high latency indicates register spilling.",
+      "effect": "dst <- local[addr]"
+    },
+    "ld.const": {
+      "mnemonic": "ld.const",
+      "arch": "ptx",
+      "category": "memory",
+      "summary": "Load from constant memory cache.",
+      "details": "Reads read-only uniform data broadcast efficiently across a warp via constant cache.",
+      "effect": "dst <- const[addr]"
+    },
+    "ld": {
+      "mnemonic": "ld",
+      "arch": "ptx",
+      "category": "memory",
+      "summary": "Generic memory load.",
+      "details": "Loads data from a generic or state-space-qualified address into register(s).",
+      "effect": "dst <- mem[addr]"
+    },
+    "st.global": {
+      "mnemonic": "st.global",
+      "arch": "ptx",
+      "category": "memory",
+      "summary": "Store to GPU global memory.",
+      "details": "Writes typed scalar or vector register values to global memory.",
+      "effect": "global[addr] <- src"
+    },
+    "st.shared": {
+      "mnemonic": "st.shared",
+      "arch": "ptx",
+      "category": "memory",
+      "summary": "Store to on-chip CTA shared memory.",
+      "details": "Writes register values to per-block shared memory.",
+      "effect": "shared[addr] <- src"
+    },
+    "st.local": {
+      "mnemonic": "st.local",
+      "arch": "ptx",
+      "category": "memory",
+      "summary": "Store to thread-local memory (register spill).",
+      "details": "Spills register state to thread-local memory; often a sign of high register pressure.",
+      "effect": "local[addr] <- src"
+    },
+    "st": {
+      "mnemonic": "st",
+      "arch": "ptx",
+      "category": "memory",
+      "summary": "Generic memory store.",
+      "details": "Stores register value(s) to a generic or state-space-qualified memory address.",
+      "effect": "mem[addr] <- src"
+    },
+    "cp.async": {
+      "mnemonic": "cp.async",
+      "arch": "ptx",
+      "category": "memory",
+      "summary": "Asynchronous global-to-shared memory copy (Ampere+).",
+      "details": "Copies bytes directly from global memory into shared memory bypassing register file.",
+      "effect": "shared[dst] <- async global[src]"
+    },
+    "cp.async.commit_group": {
+      "mnemonic": "cp.async.commit_group",
+      "arch": "ptx",
+      "category": "sync",
+      "summary": "Commit pending cp.async transfers into a group.",
+      "details": "Closes the current asynchronous copy group so wait_group can synchronize on it.",
+      "effect": "commit async group"
+    },
+    "cp.async.wait_group": {
+      "mnemonic": "cp.async.wait_group",
+      "arch": "ptx",
+      "category": "sync",
+      "summary": "Wait until at most N cp.async groups remain pending.",
+      "details": "Stalls the thread until older asynchronous global-to-shared copies complete.",
+      "effect": "wait pending_groups <= N"
+    },
+    "ldmatrix": {
+      "mnemonic": "ldmatrix",
+      "arch": "ptx",
+      "category": "tensor",
+      "summary": "Warp-collective matrix tile load from shared memory.",
+      "details": "Loads 8x8 matrix fragments from shared memory into warp registers for MMA/Tensor Core ops.",
+      "effect": "warp_frag <- shared[addr]"
+    },
+    "cvta.to.global": {
+      "mnemonic": "cvta.to.global",
+      "arch": "ptx",
+      "category": "address",
+      "summary": "Convert generic pointer to global state-space address.",
+      "details": "Translates a generic 64-bit pointer into an explicit global address.",
+      "effect": "dst <- global_addr(src)"
+    },
+    "cvta.to.shared": {
+      "mnemonic": "cvta.to.shared",
+      "arch": "ptx",
+      "category": "address",
+      "summary": "Convert generic pointer to shared state-space address.",
+      "details": "Translates a generic pointer into a per-CTA shared memory offset.",
+      "effect": "dst <- shared_addr(src)"
+    },
+    "mov": {
+      "mnemonic": "mov",
+      "arch": "ptx",
+      "category": "data-transfer",
+      "summary": "Move value or special register (e.g. %tid.x, %ctaid.x).",
+      "details": "Copies an immediate, register, or PTX special register into a destination register.",
+      "effect": "dst <- src"
+    },
+    "cvt": {
+      "mnemonic": "cvt",
+      "arch": "ptx",
+      "category": "conversion",
+      "summary": "Convert between numeric types or precisions.",
+      "details": "Converts integers/floats across bit widths and rounding modes (e.g. cvt.rn.f16.f32).",
+      "effect": "dst <- convert(src)"
+    },
+    "selp": {
+      "mnemonic": "selp",
+      "arch": "ptx",
+      "category": "select",
+      "summary": "Predicated select (branchless ternary).",
+      "details": "Selects between two source operands based on a predicate register without warp divergence.",
+      "effect": "dst <- pred ? a : b"
+    },
+    "setp": {
+      "mnemonic": "setp",
+      "arch": "ptx",
+      "category": "compare",
+      "summary": "Compare operands and set predicate register.",
+      "details": "Evaluates a relational condition (lt, ge, eq, ne, etc.) and writes a 1-bit predicate %p.",
+      "effect": "pred <- (a op b)"
+    },
+    "bra": {
+      "mnemonic": "bra",
+      "arch": "ptx",
+      "category": "control-flow",
+      "summary": "Branch to target label (optionally predicated or uniform).",
+      "details": "Transfers control to a label; bra.uni hints that all threads in the warp take the same path.",
+      "effect": "if pred: PC <- target"
+    },
+    "ret": {
+      "mnemonic": "ret",
+      "arch": "ptx",
+      "category": "control-flow",
+      "summary": "Return from device function.",
+      "details": "Returns control to the caller of a non-entry PTX function.",
+      "effect": "PC <- return_addr"
+    },
+    "exit": {
+      "mnemonic": "exit",
+      "arch": "ptx",
+      "category": "control-flow",
+      "summary": "Terminate thread execution.",
+      "details": "Ends execution of the current GPU thread in a kernel entry point.",
+      "effect": "terminate thread"
+    },
+    "call": {
+      "mnemonic": "call",
+      "arch": "ptx",
+      "category": "control-flow",
+      "summary": "Call device function.",
+      "details": "Invokes a PTX device function with explicit parameter and return lists.",
+      "effect": "call func(args)"
+    },
+    "add": {
+      "mnemonic": "add",
+      "arch": "ptx",
+      "category": "arithmetic",
+      "summary": "Integer or floating-point addition.",
+      "details": "Adds two operands with optional saturation or rounding modifier.",
+      "effect": "dst <- a + b"
+    },
+    "sub": {
+      "mnemonic": "sub",
+      "arch": "ptx",
+      "category": "arithmetic",
+      "summary": "Integer or floating-point subtraction.",
+      "details": "Subtracts the second operand from the first.",
+      "effect": "dst <- a - b"
+    },
+    "mul": {
+      "mnemonic": "mul",
+      "arch": "ptx",
+      "category": "arithmetic",
+      "summary": "Integer or floating-point multiplication.",
+      "details": "Multiplies two operands (.lo, .hi, .wide for integers; .rn/.ftz for floats).",
+      "effect": "dst <- a * b"
+    },
+    "mad": {
+      "mnemonic": "mad",
+      "arch": "ptx",
+      "category": "arithmetic",
+      "summary": "Multiply-add (integer or fast float).",
+      "details": "Computes a * b + c; integer mad.lo/mad.wide is heavily used for 2D/3D thread indexing.",
+      "effect": "dst <- a * b + c"
+    },
+    "fma": {
+      "mnemonic": "fma",
+      "arch": "ptx",
+      "category": "arithmetic",
+      "summary": "Fused floating-point multiply-add.",
+      "details": "Computes a * b + c with a single rounding step (IEEE 754 FMA).",
+      "effect": "dst <- fma(a, b, c)"
+    },
+    "div": {
+      "mnemonic": "div",
+      "arch": "ptx",
+      "category": "arithmetic",
+      "summary": "Integer or floating-point division.",
+      "details": "Divides a by b; floating-point div.approx trades precision for throughput.",
+      "effect": "dst <- a / b"
+    },
+    "rem": {
+      "mnemonic": "rem",
+      "arch": "ptx",
+      "category": "arithmetic",
+      "summary": "Integer remainder (modulo).",
+      "details": "Computes the remainder of integer division a % b.",
+      "effect": "dst <- a % b"
+    },
+    "rcp": {
+      "mnemonic": "rcp",
+      "arch": "ptx",
+      "category": "math",
+      "summary": "Floating-point reciprocal (1/x).",
+      "details": "Computes reciprocal using SFU (.approx) or full IEEE rounding (.rn).",
+      "effect": "dst <- 1.0 / src"
+    },
+    "sqrt": {
+      "mnemonic": "sqrt",
+      "arch": "ptx",
+      "category": "math",
+      "summary": "Floating-point square root.",
+      "details": "Computes square root (.approx via SFU or .rn for IEEE accuracy).",
+      "effect": "dst <- sqrt(src)"
+    },
+    "rsqrt": {
+      "mnemonic": "rsqrt",
+      "arch": "ptx",
+      "category": "math",
+      "summary": "Approximate reciprocal square root (1/sqrt(x)).",
+      "details": "Fast SFU reciprocal square root commonly used in normalization kernels.",
+      "effect": "dst <- 1.0 / sqrt(src)"
+    },
+    "ex2": {
+      "mnemonic": "ex2",
+      "arch": "ptx",
+      "category": "math",
+      "summary": "Base-2 exponential (2^x) via SFU.",
+      "details": "Fast approximate 2^x instruction used for softmax/exp lowering.",
+      "effect": "dst <- 2 ** src"
+    },
+    "lg2": {
+      "mnemonic": "lg2",
+      "arch": "ptx",
+      "category": "math",
+      "summary": "Base-2 logarithm (log2(x)) via SFU.",
+      "details": "Fast approximate base-2 logarithm on the Special Function Unit.",
+      "effect": "dst <- log2(src)"
+    },
+    "sin": {
+      "mnemonic": "sin",
+      "arch": "ptx",
+      "category": "math",
+      "summary": "Approximate sine via SFU.",
+      "details": "Fast single-precision sine on the GPU Special Function Unit.",
+      "effect": "dst <- sin(src)"
+    },
+    "cos": {
+      "mnemonic": "cos",
+      "arch": "ptx",
+      "category": "math",
+      "summary": "Approximate cosine via SFU.",
+      "details": "Fast single-precision cosine on the GPU Special Function Unit.",
+      "effect": "dst <- cos(src)"
+    },
+    "min": {
+      "mnemonic": "min",
+      "arch": "ptx",
+      "category": "arithmetic",
+      "summary": "Minimum of two operands.",
+      "details": "Returns the smaller of two integer or floating-point operands.",
+      "effect": "dst <- min(a, b)"
+    },
+    "max": {
+      "mnemonic": "max",
+      "arch": "ptx",
+      "category": "arithmetic",
+      "summary": "Maximum of two operands.",
+      "details": "Returns the larger of two integer or floating-point operands.",
+      "effect": "dst <- max(a, b)"
+    },
+    "abs": {
+      "mnemonic": "abs",
+      "arch": "ptx",
+      "category": "arithmetic",
+      "summary": "Absolute value.",
+      "details": "Computes |src| for signed integer or floating-point values.",
+      "effect": "dst <- |src|"
+    },
+    "and": {
+      "mnemonic": "and",
+      "arch": "ptx",
+      "category": "bitwise",
+      "summary": "Bitwise AND.",
+      "details": "Computes bitwise AND across integer or predicate operands.",
+      "effect": "dst <- a & b"
+    },
+    "or": {
+      "mnemonic": "or",
+      "arch": "ptx",
+      "category": "bitwise",
+      "summary": "Bitwise OR.",
+      "details": "Computes bitwise OR across integer or predicate operands.",
+      "effect": "dst <- a | b"
+    },
+    "xor": {
+      "mnemonic": "xor",
+      "arch": "ptx",
+      "category": "bitwise",
+      "summary": "Bitwise XOR.",
+      "details": "Computes bitwise exclusive-OR.",
+      "effect": "dst <- a ^ b"
+    },
+    "shl": {
+      "mnemonic": "shl",
+      "arch": "ptx",
+      "category": "bitwise",
+      "summary": "Bitwise shift left.",
+      "details": "Shifts bits left by a shift amount.",
+      "effect": "dst <- a << b"
+    },
+    "shr": {
+      "mnemonic": "shr",
+      "arch": "ptx",
+      "category": "bitwise",
+      "summary": "Bitwise shift right (logical or arithmetic).",
+      "details": "Shifts bits right (zero-fill for unsigned .u/.b, sign-extend for signed .s).",
+      "effect": "dst <- a >> b"
+    },
+    "bar.sync": {
+      "mnemonic": "bar.sync",
+      "arch": "ptx",
+      "category": "sync",
+      "summary": "CTA (thread-block) barrier synchronization.",
+      "details": "Blocks all threads in the CTA until every thread reaches the barrier and shared memory writes are visible.",
+      "effect": "sync_cta(barrier_id)"
+    },
+    "membar": {
+      "mnemonic": "membar",
+      "arch": "ptx",
+      "category": "sync",
+      "summary": "Memory ordering barrier (CTA, GPU, or system scope).",
+      "details": "Enforces memory visibility ordering across threads before proceeding.",
+      "effect": "memory_fence(scope)"
+    },
+    "fence": {
+      "mnemonic": "fence",
+      "arch": "ptx",
+      "category": "sync",
+      "summary": "Acquire/release memory ordering fence (PTX 6.0+).",
+      "details": "Orders memory accesses across CTA, GPU, or system scopes under the PTX memory consistency model.",
+      "effect": "fence(semantics, scope)"
+    },
+    "atom": {
+      "mnemonic": "atom",
+      "arch": "ptx",
+      "category": "atomic",
+      "summary": "Atomic read-modify-write memory operation.",
+      "details": "Performs an atomic operation (add, cas, exch, min, max) on global or shared memory.",
+      "effect": "old <- atomic_op(mem[addr], val)"
+    },
+    "red": {
+      "mnemonic": "red",
+      "arch": "ptx",
+      "category": "atomic",
+      "summary": "Atomic reduction without returning the old value.",
+      "details": "Performs a fire-and-forget atomic reduction (often faster than atom when the old value is unused).",
+      "effect": "atomic_reduce(mem[addr], val)"
+    },
+    "shfl.sync": {
+      "mnemonic": "shfl.sync",
+      "arch": "ptx",
+      "category": "warp",
+      "summary": "Warp-level register shuffle across lanes.",
+      "details": "Exchanges register values directly between threads in a warp (idx, up, down, bfly) without shared memory.",
+      "effect": "dst <- lane[src_lane].val"
+    },
+    "vote.sync": {
+      "mnemonic": "vote.sync",
+      "arch": "ptx",
+      "category": "warp",
+      "summary": "Warp-level predicate vote (all, any, ballot).",
+      "details": "Aggregates a predicate across active lanes in a warp into a predicate or 32-bit mask.",
+      "effect": "dst <- warp_vote(mask, pred)"
+    },
+    "mma.sync": {
+      "mnemonic": "mma.sync",
+      "arch": "ptx",
+      "category": "tensor",
+      "summary": "Tensor Core warp-level matrix multiply-accumulate.",
+      "details": "Executes hardware Tensor Core D = A * B + C across a warp (e.g. m16n8k16 f16/bf16/fp8).",
+      "effect": "D <- A * B + C (Tensor Core)"
+    },
+    "wmma.mma": {
+      "mnemonic": "wmma.mma",
+      "arch": "ptx",
+      "category": "tensor",
+      "summary": "Warp Matrix Multiply-Accumulate (WMMA).",
+      "details": "High-level PTX Tensor Core matrix multiply-accumulate on register fragments.",
+      "effect": "D <- A * B + C (WMMA)"
+    }
+  },
+  "riscv": {
+    "add": {
+      "mnemonic": "add",
+      "arch": "riscv",
+      "category": "arithmetic",
+      "summary": "Integer addition (rd = rs1 + rs2).",
+      "details": "Adds two registers and stores the result in rd (ignoring overflow).",
+      "effect": "rd <- rs1 + rs2"
+    },
+    "addi": {
+      "mnemonic": "addi",
+      "arch": "riscv",
+      "category": "arithmetic",
+      "summary": "Add 12-bit sign-extended immediate.",
+      "details": "Adds a 12-bit signed immediate to rs1; addi rd, x0, imm loads small constants.",
+      "effect": "rd <- rs1 + sext(imm12)"
+    },
+    "addw": {
+      "mnemonic": "addw",
+      "arch": "riscv",
+      "category": "arithmetic",
+      "summary": "32-bit word addition with sign-extension (RV64).",
+      "details": "Adds lower 32 bits of rs1 and rs2 and sign-extends the 32-bit result to 64 bits.",
+      "effect": "rd <- sext32(rs1 + rs2)"
+    },
+    "addiw": {
+      "mnemonic": "addiw",
+      "arch": "riscv",
+      "category": "arithmetic",
+      "summary": "32-bit word add immediate with sign-extension (RV64).",
+      "details": "Adds 12-bit immediate to lower 32 bits of rs1 and sign-extends to 64 bits.",
+      "effect": "rd <- sext32(rs1 + imm12)"
+    },
+    "sub": {
+      "mnemonic": "sub",
+      "arch": "riscv",
+      "category": "arithmetic",
+      "summary": "Integer subtraction (rd = rs1 - rs2).",
+      "details": "Subtracts rs2 from rs1 and stores the difference in rd.",
+      "effect": "rd <- rs1 - rs2"
+    },
+    "subw": {
+      "mnemonic": "subw",
+      "arch": "riscv",
+      "category": "arithmetic",
+      "summary": "32-bit word subtraction with sign-extension (RV64).",
+      "details": "Subtracts lower 32 bits of rs2 from rs1 and sign-extends the result to 64 bits.",
+      "effect": "rd <- sext32(rs1 - rs2)"
+    },
+    "mul": {
+      "mnemonic": "mul",
+      "arch": "riscv",
+      "category": "arithmetic",
+      "summary": "Integer multiplication (RV32M/RV64M).",
+      "details": "Multiplies rs1 by rs2 and writes the lower XLEN bits to rd.",
+      "effect": "rd <- (rs1 * rs2)[XLEN-1:0]"
+    },
+    "mulh": {
+      "mnemonic": "mulh",
+      "arch": "riscv",
+      "category": "arithmetic",
+      "summary": "Signed upper-half integer multiplication (M extension).",
+      "details": "Multiplies signed rs1 and rs2 and writes the upper XLEN bits to rd.",
+      "effect": "rd <- (rs1 * rs2) >> XLEN"
+    },
+    "div": {
+      "mnemonic": "div",
+      "arch": "riscv",
+      "category": "arithmetic",
+      "summary": "Signed integer division (M extension).",
+      "details": "Computes signed quotient rs1 / rs2 rounded toward zero; div-by-zero yields -1.",
+      "effect": "rd <- rs1 / rs2"
+    },
+    "rem": {
+      "mnemonic": "rem",
+      "arch": "riscv",
+      "category": "arithmetic",
+      "summary": "Signed integer remainder (M extension).",
+      "details": "Computes signed remainder rs1 % rs2.",
+      "effect": "rd <- rs1 % rs2"
+    },
+    "and": {
+      "mnemonic": "and",
+      "arch": "riscv",
+      "category": "bitwise",
+      "summary": "Bitwise AND.",
+      "details": "Computes bitwise AND of rs1 and rs2.",
+      "effect": "rd <- rs1 & rs2"
+    },
+    "andi": {
+      "mnemonic": "andi",
+      "arch": "riscv",
+      "category": "bitwise",
+      "summary": "Bitwise AND with 12-bit immediate.",
+      "details": "Computes bitwise AND of rs1 and sign-extended 12-bit immediate.",
+      "effect": "rd <- rs1 & sext(imm12)"
+    },
+    "or": {
+      "mnemonic": "or",
+      "arch": "riscv",
+      "category": "bitwise",
+      "summary": "Bitwise OR.",
+      "details": "Computes bitwise OR of rs1 and rs2.",
+      "effect": "rd <- rs1 | rs2"
+    },
+    "ori": {
+      "mnemonic": "ori",
+      "arch": "riscv",
+      "category": "bitwise",
+      "summary": "Bitwise OR with 12-bit immediate.",
+      "details": "Computes bitwise OR of rs1 and sign-extended 12-bit immediate.",
+      "effect": "rd <- rs1 | sext(imm12)"
+    },
+    "xor": {
+      "mnemonic": "xor",
+      "arch": "riscv",
+      "category": "bitwise",
+      "summary": "Bitwise XOR.",
+      "details": "Computes bitwise exclusive-OR of rs1 and rs2.",
+      "effect": "rd <- rs1 ^ rs2"
+    },
+    "xori": {
+      "mnemonic": "xori",
+      "arch": "riscv",
+      "category": "bitwise",
+      "summary": "Bitwise XOR with 12-bit immediate.",
+      "details": "Computes bitwise XOR of rs1 and sign-extended immediate (xori rd, rs1, -1 is NOT).",
+      "effect": "rd <- rs1 ^ sext(imm12)"
+    },
+    "slli": {
+      "mnemonic": "slli",
+      "arch": "riscv",
+      "category": "bitwise",
+      "summary": "Shift left logical by immediate.",
+      "details": "Shifts rs1 left by shamt bits, filling lower bits with zeros.",
+      "effect": "rd <- rs1 << shamt"
+    },
+    "srli": {
+      "mnemonic": "srli",
+      "arch": "riscv",
+      "category": "bitwise",
+      "summary": "Shift right logical by immediate.",
+      "details": "Shifts rs1 right by shamt bits, filling upper bits with zeros.",
+      "effect": "rd <- rs1 >>u shamt"
+    },
+    "srai": {
+      "mnemonic": "srai",
+      "arch": "riscv",
+      "category": "bitwise",
+      "summary": "Shift right arithmetic by immediate.",
+      "details": "Shifts rs1 right by shamt bits while preserving the sign bit.",
+      "effect": "rd <- rs1 >>s shamt"
+    },
+    "slt": {
+      "mnemonic": "slt",
+      "arch": "riscv",
+      "category": "compare",
+      "summary": "Set less than (signed).",
+      "details": "Sets rd to 1 if signed rs1 < rs2, otherwise 0.",
+      "effect": "rd <- (rs1 <s rs2) ? 1 : 0"
+    },
+    "sltu": {
+      "mnemonic": "sltu",
+      "arch": "riscv",
+      "category": "compare",
+      "summary": "Set less than (unsigned).",
+      "details": "Sets rd to 1 if unsigned rs1 < rs2, otherwise 0 (sltu rd, x0, rs2 is snez).",
+      "effect": "rd <- (rs1 <u rs2) ? 1 : 0"
+    },
+    "lui": {
+      "mnemonic": "lui",
+      "arch": "riscv",
+      "category": "data-transfer",
+      "summary": "Load upper immediate (bits 31:12).",
+      "details": "Places a 20-bit immediate into bits 31:12 of rd (sign-extended on RV64), zeroing lower 12 bits.",
+      "effect": "rd <- sext(imm20 << 12)"
+    },
+    "auipc": {
+      "mnemonic": "auipc",
+      "arch": "riscv",
+      "category": "address",
+      "summary": "Add upper immediate to PC.",
+      "details": "Computes PC + (imm20 << 12) for PC-relative addressing of globals and calls.",
+      "effect": "rd <- PC + sext(imm20 << 12)"
+    },
+    "ld": {
+      "mnemonic": "ld",
+      "arch": "riscv",
+      "category": "memory",
+      "summary": "Load 64-bit doubleword (RV64).",
+      "details": "Loads a 64-bit value from memory at rs1 + offset into rd.",
+      "effect": "rd <- mem64[rs1 + off]"
+    },
+    "lw": {
+      "mnemonic": "lw",
+      "arch": "riscv",
+      "category": "memory",
+      "summary": "Load 32-bit word (sign-extended on RV64).",
+      "details": "Loads a 32-bit word from memory and sign-extends it into rd.",
+      "effect": "rd <- sext32(mem32[rs1 + off])"
+    },
+    "lwu": {
+      "mnemonic": "lwu",
+      "arch": "riscv",
+      "category": "memory",
+      "summary": "Load 32-bit unsigned word (zero-extended on RV64).",
+      "details": "Loads a 32-bit word from memory and zero-extends it to 64 bits.",
+      "effect": "rd <- zext32(mem32[rs1 + off])"
+    },
+    "sd": {
+      "mnemonic": "sd",
+      "arch": "riscv",
+      "category": "memory",
+      "summary": "Store 64-bit doubleword (RV64).",
+      "details": "Stores 64-bit register rs2 to memory at rs1 + offset.",
+      "effect": "mem64[rs1 + off] <- rs2"
+    },
+    "sw": {
+      "mnemonic": "sw",
+      "arch": "riscv",
+      "category": "memory",
+      "summary": "Store 32-bit word.",
+      "details": "Stores the lower 32 bits of rs2 to memory at rs1 + offset.",
+      "effect": "mem32[rs1 + off] <- rs2[31:0]"
+    },
+    "jal": {
+      "mnemonic": "jal",
+      "arch": "riscv",
+      "category": "control-flow",
+      "summary": "Jump and link (PC-relative call/jump).",
+      "details": "Writes PC + 4 to rd (ra for calls, x0 for unconditional jumps) and jumps to PC + offset.",
+      "effect": "rd <- PC + 4; PC <- PC + off"
+    },
+    "jalr": {
+      "mnemonic": "jalr",
+      "arch": "riscv",
+      "category": "control-flow",
+      "summary": "Jump and link register (indirect call/return).",
+      "details": "Writes PC + 4 to rd and jumps to (rs1 + offset) & ~1; jalr x0, ra, 0 is ret.",
+      "effect": "rd <- PC + 4; PC <- (rs1 + off) & ~1"
+    },
+    "beq": {
+      "mnemonic": "beq",
+      "arch": "riscv",
+      "category": "control-flow",
+      "summary": "Branch if equal.",
+      "details": "Branches to PC + offset when rs1 == rs2.",
+      "effect": "if rs1 == rs2: PC <- target"
+    },
+    "bne": {
+      "mnemonic": "bne",
+      "arch": "riscv",
+      "category": "control-flow",
+      "summary": "Branch if not equal.",
+      "details": "Branches to PC + offset when rs1 != rs2.",
+      "effect": "if rs1 != rs2: PC <- target"
+    },
+    "blt": {
+      "mnemonic": "blt",
+      "arch": "riscv",
+      "category": "control-flow",
+      "summary": "Branch if less than (signed).",
+      "details": "Branches to PC + offset when signed rs1 < rs2.",
+      "effect": "if rs1 <s rs2: PC <- target"
+    },
+    "bge": {
+      "mnemonic": "bge",
+      "arch": "riscv",
+      "category": "control-flow",
+      "summary": "Branch if greater than or equal (signed).",
+      "details": "Branches to PC + offset when signed rs1 >= rs2.",
+      "effect": "if rs1 >=s rs2: PC <- target"
+    },
+    "bltu": {
+      "mnemonic": "bltu",
+      "arch": "riscv",
+      "category": "control-flow",
+      "summary": "Branch if less than (unsigned).",
+      "details": "Branches to PC + offset when unsigned rs1 < rs2.",
+      "effect": "if rs1 <u rs2: PC <- target"
+    },
+    "bgeu": {
+      "mnemonic": "bgeu",
+      "arch": "riscv",
+      "category": "control-flow",
+      "summary": "Branch if greater than or equal (unsigned).",
+      "details": "Branches to PC + offset when unsigned rs1 >= rs2.",
+      "effect": "if rs1 >=u rs2: PC <- target"
+    },
+    "ret": {
+      "mnemonic": "ret",
+      "arch": "riscv",
+      "category": "control-flow",
+      "summary": "Return from function (pseudo-instruction).",
+      "details": "Expands to jalr x0, ra, 0 to jump back to the caller.",
+      "effect": "PC <- ra"
+    },
+    "mv": {
+      "mnemonic": "mv",
+      "arch": "riscv",
+      "category": "data-transfer",
+      "summary": "Copy register (pseudo-instruction).",
+      "details": "Expands to addi rd, rs, 0 to copy rs into rd.",
+      "effect": "rd <- rs"
+    },
+    "li": {
+      "mnemonic": "li",
+      "arch": "riscv",
+      "category": "data-transfer",
+      "summary": "Load immediate (pseudo-instruction).",
+      "details": "Loads a constant into rd using addi/lui/slli sequences.",
+      "effect": "rd <- imm"
+    },
+    "fmadd.s": {
+      "mnemonic": "fmadd.s",
+      "arch": "riscv",
+      "category": "floating-point",
+      "summary": "Single-precision fused multiply-add (F extension).",
+      "details": "Computes rs1 * rs2 + rs3 in IEEE 754 binary32 with a single rounding.",
+      "effect": "fd <- fma_f32(fs1, fs2, fs3)"
+    },
+    "fmadd.d": {
+      "mnemonic": "fmadd.d",
+      "arch": "riscv",
+      "category": "floating-point",
+      "summary": "Double-precision fused multiply-add (D extension).",
+      "details": "Computes rs1 * rs2 + rs3 in IEEE 754 binary64 with a single rounding.",
+      "effect": "fd <- fma_f64(fs1, fs2, fs3)"
+    },
+    "flw": {
+      "mnemonic": "flw",
+      "arch": "riscv",
+      "category": "floating-point",
+      "summary": "Load 32-bit float into FP register (F extension).",
+      "details": "Loads a single-precision float from memory into fd (NaN-boxed on RV64D).",
+      "effect": "fd <- mem32[rs1 + off]"
+    },
+    "fld": {
+      "mnemonic": "fld",
+      "arch": "riscv",
+      "category": "floating-point",
+      "summary": "Load 64-bit double into FP register (D extension).",
+      "details": "Loads a double-precision float from memory into fd.",
+      "effect": "fd <- mem64[rs1 + off]"
+    },
+    "fsw": {
+      "mnemonic": "fsw",
+      "arch": "riscv",
+      "category": "floating-point",
+      "summary": "Store 32-bit float from FP register (F extension).",
+      "details": "Stores a single-precision float from fs2 to memory.",
+      "effect": "mem32[rs1 + off] <- fs2"
+    },
+    "fsd": {
+      "mnemonic": "fsd",
+      "arch": "riscv",
+      "category": "floating-point",
+      "summary": "Store 64-bit double from FP register (D extension).",
+      "details": "Stores a double-precision float from fs2 to memory.",
+      "effect": "mem64[rs1 + off] <- fs2"
+    },
+    "amoadd.w": {
+      "mnemonic": "amoadd.w",
+      "arch": "riscv",
+      "category": "atomic",
+      "summary": "Atomic memory add 32-bit word (A extension).",
+      "details": "Atomically loads 32-bit word into rd, adds rs2, and stores the sum back.",
+      "effect": "rd <- mem[rs1]; mem[rs1] += rs2"
+    },
+    "lr.w": {
+      "mnemonic": "lr.w",
+      "arch": "riscv",
+      "category": "atomic",
+      "summary": "Load-reserved 32-bit word (A extension).",
+      "details": "Loads a word and registers a reservation set for a paired sc.w atomic sequence.",
+      "effect": "rd <- mem32[rs1]; reserve(rs1)"
+    },
+    "sc.w": {
+      "mnemonic": "sc.w",
+      "arch": "riscv",
+      "category": "atomic",
+      "summary": "Store-conditional 32-bit word (A extension).",
+      "details": "Conditionally stores rs2 if reservation is still valid; writes 0 to rd on success.",
+      "effect": "if reserved: mem[rs1] <- rs2; rd <- 0"
+    },
+    "fence": {
+      "mnemonic": "fence",
+      "arch": "riscv",
+      "category": "sync",
+      "summary": "Memory and I/O ordering fence.",
+      "details": "Orders predecessor and successor memory/I/O operations under RVWMO.",
+      "effect": "memory_fence(pred, succ)"
+    },
+    "ecall": {
+      "mnemonic": "ecall",
+      "arch": "riscv",
+      "category": "system",
+      "summary": "Environment call (syscall / trap).",
+      "details": "Raises an environment-call exception to invoke the OS kernel or SBI.",
+      "effect": "trap(ECALL)"
+    },
+    "vsetvli": {
+      "mnemonic": "vsetvli",
+      "arch": "riscv",
+      "category": "vector",
+      "summary": "Configure RVV vector length and element type (V extension).",
+      "details": "Sets vl and vtype CSRs for vector-length-agnostic loops based on requested AVL.",
+      "effect": "vl <- min(AVL, VLMAX); vtype <- vtypei"
+    },
+    "vle32.v": {
+      "mnemonic": "vle32.v",
+      "arch": "riscv",
+      "category": "vector",
+      "summary": "RVV unit-stride 32-bit vector load.",
+      "details": "Loads vl contiguous 32-bit elements from memory into vector register vd.",
+      "effect": "vd[0..vl-1] <- mem32[rs1..]"
+    },
+    "vse32.v": {
+      "mnemonic": "vse32.v",
+      "arch": "riscv",
+      "category": "vector",
+      "summary": "RVV unit-stride 32-bit vector store.",
+      "details": "Stores vl contiguous 32-bit elements from vector register vs3 to memory.",
+      "effect": "mem32[rs1..] <- vs3[0..vl-1]"
+    },
+    "vfmacc.vv": {
+      "mnemonic": "vfmacc.vv",
+      "arch": "riscv",
+      "category": "vector",
+      "summary": "RVV vector floating-point fused multiply-accumulate.",
+      "details": "Computes vd[i] = vs1[i] * vs2[i] + vd[i] across all active vector lanes.",
+      "effect": "vd[i] <- vs1[i] * vs2[i] + vd[i]"
+    }
   }
 }
