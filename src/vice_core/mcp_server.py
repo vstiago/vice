@@ -212,13 +212,45 @@ TOOLS_SPEC: tuple[dict[str, Any], ...] = (
                 },
                 "arch": {
                     "type": "string",
-                    "enum": ["auto", "x86-64", "arm64", "python", "jvm", "wasm"],
+                    "enum": ["auto", "x86-64", "arm64", "ptx", "riscv", "python", "jvm", "wasm"],
                     "default": "auto",
                 },
                 "compiler_id": {"type": "string"},
                 "target": {"type": "string"},
             },
             "required": ["mnemonic"],
+        },
+    },
+    {
+        "name": "inspect_binary",
+        "description": (
+            "Inspect a compiled binary/object file (.o/.so/.a/ELF/Mach-O/PE) inside the workspace root: "
+            "list defined function symbols when 'symbol' is omitted, or disassemble a specific symbol."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {
+                    "type": "string",
+                    "description": "Path to compiled binary inside workspace root",
+                },
+                "symbol": {
+                    "type": "string",
+                    "description": "Optional symbol name to disassemble (omit to list symbols)",
+                },
+                "syntax": {
+                    "type": "string",
+                    "enum": ["intel", "att", "auto"],
+                    "default": "intel",
+                },
+                "demangle": {"type": "boolean", "default": True},
+                "max_lines": {
+                    "type": "integer",
+                    "default": 500,
+                    "description": "Maximum disassembly lines to return (capped at 2000)",
+                },
+            },
+            "required": ["path"],
         },
     },
     {
@@ -577,6 +609,47 @@ class McpServer:
                 "content": [{"type": "text", "text": json.dumps(explain_payload, indent=2)}],
                 "structuredContent": explain_payload,
                 "isError": False,
+            }
+
+        if name == "inspect_binary":
+            from vice_core.binary_inspect import (
+                BinaryInspectError,
+                disassemble_binary_symbol,
+                list_binary_symbols,
+            )
+
+            raw_path = arguments.get("path")
+            if not isinstance(raw_path, str) or not raw_path.strip():
+                raise ValueError("inspect_binary requires a non-empty string 'path'")
+            confined_path = self._as_source_path(raw_path)
+            if confined_path is None:
+                raise ValueError("inspect_binary requires a valid 'path'")
+            sym_raw = arguments.get("symbol")
+            symbol = sym_raw.strip() if isinstance(sym_raw, str) and sym_raw.strip() else None
+            syntax = _as_syntax(arguments.get("syntax"))
+            demangle = _as_bool(arguments.get("demangle"), default=True, field_name="demangle")
+            max_lines_raw = arguments.get("max_lines", 500)
+            if not isinstance(max_lines_raw, int) or isinstance(max_lines_raw, bool):
+                raise ValueError("max_lines must be an integer")
+            capped_lines = max(1, min(max_lines_raw, 2000))
+            try:
+                if symbol is None:
+                    bin_res = list_binary_symbols(confined_path, demangle=demangle, max_symbols=500)
+                else:
+                    bin_res = disassemble_binary_symbol(
+                        confined_path,
+                        symbol,
+                        syntax=syntax,
+                        demangle=demangle,
+                        max_lines=capped_lines,
+                    )
+            except BinaryInspectError as exc:
+                raise ValueError(str(exc)) from exc
+            bin_payload = bin_res.to_dict()
+            return {
+                "content": [{"type": "text", "text": json.dumps(bin_payload, indent=2)}],
+                "structuredContent": bin_payload,
+                "isError": not bin_res.ok,
             }
 
         raise KeyError(f"Unknown MCP tool: {name!r}")
