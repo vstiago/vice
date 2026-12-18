@@ -13,6 +13,7 @@ from typing import Any
 
 from vice_core.adapters.base import CompilerAdapter, CompilerDescriptor
 from vice_core.adapters.c_cpp import ClangAdapter, GccAdapter, infer_c_cpp_language
+from vice_core.adapters.cuda import CudaPtxAdapter, CudaSassAdapter
 from vice_core.adapters.custom import CustomAdapter
 from vice_core.adapters.go import GoAdapter
 from vice_core.adapters.java import JavaAdapter
@@ -47,7 +48,7 @@ from vice_core.schema import (
 )
 
 _AUXILIARY_ANALYSIS_IDS: frozenset[str] = frozenset(
-    {"llvm-ir", "llvm-mca", "objdump", "preprocess", "python-ast", "wasm"}
+    {"cuda-sass", "llvm-ir", "llvm-mca", "objdump", "preprocess", "python-ast", "wasm"}
 )
 
 _FILETYPE_TO_LANG: dict[str, str] = {
@@ -56,6 +57,8 @@ _FILETYPE_TO_LANG: dict[str, str] = {
     "c++": "cpp",
     "cxx": "cpp",
     "cc": "cpp",
+    "cuda": "cuda",
+    "cu": "cuda",
     "python": "python",
     "py": "python",
     "java": "java",
@@ -76,6 +79,8 @@ _EXT_TO_LANG: dict[str, str] = {
     ".hh": "cpp",
     ".hxx": "cpp",
     ".h": "cpp",
+    ".cu": "cuda",
+    ".cuh": "cuda",
     ".py": "python",
     ".pyi": "python",
     ".java": "java",
@@ -136,6 +141,8 @@ class CompilerRegistry:
             self.register(JavaAdapter(adapter_id="java"))
             self.register(PreprocessAdapter(adapter_id="preprocess", demangler=demangler))
             self.register(SqliteVdbeAdapter(adapter_id="sqlite"))
+            self.register(CudaPtxAdapter(adapter_id="cuda-ptx", demangler=demangler))
+            self.register(CudaSassAdapter(adapter_id="cuda-sass", demangler=demangler))
             self._aliases["clang++"] = "clang"
             self._aliases["g++"] = "gcc"
             self._aliases["ir"] = "llvm-ir"
@@ -156,6 +163,10 @@ class CompilerRegistry:
             self._aliases["cpp-e"] = "preprocess"
             self._aliases["sql"] = "sqlite"
             self._aliases["vdbe"] = "sqlite"
+            self._aliases["cuda"] = "cuda-ptx"
+            self._aliases["ptx"] = "cuda-ptx"
+            self._aliases["nvcc"] = "cuda-ptx"
+            self._aliases["sass"] = "cuda-sass"
             if load_plugins:
                 plugin_adapters, plugin_errors = discover_plugin_adapters()
                 self._plugin_errors.extend(plugin_errors)

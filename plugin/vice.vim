@@ -35,7 +35,7 @@ function! s:cmd_open(fargs) abort
   endif
 endfunction
 
-let s:comp_choices = ['auto', 'clang', 'clang++', 'gcc', 'g++', 'llvm-ir', 'ir', 'llvm-mca', 'mca', 'objdump', 'preprocess', 'pp', 'cpp-e', 'wasm', 'wat', 'python-dis', 'python', 'python-ast', 'ast', 'java', 'sqlite', 'sql', 'rustc', 'rust', 'msvc', 'cl', 'zig', 'go']
+let s:comp_choices = ['auto', 'clang', 'clang++', 'gcc', 'g++', 'llvm-ir', 'ir', 'llvm-mca', 'mca', 'objdump', 'preprocess', 'pp', 'cpp-e', 'wasm', 'wat', 'python-dis', 'python', 'python-ast', 'ast', 'java', 'sqlite', 'sql', 'rustc', 'rust', 'msvc', 'cl', 'zig', 'go', 'cuda-ptx', 'cuda', 'ptx', 'cuda-sass', 'sass']
 let s:flag_choices = ['-O0', '-O1', '-O2', '-O3', '-Os', '-std=c++20', '-std=c++23', '-Wall', '/Od', '/O2']
 
 function! s:all_comp_choices() abort

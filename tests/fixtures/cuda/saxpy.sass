@@ -1,0 +1,26 @@
+Fatbin elf code:
+================
+arch = sm_80
+code version = [1,7]
+host = linux
+compile_size = 64bit
+
+	code for sm_80
+		Function : _Z5saxpyifPKfPf
+	.headerflags    @"EF_CUDA_TEXMODE_UNIFIED EF_CUDA_64BIT_ADDRESS EF_CUDA_SM80"
+        /*0000*/                   IMAD.MOV.U32 R1, RZ, RZ, c[0x0][0x28] ;       /* 0x00000a00ff017624 */
+        //## File "/proj/saxpy.cu", line 3
+        /*0010*/                   S2R R0, SR_CTAID.X ;                          /* 0x0000000000007919 */
+        /*0020*/                   S2R R2, SR_TID.X ;                            /* 0x0000000000027919 */
+        /*0030*/                   IMAD R0, R0, c[0x0][0x0], R2 ;                /* 0x0000000000007a24 */
+        //## File "/proj/saxpy.cu", line 4
+        /*0040*/                   ISETP.GE.AND P0, PT, R0, c[0x0][0x160], PT ;  /* 0x0000580000007a0c */
+        /*0050*/               @P0 EXIT ;                                        /* 0x000000000000094d */
+        //## File "/proj/saxpy.cu", line 5
+        /*0060*/                   LDG.E R4, [R2.64] ;                           /* 0x0000000002047981 */
+        /*0070*/                   LDG.E R5, [R6.64] ;                           /* 0x0000000006057981 */
+        /*0080*/                   FFMA R4, R4, c[0x0][0x164], R5 ;              /* 0x0000590004047a23 */
+        /*0090*/                   STG.E [R6.64], R4 ;                           /* 0x0000000004067986 */
+        //## File "/proj/saxpy.cu", line 6
+        /*00a0*/                   EXIT ;                                        /* 0x000000000000794d */
+		..........
