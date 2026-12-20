@@ -321,7 +321,7 @@ Select a function or loop in Visual mode (`V`) and run:
 :'<,'>ViceContext! json    " Opens Schema v1 JSON context bundle in a vice://context scratch buffer
 ```
 
-### Zero-Dependency MCP Server (`vice mcp` v2)
+### Zero-Dependency MCP Server (`vice mcp` v3)
 Configure any MCP-compatible AI agent (Claude Code, Cursor, Antigravity, etc.):
 
 ```json
@@ -336,18 +336,61 @@ Configure any MCP-compatible AI agent (Claude Code, Cursor, Antigravity, etc.):
 }
 ```
 
-`vice mcp` exposes **6 tools** that let AI agents verify optimizations with real compiler facts instead of guessing:
+`vice mcp` exposes **7 tools** that let AI agents verify optimizations with real compiler facts instead of guessing:
 
 | MCP Tool | What It Gives the Agent |
 |---|---|
-| `compile_code` | Schema v1 assembly/IR/bytecode output, exact source↔output mappings, and diagnostics. |
+| `compile_code` | Schema v1 assembly/IR/CUDA/MLIR/bytecode output, exact source↔output mappings, and diagnostics. |
 | `compare_compilers` | Side-by-side comparison of two compiler/flag specs + label-normalized semantic diff. |
 | `compare_implementations` | Before/after diff of two code versions with instruction, branch, call, SIMD, and optional `llvm-mca` RThroughput deltas + Markdown summary. |
 | `analyze_performance` | Combined instruction/branch/SIMD metrics + `llvm-mca` IPC/cycles/RThroughput + Clang `-Rpass`/`-Rpass-missed`/`-Rpass-analysis` remarks in one call. |
-| `explain_opcode` | Offline ISA reference across x86-64, ARM64, Python, JVM, and WebAssembly (177 instructions). |
+| `explain_opcode` | Offline ISA reference across x86-64, ARM64, RISC-V, CUDA PTX, Python, JVM, and WebAssembly (286 instructions). |
 | `list_compilers` | Discovered local compilers, target triples, and availability status. |
+| `inspect_binary` | Workspace-confined symbol listing and single-symbol disassembly of `.o`/`.so`/ELF/Mach-O/PE binaries. |
 
 An agent can autonomously loop:
 1. Call `analyze_performance` on a hot function → see `-Rpass-missed` reason and `Block RThroughput`.
 2. Propose a refactored version.
 3. Call `compare_implementations(code_a, code_b, include_mca=True, max_regression_pct=0)` → objectively verify fewer instructions, fewer branches, and lower RThroughput before proposing the edit to you.
+
+---
+
+## 9. GPU, MLIR, Visual Assembly & Binary Workflows (v0.5.0+)
+
+### CUDA PTX & SASS Kernel Tuning
+Open any `.cu` file and inspect virtual PTX or hardware SASS with live `.loc` sync and `ptxas -v` register/spill reporting:
+```vim
+:ViceOpen cuda-ptx -O3 --gpu-architecture=sm_80
+:ViceOpen cuda-sass -O3 --gpu-architecture=sm_80
+```
+Press `K` on PTX instructions (`mma.sync`, `fma.rn.f32`, `ld.shared`, `bar.sync`) for instant offline documentation.
+
+### MLIR Pass Pipeline Exploration
+Open a `.mlir` file and step through dialect lowerings with `:VicePasses`:
+```vim
+:ViceOpen mlir --canonicalize --cse
+:VicePasses --canonicalize --convert-linalg-to-loops
+```
+
+### CFG Jump Arrows, `llvm-mca` Heatmaps & Inlined Callsites
+Inside any assembly pane, layer visual diagnostics on demand:
+```vim
+:ViceToggleJumps    " Unicode branch-target arrows in the gutter
+:ViceMcaHeatmap     " Inline [3c · 1.0 RT] latency/RThroughput badges + 3-tier heat colors
+:ViceShowInlined    " // inlined from <header>:<line> annotations (press gD to jump to header)
+```
+
+### Diff Against Any Git Revision & Inspect Compiled Binaries
+```vim
+:ViceSnapshot git main        " Pin main branch's codegen without touching your working tree
+:ViceInspectBin build/app.o   " List symbols; press <CR> to disassemble any function
+```
+Or from the CLI / CI:
+```bash
+vice diff --git HEAD~1 src/hot_loop.cpp --compiler clang --args "-O2" --format markdown
+vice inspect build/libfoo.so hot_loop
+```
+
+### VS Code Integration (Thin Client, Zero LSP)
+Install or run the thin extension under [`editors/vscode/`](../editors/vscode/README.md) to get live side-by-side disassembly, synchronized line highlights, and flag switching over the exact same `vice serve` NDJSON worker.
+

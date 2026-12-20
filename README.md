@@ -23,21 +23,36 @@ Open any `.py` file and run `:ViceOpen` with zero external compiler installs —
 
 ![Python bytecode disassembly and -O0 vs -O1 comparison](https://raw.githubusercontent.com/vstiago/vice/main/docs/assets/demo-bytecode.gif)
 
+### CFG Jump Arrows & Live `llvm-mca` Latency Heatmap
+Toggle Unicode branch-target arrows (`:ViceToggleJumps`) and inline per-instruction latency/RThroughput badges (`:ViceMcaHeatmap`) directly in your assembly pane:
+
+![CFG jump arrows and llvm-mca latency heatmap in vice](https://raw.githubusercontent.com/vstiago/vice/main/docs/assets/demo-cfg-heatmap.gif)
+
+### CUDA PTX Inspection & `ptxas -v` Register Metrics
+Open any `.cu` kernel with `:ViceOpen cuda-ptx` (or `cuda-sass`) for live `.loc`-synced PTX/SASS, CFG branch arrows, and `ptxas -v` register/spill reporting:
+
+![CUDA PTX compilation with line sync and ptxas register metrics in vice](https://raw.githubusercontent.com/vstiago/vice/main/docs/assets/demo-cuda-ptx.gif)
+
+### Interactive Optimization Pipeline Explorer (`:VicePasses`)
+Step through Clang LLVM (or `mlir-opt`) optimization passes with `]p`/`[p`, seeing `+A/-R/~M` pass deltas and per-pass semantic IR diffs:
+
+![Interactive LLVM optimization pass explorer in vice](https://raw.githubusercontent.com/vstiago/vice/main/docs/assets/demo-passes.gif)
+
 > *All demos above are reproducibly generated from live `vice-core` output via [`scripts/demos/generate_gifs.py`](scripts/demos/generate_gifs.py).*
 
 ---
 
 ## Highlights
 
-- **Works in both Vim and Neovim (Windows & Linux)**: Async binary NDJSON JSON-RPC 2.0 stdio worker (`vice-core`, Python 3.11+ stdlib-only)—never freezes your editor and needs zero `pip install`.
+- **Works in Vim, Neovim & VS Code (Linux, Windows & macOS)**: Async binary NDJSON JSON-RPC 2.0 stdio worker (`vice-core`, Python 3.11+ stdlib-only)—never freezes your editor, needs zero `pip install`, and pairs with a thin zero-dependency VS Code extension under [`editors/vscode/`](editors/vscode/README.md) (no LSP bloat).
 - **Real project & unsaved buffer support**: Pipes unsaved buffer contents via `stdin` with `-iquote <source_dir>` so relative `#include "..."` works while typing, plus trust-gated `compile_commands.json` flag loading.
-- **Cross-platform ABI & debug info**: Parses Linux ELF DWARF v4/v5 (`.file`/`.loc`), Windows Clang COFF/CodeView (`.cv_file`/`.cv_loc`, quoted MSVC labels, SEH), ARM64 (`//` comments, arch-gated `-masm=intel`), and **LLVM IR** (`!dbg`/`!DILocation`).
+- **Cross-platform ABI & debug info**: Parses Linux ELF DWARF v4/v5 (`.file`/`.loc`), Windows Clang COFF/CodeView (`.cv_file`/`.cv_loc`, quoted MSVC labels, SEH), ARM64 (`//` comments, arch-gated `-masm=intel`), CUDA PTX/SASS, MLIR, and **LLVM IR** (`!dbg`/`!DILocation`).
 - **Batched symbol demangling**: Demangles hundreds of C++ symbols in one call (in-process Windows `dbghelp.dll` for MSVC + `llvm-cxxfilt` / `c++filt`).
-- **Multi-language, bytecode & performance analysis**: Built-in adapters for **C/C++** (GCC, Clang, MSVC `cl.exe`, and `:VicePreprocess` `-E` macro expansion), **LLVM IR** (`llvm-ir`), **LLVM-MCA** (`llvm-mca` cycle/IPC/resource-pressure reports), **WebAssembly** (`wasm`/`wat` via `clang --target=wasm32` + `llvm-objdump`/`wasm2wat`), **Binary Disassembly** (`objdump` / `llvm-objdump`), **Python Bytecode & AST** (`python-dis`, `python-ast`, zero external tools, never executes user code), **SQLite VDBE Bytecode** (`sqlite`, zero external tools via stdlib `sqlite3` `:memory:` `EXPLAIN`), **Java Bytecode** (`java`, `javac -g` + `javap -c -p -l` with automatic Maven/Gradle classpath detection), **Rust** (`rustc`), **Zig** (`zig`), and **Go** (`go` Plan 9 asm). `:ViceOpen` automatically routes by filetype/extension.
-- **Interactive assembly UX & deep codegen workflows**: Press `K` (`:ViceExplain`) on any x86-64, ARM64, Python, JVM, or WebAssembly instruction for an offline opcode explanation (lazy-loaded from packaged `data/opcodes.json`); place your cursor on any x86-64/ARM64 register or LLVM SSA `%value` to highlight all aliases and def-use occurrences in the enclosing function (`eax`↔`rax`↔`al`, `w0`↔`x0`, `%sum`); pin a baseline with `:ViceSnapshot` to watch live instruction-count deltas (`[snap: -4 insns]`) and `+`/`-`/`~` diff cues as you refactor; step through Clang/LLVM optimization passes interactively with `:VicePasses` (`vice passes`); jump to branch/call targets with `gd`/`<CR>`; fold functions with `za`/`zM`/`zR`; toggle inline instruction counts (`[3 insns]`) with `:ViceToggleMetrics`; and toggle Clang optimization remarks (`-Rpass*`) with `:ViceRemarks`.
+- **18 built-in compiler, GPU, IR & bytecode adapters**: **C/C++** (GCC, Clang, MSVC `cl.exe`, and `:VicePreprocess` `-E` macro expansion), **CUDA** (`cuda-ptx` via `nvcc`/`clang --cuda-device-only` with `ptxas -v` spill warnings, and `cuda-sass` via `cuobjdump --dump-sass`), **MLIR** (`mlir` via `mlir-opt`), **LLVM IR** (`llvm-ir`), **LLVM-MCA** (`llvm-mca` cycle/IPC/resource-pressure reports), **WebAssembly** (`wasm`/`wat` via `clang --target=wasm32` + `llvm-objdump`/`wasm2wat`), **Binary Disassembly** (`objdump` / `llvm-objdump` + `:ViceInspectBin`), **Python Bytecode & AST** (`python-dis`, `python-ast`, zero external tools, never executes user code), **SQLite VDBE Bytecode** (`sqlite`, zero external tools via stdlib `sqlite3` `:memory:` `EXPLAIN`), **Java Bytecode** (`java`, `javac -g` + `javap -c -p -l` with automatic Maven/Gradle classpath detection), **Rust** (`rustc`), **Zig** (`zig`), and **Go** (`go` Plan 9 asm). `:ViceOpen` automatically routes by filetype/extension.
+- **Interactive assembly UX & deep codegen workflows**: Press `K` (`:ViceExplain`) on any **x86-64, ARM64, RISC-V, CUDA PTX, Python, JVM, or WebAssembly** instruction for an offline opcode explanation (**286 opcodes across 7 ISAs**, lazy-loaded from packaged `data/opcodes.json`); visualize branch structure with `:ViceToggleJumps` Unicode CFG jump arrows; spot bottlenecks inline with `:ViceMcaHeatmap` per-instruction latency/RThroughput badges; inspect inlined header callsites with `:ViceShowInlined` and jump to them via `gD`; highlight register-family and LLVM SSA `%value` def-use under the cursor; pin a live or Git baseline (`:ViceSnapshot` / `:ViceSnapshot git [ref]`) to watch instruction deltas (`[snap: -4 insns]`) and `+`/`-`/`~` diff cues; step through LLVM or MLIR optimization passes interactively with `:VicePasses`; inspect compiled `.o`/`.so`/ELF/Mach-O/PE binaries with `:ViceInspectBin`; jump to branch/call targets with `gd`/`<CR>`; fold functions with `za`/`zM`/`zR`; toggle inline instruction counts (`[3 insns]`) with `:ViceToggleMetrics`; and toggle Clang optimization remarks (`-Rpass*`) with `:ViceRemarks`.
 - **Multi-pane comparisons with semantic diff cues**: Open synchronized mirrors (`:ViceCompare clang -O0 vs clang -O3`, or `:ViceCompare clang -O2 vs llvm-ir -O1`) with color-coded source↔output highlighting, **label-normalized semantic diff signs** (`+`/`-`/`~`, ignoring synthetic `.LBB0_1` vs `.L3` label differences), bidirectional cursor sync, and dimmed `[STALE]` retention on transient syntax errors.
-- **Extensible by design**: Add any local compiler declaratively via user-owned `compilers.toml` (`gas`, `llvm-ir`, or `passthrough` parsers), or ship third-party Python adapters via the `vice.compilers` entry-point group.
-- **AI-friendly & CI-ready**: Export selected source + exact mapped assembly/IR + flags via `:ViceContext`, run CI codegen regression checks with `vice diff baseline.cpp candidate.cpp --fail-on-regression 5 --format markdown`, script structured Schema v1 JSON with `vice compile --format json`, or connect MCP-compatible AI agents directly via the zero-dependency **`vice mcp`** server (`compile_code`, `compare_compilers`, `compare_implementations`, `analyze_performance`, `explain_opcode`, `list_compilers`).
+- **Extensible by design**: Add any local compiler declaratively via user-owned `compilers.toml` (`gas`, `llvm-ir`, or `passthrough` parsers), or ship third-party Python adapters via the `vice.compilers` entry-point group (see [`docs/WRITING_A_PLUGIN.md`](docs/WRITING_A_PLUGIN.md) and [`examples/vice-ml-plugin/`](examples/vice-ml-plugin/)).
+- **AI-friendly & CI-ready**: Export selected source + exact mapped assembly/IR + flags via `:ViceContext`, run CI codegen regression checks with `vice diff baseline.cpp candidate.cpp --fail-on-regression 5 --format markdown` or `vice diff --git HEAD~1 file.cpp`, inspect binaries with `vice inspect`, script structured Schema v1 JSON with `vice compile --format json`, or connect MCP-compatible AI agents directly via the zero-dependency **`vice mcp` v3** server (**7 tools**: `compile_code`, `compare_compilers`, `compare_implementations`, `analyze_performance`, `explain_opcode`, `list_compilers`, `inspect_binary`).
 
 ---
 
@@ -103,14 +118,18 @@ git clone https://github.com/vstiago/vice.git ~/.vim/pack/plugins/start/vice
 
 | Command | Description |
 |---|---|
-| `:ViceOpen [compiler] [flags...]` | Open a synchronized output pane (auto-routes C/C++, Python, Java, Rust, Go, Zig; e.g. `:ViceOpen clang -O2`, `:ViceOpen llvm-mca`, `:ViceOpen python-dis -O1`). |
+| `:ViceOpen [compiler] [flags...]` | Open a synchronized output pane (auto-routes C/C++, CUDA, MLIR, Python, SQL, Java, Rust, Go, Zig; e.g. `:ViceOpen clang -O2`, `:ViceOpen cuda-ptx`, `:ViceOpen llvm-mca`, `:ViceOpen python-dis -O1`). |
 | `:ViceCompare [A] vs [B]` | Open two synchronized mirrors side-by-side (filetype-aware defaults: `-O0 vs -O3` for C/C++, `-O0 vs -O1` for Python, `opt-level=0 vs 3` for Rust, `/Od vs /O2` for MSVC; try `:ViceCompare clang -O2 vs llvm-ir -O1`). |
 | `:ViceFlags [flags...]` | Update compiler flags on the current pane/session and recompile immediately. |
 | `:ViceRemarks [pattern]` | Toggle Clang optimization remarks (`-Rpass*`) as inline `note` diagnostics. |
-| `:ViceExplain [mnemonic]` (`K`) | Show offline opcode documentation (x86-64, ARM64, Python, JVM, WebAssembly) in a floating window / popup. |
-| `:ViceSnapshot[!] [label\|clear]` | Pin the current compiled output as a refactor baseline; live recompiles show instruction deltas (`[snap: -4 insns]`) and `+`/`-`/`~` gutter diff cues against the baseline. |
-| `:VicePasses[!] [flags...]` | Open the interactive LLVM optimization pass pipeline explorer (`-mllvm -print-after-all`, default `-O2`) with per-pass IR diffs; add `!` to include unchanged no-op passes. |
+| `:ViceExplain [mnemonic]` (`K`) | Show offline opcode documentation (**286 opcodes across 7 ISAs**: x86-64, ARM64, RISC-V, CUDA PTX, Python, JVM, WebAssembly) in a floating window / popup. |
+| `:ViceSnapshot[!] [label\|clear\|git [ref]]` | Pin the current compiled output — or any Git revision (`:ViceSnapshot git main`, `HEAD~1`) — as a refactor baseline; live recompiles show instruction deltas (`[snap: -4 insns]`) and `+`/`-`/`~` gutter diff cues. |
+| `:VicePasses[!] [flags...]` | Open the interactive LLVM (`-mllvm -print-after-all`) or MLIR (`mlir-opt --mlir-print-ir-after-all`) optimization pass pipeline explorer with per-pass IR diffs; add `!` to include unchanged no-op passes. |
 | `:VicePreprocess [flags...]` | Expand C/C++ macros and `#include`s (`-E`) in a live synchronized pane with system-header collapsing. |
+| `:ViceToggleJumps` | Toggle Unicode CFG jump-arrow lanes in assembly scratch panes (x86-64, ARM64, PTX, RISC-V). |
+| `:ViceMcaHeatmap` | Toggle inline per-instruction `llvm-mca` latency/RThroughput badges (`[3c · 1.0 RT]`) and 3-tier heat highlights. |
+| `:ViceShowInlined` (`gD`) | Toggle `// inlined from <file>:<line>` virtual-text annotations; press `gD` to jump directly to the inlined header line. |
+| `:ViceInspectBin {file} [symbol]` | List defined symbols in a compiled binary (`.o`/`.so`/ELF/Mach-O/PE) and press `<CR>` to disassemble any symbol. |
 | `:ViceToggleHighlight` | Toggle color-coded source↔output line highlights (light & dark theme aware). |
 | `:ViceToggleRegHighlight` | Toggle live register-family (`eax`↔`rax`, `w0`↔`x0`) and LLVM SSA (`%val`) def-use highlighting under the cursor. |
 | `:ViceToggleSyntax` | Flip active mirror(s) between Intel and AT&T syntax and recompile immediately. |
@@ -122,7 +141,7 @@ git clone https://github.com/vstiago/vice.git ~/.vim/pack/plugins/start/vice
 | `:ViceCheckHealth` | Check Python 3.11+ engine discovery and compiler availability (Vim; Neovim also supports `:checkhealth vice`). |
 | `:ViceClose` | Close the current mirror (or all mirrors for the current source buffer). |
 
-See `:help vice` ([doc/vice.txt](doc/vice.txt)) for full documentation.
+See `:help vice` ([doc/vice.txt](doc/vice.txt)) or browse the searchable [online HTML documentation](https://vstiago.github.io/vice/docs.html).
 
 ---
 

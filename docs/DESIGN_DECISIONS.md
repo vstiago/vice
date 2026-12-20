@@ -24,9 +24,9 @@ flowchart LR
         Registry["CompilerRegistry\n(language-first auto + plugins + compilers.toml)"]
         Trust["WorkspaceTrustStore\n(TOCTOU-free SHA-256 + .rsp containment)"]
         Runner["runner.py\n(shell=False, CREATE_NO_WINDOW, cancel/timeout)"]
-        Adapters["15 Built-in Adapters\n(clang, gcc, llvm-ir, llvm-mca, wasm, rustc,\nmsvc, go, zig, objdump, preprocess,\npython-dis, python-ast, java, sqlite)"]
-        Parsers["Pure Parsers + Semantic Diff + Opt Pipeline\n(DWARF4/5, CodeView, LLVM IR, bytecode)"]
-        Data["Lazy data/opcodes.json (177 ISAs)\n+ Batched Demangler (dbghelp / llvm-cxxfilt)"]
+        Adapters["18 Built-in Adapters\n(clang, gcc, cuda-ptx, cuda-sass, mlir,\nllvm-ir, llvm-mca, wasm, rustc, msvc, go,\nzig, objdump, preprocess, python-dis,\npython-ast, java, sqlite)"]
+        Parsers["Pure Parsers + CFG + Semantic Diff + Opt Pipeline\n(DWARF4/5, CodeView, PTX/SASS, MLIR, LLVM IR, bytecode)"]
+        Data["Lazy data/opcodes.json (286 opcodes / 7 ISAs)\n+ Batched Demangler (dbghelp / llvm-cxxfilt)"]
 
         Transport --> Registry
         Registry --> Trust
@@ -102,12 +102,12 @@ flowchart LR
 ## ADR-005: Compiler-Agnostic Schema v1, Pure Parsers & Golden Fixtures
 
 - **Status:** Accepted
-- **Context:** `vice` supports 15 built-in backends spanning x86/ARM64 assembly, LLVM IR, LLVM-MCA, WebAssembly, Python bytecode/AST, Java JVM bytecode, SQLite VDBE, Rust, Go, Zig, MSVC, and C preprocessor output.
+- **Context:** `vice` supports 18 built-in backends spanning x86/ARM64/RISC-V assembly, CUDA PTX/SASS, MLIR, LLVM IR, LLVM-MCA, WebAssembly, Python bytecode/AST, Java JVM bytecode, SQLite VDBE, Rust, Go, Zig, MSVC, and C preprocessor output.
 - **Decision:** Every adapter emits a single frozen, runtime-validated `CompilationResult` (Schema v1, `src/vice_core/schema.py`) containing `files[]`, sequential 1-based `lines[]` (`kind`, `source_file_id`, `source_line`), bidirectional `mappings` (`source_to_asm`, `asm_to_source`), structured `diagnostics[]`, and `stats`.
 - **Invariants:**
   - Unmapped lines always use `None` (`null` in JSON)—never magic `0`.
   - Every adapter separates command construction/execution from pure `parse_assembly(raw_text, req)` and `parse_diagnostics(stderr, req)` functions.
-  - Pure parsers are tested against offline golden fixtures under `tests/fixtures/` (scanned by `test_no_personal_paths_leaked_in_any_fixture`) so 100% of parser logic is tested on every OS even when optional compilers (like `javac`, `rustc`, `cl.exe`, or `zig`) aren't installed locally.
+  - Pure parsers are tested against offline golden fixtures under `tests/fixtures/` (scanned by `test_no_personal_paths_leaked_in_any_fixture`) so 100% of parser logic is tested on every OS even when optional compilers (like `nvcc`, `mlir-opt`, `javac`, `rustc`, `cl.exe`, or `zig`) aren't installed locally.
 
 ---
 
@@ -130,4 +130,14 @@ flowchart LR
 - **Decision:**
   - `CompilerRegistry.resolve("auto")` filters adapters by inferred source language **first**, only calling `detect()` on matching candidates.
   - `process_utils.py` caches compiler version/target probes in a thread-safe process-wide map keyed by `(executable, mtime_ns)` and skips `-dumpmachine` on non-GCC/Clang tools like `javac`.
-  - Static ISA reference tables live in packaged `src/vice_core/data/opcodes.json` (177 instructions across x86-64, ARM64, Python, JVM, and WebAssembly) and load lazily on the first `explain_opcode()` call via `importlib.resources`.
+  - Static ISA reference tables live in packaged `src/vice_core/data/opcodes.json` (**286 instructions across 7 ISAs**: x86-64, ARM64, RISC-V, CUDA PTX, Python, JVM, and WebAssembly) and load lazily on the first `explain_opcode()` call via `importlib.resources`.
+
+---
+
+## ADR-008: Thin VS Code Client (No LSP) & Out-of-Core ML Compiler Plugin Boundary
+
+- **Status:** Accepted (v0.5.0)
+- **Context:** Supporting VS Code and Python ML compilers (Triton, TorchInductor, JAX) risked bloating `vice-core` with an LSP server layer or executing untrusted user Python code during compilation.
+- **Decision:**
+  - **VS Code without LSP (`editors/vscode/`):** VS Code's `TextDocumentContentProvider` + `TextEditorDecorationType` talks directly to the existing `vice serve` NDJSON JSON-RPC 2.0 worker over stdio with zero npm runtime dependencies—reusing 100% of the engine without adding an LSP protocol layer.
+  - **Out-of-core ML plugins (`examples/vice-ml-plugin/`):** Compilers like Triton, TorchInductor, and JAX require executing user Python code and heavy GPU libraries. They stay strictly outside `vice-core`, distributed as opt-in `vice.compilers` entry-point plugins gated behind explicit execution opt-in (`VICE_ML_TRUST_EXEC=1`), preserving `vice-core`'s zero-dep, never-`exec()` security invariant.

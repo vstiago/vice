@@ -25,7 +25,7 @@
   <!-- Twitter / X Card -->
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="vice — Local Compiler Explorer for Vim &amp; Neovim">
-  <meta name="twitter:description" content="Live demangled assembly, LLVM IR, LLVM-MCA, WebAssembly, Python/JVM/SQLite bytecode &amp; MCP v2 inside Vim &amp; Neovim. Zero web APIs, zero pip deps.">
+  <meta name="twitter:description" content="Live demangled assembly, CUDA PTX/SASS, MLIR, LLVM IR, LLVM-MCA heatmaps, Python/JVM/SQLite bytecode &amp; MCP v3 in Vim, Neovim &amp; VS Code. Zero pip deps.">
   <meta name="twitter:image" content="https://vstiago.github.io/vice/assets/og-card.png">
   <meta name="twitter:image:alt" content="vice — Local Compiler Explorer for Vim and Neovim showing synchronized C++ source and x86-64 assembly">
 
@@ -509,6 +509,7 @@
         <a href="#features">Features</a>
         <a href="#install">Install</a>
         <a href="#commands">Commands</a>
+        <a href="docs.html">Docs</a>
         <a href="https://github.com/vstiago/vice/blob/main/SECURITY.md">Security</a>
         <a href="https://github.com/vstiago/vice">GitHub</a>
       </nav>
@@ -525,8 +526,8 @@
         </p>
         <div class="cta-row">
           <a class="btn btn-primary" href="#install">Install in 30s</a>
+          <a class="btn btn-secondary" href="docs.html">Read Vim Docs</a>
           <a class="btn btn-secondary" href="https://github.com/vstiago/vice">View on GitHub</a>
-          <a class="btn btn-secondary" href="https://github.com/vstiago/vice/releases/tag/v0.5.0">v0.5.0 Release</a>
         </div>
         <div class="stats-bar">
           <div class="stat">
@@ -559,7 +560,10 @@
         <div class="tabs" role="tablist" aria-label="Demos">
           <button class="tab-btn active" role="tab" aria-selected="true" data-demo="live">Live Sync</button>
           <button class="tab-btn" role="tab" aria-selected="false" data-demo="compare">Side-by-Side Compare</button>
-          <button class="tab-btn" role="tab" aria-selected="false" data-demo="bytecode">Zero-Install Python Bytecode</button>
+          <button class="tab-btn" role="tab" aria-selected="false" data-demo="cfg">CFG &amp; MCA Heatmap</button>
+          <button class="tab-btn" role="tab" aria-selected="false" data-demo="cuda">CUDA PTX</button>
+          <button class="tab-btn" role="tab" aria-selected="false" data-demo="passes">Opt Passes</button>
+          <button class="tab-btn" role="tab" aria-selected="false" data-demo="bytecode">Python Bytecode</button>
         </div>
 
         <div class="window-frame">
@@ -584,6 +588,27 @@
             <img src="assets/demo-compare.gif" alt="Side-by-side clang -O0 vs -O2 comparison with semantic diff cues" width="960" height="540" loading="lazy">
             <div class="demo-caption">
               Compare flags or compilers side-by-side (<code>:ViceCompare clang -O0 vs clang -O2</code>) with label-normalized <code>+</code>/<code>-</code>/<code>~</code> gutter diff cues that ignore synthetic <code>.LBB0_1</code> label churn.
+            </div>
+          </div>
+
+          <div class="demo-panel" data-panel="cfg">
+            <img src="assets/demo-cfg-heatmap.gif" alt="CFG jump arrows and llvm-mca latency heatmap in vice" width="960" height="540" loading="lazy">
+            <div class="demo-caption">
+              Overlay Unicode CFG jump arrows (<code>:ViceToggleJumps</code>) and inline per-instruction <code>llvm-mca</code> latency/RThroughput badges (<code>:ViceMcaHeatmap</code>) directly in your assembly pane.
+            </div>
+          </div>
+
+          <div class="demo-panel" data-panel="cuda">
+            <img src="assets/demo-cuda-ptx.gif" alt="CUDA PTX compilation with line sync and ptxas register metrics in vice" width="960" height="540" loading="lazy">
+            <div class="demo-caption">
+              Inspect <code>.cu</code> kernels with <code>:ViceOpen cuda-ptx</code> or <code>cuda-sass</code> for live <code>.loc</code>-synced GPU assembly, branch arrows, and <code>ptxas -v</code> register/spill metrics.
+            </div>
+          </div>
+
+          <div class="demo-panel" data-panel="passes">
+            <img src="assets/demo-passes.gif" alt="Interactive LLVM optimization pass pipeline explorer in vice" width="960" height="540" loading="lazy">
+            <div class="demo-caption">
+              Step through Clang LLVM or <code>mlir-opt</code> optimization passes with <code>:VicePasses</code> (<code>]p</code>/<code>[p</code>), showing <code>+A/-R/~M</code> pass deltas and per-pass semantic IR diffs.
             </div>
           </div>
 
@@ -656,9 +681,9 @@
           </article>
 
           <article class="card">
-            <span class="card-tag tag-cyan">AI &amp; MCP v2</span>
+            <span class="card-tag tag-cyan">AI &amp; MCP v3</span>
             <h3>Zero-Dep MCP Server</h3>
-            <p>Export focused source + exact mapped assembly via <code>:ViceContext</code>, or connect AI coding agents directly to <code>vice mcp</code> (<code>compile_code</code>, <code>compare_compilers</code>, <code>compare_implementations</code>, <code>analyze_performance</code>, <code>explain_opcode</code>, <code>list_compilers</code>).</p>
+            <p>Export focused source + exact mapped assembly via <code>:ViceContext</code>, or connect AI coding agents directly to <code>vice mcp</code> (<code>compile_code</code>, <code>compare_compilers</code>, <code>compare_implementations</code>, <code>analyze_performance</code>, <code>explain_opcode</code>, <code>list_compilers</code>, <code>inspect_binary</code>).</p>
           </article>
         </div>
       </div>
@@ -668,13 +693,14 @@
       <div class="container">
         <div class="section-head">
           <h2>Quickstart Installation</h2>
-          <p>Requires Python 3.11+ on <code>PATH</code> and Vim 8.2+/9+ or Neovim 0.10+. Verify with <code>:checkhealth vice</code> or <code>:ViceCheckHealth</code>.</p>
+          <p>Requires Python 3.11+ on <code>PATH</code> and Vim 8.2+/9+, Neovim 0.10+, or VS Code. Verify with <code>:checkhealth vice</code> or <code>:ViceCheckHealth</code>.</p>
         </div>
 
         <div class="tabs" role="tablist" aria-label="Installation method">
           <button class="tab-btn active" role="tab" aria-selected="true" data-install="lazy">Neovim (lazy.nvim)</button>
           <button class="tab-btn" role="tab" aria-selected="false" data-install="vimplug">Vim (vim-plug)</button>
           <button class="tab-btn" role="tab" aria-selected="false" data-install="native">Native Packages</button>
+          <button class="tab-btn" role="tab" aria-selected="false" data-install="vscode">VS Code</button>
           <button class="tab-btn" role="tab" aria-selected="false" data-install="cli">CLI &amp; MCP</button>
         </div>
 
@@ -693,6 +719,8 @@
         compare = "&lt;leader&gt;vd",
         close = "&lt;leader&gt;vc",
         flags = "&lt;leader&gt;vf",
+        toggle_jumps = "&lt;leader&gt;vj",
+        mca_heatmap = "&lt;leader&gt;vm",
         trust = "&lt;leader&gt;vt",
         snapshot = "&lt;leader&gt;vs",
         passes = "&lt;leader&gt;vp",
@@ -716,6 +744,8 @@ nmap &lt;leader&gt;vo &lt;Plug&gt;(ViceOpen)
 nmap &lt;leader&gt;vd &lt;Plug&gt;(ViceCompare)
 nmap &lt;leader&gt;vc &lt;Plug&gt;(ViceClose)
 nmap &lt;leader&gt;vf &lt;Plug&gt;(ViceFlags)
+nmap &lt;leader&gt;vj &lt;Plug&gt;(ViceToggleJumps)
+nmap &lt;leader&gt;vm &lt;Plug&gt;(ViceMcaHeatmap)
 nmap &lt;leader&gt;vt &lt;Plug&gt;(ViceTrust)
 nmap &lt;leader&gt;vx &lt;Plug&gt;(ViceContext)
 xmap &lt;leader&gt;vx &lt;Plug&gt;(ViceContext)</code></pre>
@@ -729,6 +759,17 @@ xmap &lt;leader&gt;vx &lt;Plug&gt;(ViceContext)</code></pre>
           </div>
         </div>
 
+        <div class="install-panel" data-install-panel="vscode">
+          <div class="code-wrap">
+            <button class="copy-btn" type="button">Copy</button>
+            <pre><code># Thin zero-dependency VS Code client talking directly to `vice serve` (no LSP)
+git clone https://github.com/vstiago/vice.git
+cd vice/editors/vscode
+npm run compile
+# Launch Extension Development Host (F5) or package with `npx @vscode/vsce package`</code></pre>
+          </div>
+        </div>
+
         <div class="install-panel" data-install-panel="cli">
           <div class="code-wrap">
             <button class="copy-btn" type="button">Copy</button>
@@ -738,10 +779,13 @@ pipx install git+https://github.com/vstiago/vice
 # Compile a file to structured Schema v1 JSON
 vice compile math.cpp --compiler clang --args="-O2" --format json
 
-# CI codegen regression check with LLVM-MCA delta
-vice diff base.cpp head.cpp --compiler clang --args="-O2" --mca --fail-on-regression 5 --format markdown
+# CI codegen regression check (two files or against any Git ref)
+vice diff --git HEAD~1 math.cpp --compiler clang --args="-O2" --mca --fail-on-regression 5 --format markdown
 
-# Start zero-dep MCP v2 server (confines source_path to workspace root)
+# Inspect symbols or disassemble a function from a compiled binary
+vice inspect build/libfoo.so hot_loop
+
+# Start zero-dep MCP v3 server (7 tools, confines source_path to workspace root)
 vice mcp --workspace-root .</code></pre>
           </div>
         </div>
@@ -752,7 +796,7 @@ vice mcp --workspace-root .</code></pre>
       <div class="container">
         <div class="section-head">
           <h2>Essential Commands</h2>
-          <p>Shared identically across classic Vim and Neovim (see <code>:help vice</code> for the full reference).</p>
+          <p>Shared identically across classic Vim and Neovim — browse the full searchable <a href="docs.html">online HTML Vim documentation</a> (or run <code>:help vice</code>).</p>
         </div>
 
         <div class="table-wrap">
@@ -766,23 +810,39 @@ vice mcp --workspace-root .</code></pre>
             <tbody>
               <tr>
                 <td><code>:ViceOpen [compiler] [flags...]</code></td>
-                <td>Open a synchronized assembly/IR/bytecode pane (auto-routes by filetype).</td>
+                <td>Open a synchronized assembly/CUDA/MLIR/IR/bytecode pane (auto-routes by filetype).</td>
               </tr>
               <tr>
                 <td><code>:ViceCompare [A] vs [B]</code></td>
                 <td>Side-by-side comparison with filetype-aware defaults and semantic <code>+</code>/<code>-</code>/<code>~</code> diff cues.</td>
               </tr>
               <tr>
-                <td><code>:ViceSnapshot[!] [label|clear]</code></td>
-                <td>Pin a refactor baseline and watch live instruction-count deltas (<code>[snap: -4 insns]</code>).</td>
+                <td><code>:ViceToggleJumps</code></td>
+                <td>Toggle Unicode CFG jump-arrow lanes in assembly scratch panes (x86-64, ARM64, PTX, RISC-V).</td>
+              </tr>
+              <tr>
+                <td><code>:ViceMcaHeatmap</code></td>
+                <td>Toggle inline <code>llvm-mca</code> latency/RThroughput badges (<code>[3c &middot; 1.0 RT]</code>) and 3-tier heat highlights.</td>
+              </tr>
+              <tr>
+                <td><code>:ViceShowInlined</code> (<code>gD</code>)</td>
+                <td>Annotate instructions inlined from headers (<code>// inlined from file:line</code>) and jump via <code>gD</code>.</td>
+              </tr>
+              <tr>
+                <td><code>:ViceSnapshot[!] [label|clear|git [ref]]</code></td>
+                <td>Pin the current output — or any Git ref (<code>:ViceSnapshot git main</code>) — and watch live instruction deltas.</td>
               </tr>
               <tr>
                 <td><code>:VicePasses[!] [flags...]</code></td>
-                <td>Interactive two-pane LLVM optimization pass pipeline explorer (<code>-print-after-all</code>).</td>
+                <td>Interactive two-pane LLVM (<code>-print-after-all</code>) or MLIR (<code>mlir-opt</code>) optimization pass explorer.</td>
+              </tr>
+              <tr>
+                <td><code>:ViceInspectBin {file} [symbol]</code></td>
+                <td>List defined symbols in a compiled binary (<code>.o</code>/<code>.so</code>/ELF/Mach-O/PE) and disassemble on <code>&lt;CR&gt;</code>.</td>
               </tr>
               <tr>
                 <td><code>:ViceExplain [mnemonic]</code> (<code>K</code>)</td>
-                <td>Offline opcode reference for x86-64, ARM64, Python, JVM, and WebAssembly.</td>
+                <td>Offline opcode reference: 286 opcodes across 7 ISAs (x86-64, ARM64, RISC-V, PTX, Python, JVM, WASM).</td>
               </tr>
               <tr>
                 <td><code>:VicePreprocess [flags...]</code></td>
@@ -811,6 +871,7 @@ vice mcp --workspace-root .</code></pre>
     <div class="container footer-inner">
       <div><strong>vice</strong> &mdash; MIT Licensed &bull; Built by <a href="https://github.com/vstiago">Tiago Vieira da Silva</a></div>
       <div class="footer-links">
+        <a href="docs.html">Vim Docs (HTML)</a>
         <a href="https://github.com/vstiago/vice">Repository</a>
         <a href="https://github.com/vstiago/vice/releases">Releases</a>
         <a href="https://github.com/vstiago/vice/blob/main/docs/ARCHITECTURE.md">Architecture</a>
@@ -826,6 +887,9 @@ vice mcp --workspace-root .</code></pre>
       var demoCommands = {
         live: ":ViceOpen clang -O2",
         compare: ":ViceCompare clang -O0 vs clang -O2",
+        cfg: ":ViceToggleJumps  |  :ViceMcaHeatmap",
+        cuda: ":ViceOpen cuda-ptx -O3 --gpu-architecture=sm_80",
+        passes: ":VicePasses -O2",
         bytecode: ":ViceCompare python-dis -O0 vs python-dis -O1"
       };
       var demoBtns = document.querySelectorAll("[data-demo]");
