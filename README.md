@@ -137,14 +137,21 @@ vice compile path/to/file.cpp --compiler clang --args "-O2" --format json --pret
 # Inspect LLVM IR from the CLI
 vice compile path/to/file.cpp --compiler llvm-ir --args "-O1" --format text
 
-# Explain any x86-64, ARM64, Python, JVM, or WebAssembly opcode offline
+# Explain any x86-64, ARM64, PTX, RISC-V, Python, JVM, or WebAssembly opcode offline
 vice explain cmovg
+vice explain mma.sync --arch ptx
 
-# Inspect LLVM optimization passes (-mllvm -print-after-all) from the CLI
+# Inspect LLVM or MLIR optimization passes from the CLI
 vice passes path/to/file.cpp --args "-O2"
+vice passes path/to/kernel.mlir --args "--canonicalize --convert-linalg-to-loops"
 
-# CI codegen regression guard (Markdown PR table + non-zero exit on >5% growth)
+# CI codegen regression guard (two files OR against any Git ref)
 vice diff before.cpp after.cpp --compiler clang --args "-O2" --mca --fail-on-regression 5 --format markdown
+vice diff --git HEAD~1 path/to/hot_loop.cpp --compiler clang --args "-O2" --format markdown
+
+# Inspect symbols or disassemble a single symbol in a compiled binary (.o/.so/ELF/Mach-O/PE)
+vice inspect build/libfoo.so
+vice inspect build/libfoo.so hot_loop
 
 # List detected compilers and targets
 vice list-compilers
@@ -166,9 +173,16 @@ Point any MCP-compatible AI client (Claude Code, Cursor, Antigravity, etc.) at `
   }
 }
 ```
-Exposes 6 tools: `compile_code`, `compare_compilers`, `compare_implementations`, `analyze_performance`, `explain_opcode`, and `list_compilers`.
+Exposes 7 tools: `compile_code`, `compare_compilers`, `compare_implementations`, `analyze_performance`, `explain_opcode`, `inspect_binary`, and `list_compilers`.
 
-MCP compiler flags pass through a per-compiler **allowlist** (unknown flags are rejected), `source_path` must stay inside `--workspace-root` (default: the current directory), and custom `compilers.toml` compilers accept MCP flags only when they declare `mcp_allowed_args = ["-O2", "-march=*"]`. See [SECURITY.md](SECURITY.md).
+MCP compiler flags pass through a per-compiler **allowlist** (unknown flags are rejected), `source_path` and `inspect_binary` paths must stay inside `--workspace-root` (default: the current directory), and custom `compilers.toml` compilers accept MCP flags only when they declare `mcp_allowed_args = ["-O2", "-march=*"]`. See [SECURITY.md](SECURITY.md).
+
+---
+
+## VS Code Extension & Plugin Ecosystem
+
+- **VS Code (`editors/vscode/`)**: A thin, zero-runtime-dependency TypeScript extension communicating directly with `vice serve` over binary NDJSON JSON-RPC 2.0 (no LSP). Supports `vice://` live panes, 16-color sync decorations, side-by-side compare diff, offline opcode hover, register/SSA highlights, `[N insns]` CodeLens, Diagnostics, and `Vice: Trust Config`. See [editors/vscode/README.md](editors/vscode/README.md).
+- **Third-Party & Out-of-Core ML Plugins**: Register adapters via `vice.compilers` Python entry points — see [docs/WRITING_A_PLUGIN.md](docs/WRITING_A_PLUGIN.md) and the trust-gated Triton / TorchInductor / JAX reference scaffold in [examples/vice-ml-plugin/](examples/vice-ml-plugin/).
 
 ---
 
@@ -202,7 +216,8 @@ Then run `:ViceOpen arm64-clang -O2` inside Vim or Neovim!
 
 | Document | Contents |
 |---|---|
-| [docs/USE_CASES.md](docs/USE_CASES.md) | Step-by-step workflows & examples (`:ViceSnapshot`, `:VicePasses`, `:ViceRemarks`, `llvm-mca`, SQLite/Python/Java bytecode, `:VicePreprocess`, CI `vice diff`, `vice mcp` v2). |
+| [docs/USE_CASES.md](docs/USE_CASES.md) | Step-by-step workflows & examples (`:ViceSnapshot`, `:VicePasses`, `:ViceRemarks`, `llvm-mca`, SQLite/Python/Java bytecode, `:VicePreprocess`, CI `vice diff`, `vice mcp`). |
+| [docs/WRITING_A_PLUGIN.md](docs/WRITING_A_PLUGIN.md) | Authoring third-party `vice.compilers` plugins and out-of-core ML runtime bridges. |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Layered architecture, zero-install discovery, binary NDJSON transport, and Schema v1 specification. |
 | [docs/DESIGN_DECISIONS.md](docs/DESIGN_DECISIONS.md) | System diagram and Architecture Decision Records (ADRs) explaining key design & security trade-offs. |
 | [doc/vice.txt](doc/vice.txt) | Full Vim/Neovim `:help vice` reference (commands, `<Plug>` mappings, options). |

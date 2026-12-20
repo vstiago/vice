@@ -36,13 +36,13 @@
     "@type": "SoftwareApplication",
     "name": "vice",
     "alternateName": "vice-core",
-    "description": "Fast, local-first live Compiler Explorer for Vim (8.2+/9+) and Neovim (0.10+) with 15 built-in compiler and bytecode adapters, 177 offline opcodes, CI codegen regression guard, and zero-dependency MCP v2 server.",
+    "description": "Fast, local-first live Compiler Explorer for Vim (8.2+/9+), Neovim (0.10+), and VS Code with 18 built-in compiler and bytecode adapters (including CUDA PTX/SASS & MLIR), 286 offline opcodes across 7 ISAs, CFG jump arrows, MCA heatmaps, CI codegen regression guard, and zero-dependency MCP v3 server.",
     "applicationCategory": "DeveloperApplication",
     "operatingSystem": "Linux, Windows, macOS",
-    "softwareVersion": "0.4.0",
+    "softwareVersion": "0.5.0",
     "url": "https://vstiago.github.io/vice/",
     "codeRepository": "https://github.com/vstiago/vice",
-    "downloadUrl": "https://github.com/vstiago/vice/releases/tag/v0.4.0",
+    "downloadUrl": "https://github.com/vstiago/vice/releases/tag/v0.5.0",
     "license": "https://opensource.org/licenses/MIT",
     "image": "https://vstiago.github.io/vice/assets/og-card.png",
     "author": {
@@ -502,7 +502,7 @@
       <a class="brand" href="#">
         <span class="brand-mark">v</span>
         <span>vice</span>
-        <span class="version-pill">v0.4.0</span>
+        <span class="version-pill">v0.5.0</span>
       </a>
       <nav class="links" aria-label="Primary">
         <a href="#demos">Demos</a>
@@ -518,28 +518,28 @@
   <main>
     <section class="hero">
       <div class="container">
-        <div class="hero-eyebrow">Vim 8.2+/9+ &bull; Neovim 0.10+ &bull; Linux, Windows &amp; macOS</div>
-        <h1>Local <span class="gradient-text">Compiler Explorer</span> inside Vim &amp; Neovim</h1>
+        <div class="hero-eyebrow">Vim 8.2+/9+ &bull; Neovim 0.10+ &bull; VS Code &bull; Linux, Windows &amp; macOS</div>
+        <h1>Local <span class="gradient-text">Compiler Explorer</span> inside Your Editor</h1>
         <p class="hero-sub">
-          Inspect live demangled assembly, LLVM IR, LLVM-MCA, WebAssembly, Python/JVM/SQLite bytecode, and optimization passes as you type. No web APIs, no uploading private code, and <strong>zero runtime Python dependencies</strong>.
+          Inspect live demangled assembly, CUDA PTX/SASS, MLIR, LLVM IR, LLVM-MCA heatmaps, WebAssembly, Python/JVM/SQLite bytecode, and optimization passes as you type. No web APIs, no uploading private code, and <strong>zero runtime Python dependencies</strong>.
         </p>
         <div class="cta-row">
           <a class="btn btn-primary" href="#install">Install in 30s</a>
           <a class="btn btn-secondary" href="https://github.com/vstiago/vice">View on GitHub</a>
-          <a class="btn btn-secondary" href="https://github.com/vstiago/vice/releases/tag/v0.4.0">v0.4.0 Release</a>
+          <a class="btn btn-secondary" href="https://github.com/vstiago/vice/releases/tag/v0.5.0">v0.5.0 Release</a>
         </div>
         <div class="stats-bar">
           <div class="stat">
-            <div class="stat-num">15</div>
+            <div class="stat-num">18</div>
             <div class="stat-label">Built-in adapters</div>
           </div>
           <div class="stat">
-            <div class="stat-num">177</div>
+            <div class="stat-num">286</div>
             <div class="stat-label">Offline opcodes</div>
           </div>
           <div class="stat">
-            <div class="stat-num">6</div>
-            <div class="stat-label">MCP v2 AI tools</div>
+            <div class="stat-num">7</div>
+            <div class="stat-label">MCP v3 AI tools</div>
           </div>
           <div class="stat">
             <div class="stat-num">0</div>
@@ -607,12 +607,15 @@
         <div class="grid">
           <article class="card">
             <span class="card-tag tag-blue">Languages &amp; Targets</span>
-            <h3>15 Built-in Adapters + Custom</h3>
-            <p>Auto-routes by filetype and handles Linux ELF DWARF v4/v5, Windows COFF/CodeView, MSVC <code>/FAcs</code>, macOS Mach-O, and AArch64/ARM32.</p>
+            <h3>18 Built-in Adapters + Plugins</h3>
+            <p>Auto-routes by filetype and handles Linux ELF DWARF v4/v5, Windows COFF/CodeView, MSVC <code>/FAcs</code>, macOS Mach-O, AArch64/RISC-V, CUDA PTX/SASS, and MLIR.</p>
             <div class="pill-list">
               <span class="pill">clang</span>
               <span class="pill">gcc</span>
               <span class="pill">msvc</span>
+              <span class="pill">cuda-ptx</span>
+              <span class="pill">cuda-sass</span>
+              <span class="pill">mlir</span>
               <span class="pill">llvm-ir</span>
               <span class="pill">llvm-mca</span>
               <span class="pill">rustc</span>
@@ -631,7 +634,7 @@
           <article class="card">
             <span class="card-tag tag-purple">Interactive UX</span>
             <h3>Deep Codegen Inspection</h3>
-            <p>Press <code>K</code> for 177 offline opcode docs, highlight register-family aliases (<code>eax</code>&harr;<code>rax</code>, <code>w0</code>&harr;<code>x0</code>) and LLVM SSA values under the cursor, jump targets with <code>gd</code>, pin refactor baselines with <code>:ViceSnapshot</code>, and step through LLVM passes with <code>:VicePasses</code>.</p>
+            <p>Press <code>K</code> for 286 offline opcodes across 7 ISAs, toggle CFG jump arrows (<code>:ViceToggleJumps</code>), MCA heatmaps (<code>:ViceMcaHeatmap</code>), and inlined callsites (<code>:ViceShowInlined</code> / <code>gD</code>), diff against Git (<code>:ViceSnapshot git HEAD~1</code>), inspect binaries (<code>:ViceInspectBin</code>), and step through LLVM/MLIR passes (<code>:VicePasses</code>).</p>
           </article>
 
           <article class="card">

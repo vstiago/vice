@@ -7,6 +7,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ---
 
+## [0.5.0] - 2026-12-20 — M12 + M13 Release
+
+### Added
+- **CUDA PTX, SASS & Register/Spill Metrics (`cuda-ptx`, `cuda-sass`)**: Pure PTX parser (`.file`/`.loc` mapping, unused-label pruning, debug stripping), `ptxas -v` register/smem/cmem/spill parser flagging local-memory register spills as warnings, pure SASS parser (`cuobjdump --dump-sass --dump-lineinfo` / `nvdisasm`), `CudaPtxAdapter` (`nvcc -ptx` with `clang --cuda-device-only -S` fallback), `CudaSassAdapter` (`nvcc -cubin` + `cuobjdump`/`nvdisasm`), `.cu`/`.cuh` auto-routing, and default-deny `CUDA_POLICY` (#210–#214).
+- **MLIR Adapter & `:VicePasses` MLIR Pipeline (`mlir`)**: Pure MLIR parser with `--mlir-print-debuginfo` inline/aliased/named/callsite location tracking, `MlirAdapter` (`mlir-opt`), `.mlir` auto-routing, default-deny `MLIR_POLICY`, and `:VicePasses` / `vice passes` support for `mlir-opt --mlir-print-ir-after-all` (#215–#218).
+- **Expanded Offline ISA Reference (286 Opcodes across 7 ISAs)**: Added 55 PTX/GPU opcodes (memory spaces, `cp.async`, `ldmatrix`, `bar.sync`, `shfl.sync`, `vote.sync`, `mma.sync`, `wmma.mma`) and 54 RISC-V `rv64gc` + RVV vector opcodes to `data/opcodes.json`, with PTX/SASS predicate-guard stripping, dotted suffix fallback, compressed `c.*` RISC-V lookup, and automatic `nvptx*`/`riscv*` target routing (#219–#220).
+- **Visual Assembly Intelligence**:
+  - **CFG Jump Arrows (`:ViceToggleJumps`)**: Pure interval-coloring `src/vice_core/cfg.py` layout engine (x86-64, ARM64, PTX, RISC-V) + `cfg_layout` RPC + Unicode box-drawing gutter rendering (#222).
+  - **MCA Latency/RThroughput Heatmap (`:ViceMcaHeatmap`)**: Per-instruction uOps/Latency/RThroughput parser (`parse_llvm_mca_metrics`), `mca_heatmap` RPC, `[3c · 1.0 RT]` inline badges, and light/dark `ViceHeatCool`/`ViceHeatWarm`/`ViceHeatHot` highlights (#223).
+  - **Inlined-Function Callsites & `gD` (`:ViceShowInlined`)**: Inline `// inlined from <file>:<line>` annotations for `source_file_id > 0` and buffer-local `gD` jump to the inlined header (#224).
+- **Git Codegen Diff & Binary Symbol Inspector**:
+  - **`:ViceSnapshot git [ref]` & `vice diff --git <ref> <file>`**: Safe `shell=False` `git show <ref>:<relpath>` with strict ref validation and repository-root confinement (`git_source.py`, `git_snapshot` RPC) (#226, #239).
+  - **`:ViceInspectBin <file> [symbol]` & `vice inspect <bin> [symbol]`**: Direct `.o`/`.so`/ELF/Mach-O/PE symbol listing (`llvm-nm`/`nm`, with macOS BSD `nm -U`) and single-symbol disassembly (`llvm-objdump --disassemble-symbols=` / GNU `objdump --disassemble=`, including ARM64/RISC-V 32-bit opcode words) (#227, #239).
+- **Plugin Ecosystem & Out-of-Core ML Runtime Bridge**: Added `docs/WRITING_A_PLUGIN.md`, `vice.compilers` entry-point contract tests (`tests/unit/test_plugins.py`, 100% coverage on `plugins.py`), and a trust-gated reference plugin scaffold (`examples/vice-ml-plugin/`) for Triton, TorchInductor, and JAX StableHLO/HLO gated behind `VICE_ML_TRUST_EXEC=1` (#228–#230).
+- **Thin VS Code Extension (`editors/vscode/`)**: Zero-runtime-dependency TypeScript client talking directly to `vice serve` over binary NDJSON JSON-RPC 2.0 (no LSP): `vice://` virtual documents, debounced live compile, 16-color light/dark sync decorations, side-by-side compare with server-cached `diff` RPC, register/SSA highlighting, offline opcode hover (`explain_opcode`), `[N insns]` CodeLens, Diagnostics, `Vice: Trust Config`, and dedicated CI job (#231–#236).
+- **MCP Server v3 (`inspect_binary`)**: Added 7th MCP tool `inspect_binary` strictly confined to `--workspace-root` with validated symbol names and capped output, added `ptx`/`riscv` to `explain_opcode`, and added parametrized CUDA/MLIR MCP flag-policy security tests (#237–#238).
+
+---
+
 ## [0.4.0] - 2026-12-17 — M10 + M11 Release
 
 ### Security

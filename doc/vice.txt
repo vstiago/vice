@@ -109,6 +109,24 @@ engine asynchronously over binary NDJSON JSON-RPC 2.0.
         List all built-in and user-configured compilers with availability and
         target triple information.
 
+:ViceToggleJumps                                            *:ViceToggleJumps*
+        Toggle Unicode CFG jump-arrow lanes in assembly scratch panes
+        (x86-64, ARM64, PTX, RISC-V).
+
+:ViceMcaHeatmap                                              *:ViceMcaHeatmap*
+        Toggle per-instruction `llvm-mca` latency/RThroughput inline badges
+        (`[3c · 1.0 RT]`) and 3-tier heat highlights (`ViceHeatCool`,
+        `ViceHeatWarm`, `ViceHeatHot`).
+
+:ViceShowInlined                                            *:ViceShowInlined*
+        Toggle `// inlined from <file>:<line>` virtual-text annotations on
+        assembly lines mapped to header/inlined files (`source_file_id > 0`).
+
+:ViceInspectBin {file} [symbol]                              *:ViceInspectBin*
+        Inspect a compiled binary or object file (`.o`/`.so`/ELF/Mach-O/PE).
+        Without `{symbol}`, lists defined function symbols (press `<CR>` to
+        disassemble). With `{symbol}`, disassembles that symbol directly.
+
 :ViceTrust [path]                                                 *:ViceTrust*
         Trust a repository `.vice.toml` or `compile_commands.json` file by
         recording its canonical path and SHA-256 hash in user state storage.
@@ -142,23 +160,30 @@ Available `<Plug>` targets:
     <Plug>(ViceOpen)
     <Plug>(ViceCompare)
     <Plug>(ViceClose)
+    <Plug>(ViceFlags)
     <Plug>(ViceToggleHighlight)
     <Plug>(ViceToggleRegHighlight)
     <Plug>(ViceToggleSyntax)
     <Plug>(ViceToggleDemangle)
     <Plug>(ViceToggleMetrics)
+    <Plug>(ViceToggleJumps)
+    <Plug>(ViceMcaHeatmap)
+    <Plug>(ViceShowInlined)
     <Plug>(ViceRemarks)
     <Plug>(ViceExplain)
     <Plug>(ViceSnapshot)
     <Plug>(VicePasses)
     <Plug>(VicePreprocess)
+    <Plug>(ViceInspectBin)
     <Plug>(ViceCompilers)
+    <Plug>(ViceTrust)
     <Plug>(ViceCheckHealth)
     <Plug>(ViceContext)
 
 Buffer-local mappings inside `vice://` output panes:
     `K`          Show offline opcode explanation (`:ViceExplain`)
     `gd` / `<CR>` Jump to branch/call target label (adds to jumplist; `<C-o>` returns)
+    `gD`         Jump to inlined source header file & line for the current instruction
 
 Buffer-local mappings inside `:VicePasses` panes:
     `]p` / `[p`  Step to next / previous optimization pass
