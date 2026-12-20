@@ -6,6 +6,8 @@ on:
     paths:
       - "website/**"
       - "docs/assets/**"
+      - "doc/vice.txt"
+      - "scripts/build_vimdoc_html.py"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -34,6 +36,7 @@ jobs:
 
       - name: Assemble static site
         run: |
+          python3 scripts/build_vimdoc_html.py
           mkdir -p _site/assets
           cp -r website/. _site/
           cp docs/assets/*.gif _site/assets/

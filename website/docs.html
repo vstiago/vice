@@ -1,0 +1,831 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>vice — Vim &amp; Neovim Documentation (:help vice)</title>
+  <meta name="description" content="Online HTML reference for vice (:help vice) — commands, mappings, configuration options, Neovim Lua API, and security model.">
+  <meta name="theme-color" content="#13141c">
+  <link rel="canonical" href="https://vstiago.github.io/vice/docs.html">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+
+  <!-- Open Graph -->
+  <meta property="og:site_name" content="vice">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://vstiago.github.io/vice/docs.html">
+  <meta property="og:title" content="vice — Vim &amp; Neovim Documentation (:help vice)">
+  <meta property="og:description" content="Complete searchable reference for vice commands, mappings, options, Lua API, and security boundary.">
+  <meta property="og:image" content="https://vstiago.github.io/vice/assets/og-card.png">
+
+  <style>
+    :root {
+      --bg: #13141c;
+      --bg-elev: #1a1b26;
+      --bg-card: #1f2335;
+      --bg-code: #16161e;
+      --border: #292e42;
+      --border-hi: #3b4261;
+      --fg: #c0caf5;
+      --fg-bright: #e6ecff;
+      --fg-muted: #8b95bf;
+      --blue: #7aa2f7;
+      --cyan: #7dcfff;
+      --purple: #bb9af7;
+      --green: #9ece6a;
+      --amber: #e0af68;
+      --red: #f7768e;
+      --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      --font-mono: ui-monospace, "JetBrains Mono", "Cascadia Code", "Fira Code", Menlo, Consolas, monospace;
+      --radius: 10px;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background:
+        radial-gradient(900px 500px at 15% -10%, rgba(122, 162, 247, 0.12), transparent 60%),
+        radial-gradient(800px 450px at 85% 0%, rgba(187, 154, 247, 0.10), transparent 60%),
+        var(--bg);
+      color: var(--fg);
+      font-family: var(--font-sans);
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a { color: var(--blue); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+
+    code {
+      font-family: var(--font-mono);
+      font-size: 0.88em;
+      background: rgba(122, 162, 247, 0.1);
+      color: var(--cyan);
+      padding: 0.15em 0.4em;
+      border-radius: 5px;
+    }
+
+    /* Top Nav */
+    header.nav {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: rgba(19, 20, 28, 0.88);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
+    }
+    .nav-inner {
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 0 24px;
+      height: 60px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-family: var(--font-mono);
+      font-weight: 700;
+      font-size: 1.05rem;
+      color: var(--fg-bright);
+    }
+    .brand:hover { text-decoration: none; }
+    .brand-badge {
+      font-size: 0.72rem;
+      font-weight: 600;
+      color: var(--purple);
+      background: rgba(187, 154, 247, 0.12);
+      border: 1px solid rgba(187, 154, 247, 0.3);
+      padding: 2px 8px;
+      border-radius: 999px;
+    }
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+      font-size: 0.92rem;
+    }
+    .nav-links a { color: var(--fg-muted); }
+    .nav-links a:hover { color: var(--fg-bright); text-decoration: none; }
+
+    /* Layout */
+    .docs-shell {
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 32px 24px 72px;
+      display: grid;
+      grid-template-columns: 250px minmax(0, 1fr);
+      gap: 36px;
+      align-items: start;
+    }
+
+    /* Sidebar */
+    aside.sidebar {
+      position: sticky;
+      top: 84px;
+      background: var(--bg-elev);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px;
+    }
+    .search-box {
+      position: relative;
+      margin-bottom: 16px;
+    }
+    .search-box input {
+      width: 100%;
+      padding: 9px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg-code);
+      color: var(--fg-bright);
+      font-family: var(--font-mono);
+      font-size: 0.84rem;
+      outline: none;
+    }
+    .search-box input:focus {
+      border-color: var(--blue);
+      box-shadow: 0 0 0 2px rgba(122, 162, 247, 0.2);
+    }
+    .search-status {
+      font-size: 0.76rem;
+      color: var(--fg-muted);
+      margin-top: 6px;
+      min-height: 1.1em;
+    }
+    .toc-title {
+      font-size: 0.74rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--fg-muted);
+      margin: 0 0 10px;
+      font-weight: 700;
+    }
+    .toc-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .toc-list a {
+      display: block;
+      padding: 6px 10px;
+      border-radius: 6px;
+      color: var(--fg);
+      font-size: 0.9rem;
+    }
+    .toc-list a:hover {
+      background: var(--bg-card);
+      color: var(--fg-bright);
+      text-decoration: none;
+    }
+    .sidebar-meta {
+      margin-top: 18px;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+      font-size: 0.8rem;
+      color: var(--fg-muted);
+    }
+
+    /* Main Content */
+    .doc-hero {
+      margin-bottom: 32px;
+      padding-bottom: 20px;
+      border-bottom: 1px solid var(--border);
+    }
+    .doc-hero h1 {
+      margin: 0 0 8px;
+      font-size: clamp(1.7rem, 3vw, 2.2rem);
+      color: var(--fg-bright);
+      font-family: var(--font-mono);
+    }
+    .doc-hero p {
+      margin: 0;
+      color: var(--fg-muted);
+      font-size: 1rem;
+    }
+
+    .doc-section {
+      margin-bottom: 44px;
+      scroll-margin-top: 84px;
+    }
+    .section-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+      padding-bottom: 10px;
+      margin-bottom: 18px;
+      border-bottom: 1px solid var(--border);
+    }
+    .section-head h2 {
+      margin: 0;
+      font-size: 1.35rem;
+      color: var(--fg-bright);
+    }
+
+    .vimdoc-tag {
+      font-family: var(--font-mono);
+      font-size: 0.8rem;
+      color: var(--purple);
+      white-space: nowrap;
+    }
+    .vimdoc-link {
+      font-family: var(--font-mono);
+      font-size: 0.88em;
+      color: var(--blue);
+    }
+    .vimdoc-arg {
+      font-family: var(--font-mono);
+      color: var(--amber);
+    }
+
+    .doc-entry {
+      background: var(--bg-elev);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px 18px;
+      margin-bottom: 14px;
+      scroll-margin-top: 84px;
+      transition: border-color 0.15s ease;
+    }
+    .doc-entry:hover {
+      border-color: var(--border-hi);
+    }
+    .doc-entry.hidden {
+      display: none;
+    }
+    .entry-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 8px;
+    }
+    .entry-sig {
+      font-size: 0.96rem;
+      font-weight: 700;
+      color: var(--green);
+      background: rgba(158, 206, 106, 0.1);
+      padding: 3px 8px;
+    }
+    .opt-entry .entry-sig {
+      color: var(--cyan);
+      background: rgba(125, 207, 255, 0.1);
+    }
+    .opt-default {
+      font-size: 0.82rem;
+      color: var(--fg-muted);
+    }
+    .entry-body p {
+      margin: 0 0 8px;
+    }
+    .entry-body p:last-child {
+      margin-bottom: 0;
+    }
+
+    pre.vimdoc-code {
+      margin: 12px 0;
+      padding: 14px 16px;
+      background: var(--bg-code);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow-x: auto;
+      font-family: var(--font-mono);
+      font-size: 0.85rem;
+      line-height: 1.55;
+      color: var(--fg);
+    }
+    pre.vimdoc-code code {
+      background: none;
+      color: inherit;
+      padding: 0;
+      font-size: inherit;
+    }
+
+    footer {
+      border-top: 1px solid var(--border);
+      padding: 28px 24px;
+      text-align: center;
+      color: var(--fg-muted);
+      font-size: 0.88rem;
+    }
+
+    @media (max-width: 860px) {
+      .docs-shell {
+        grid-template-columns: 1fr;
+      }
+      aside.sidebar {
+        position: static;
+      }
+      .nav-links {
+        gap: 12px;
+        font-size: 0.84rem;
+      }
+    }
+  </style>
+</head>
+<body>
+  <header class="nav">
+    <div class="nav-inner">
+      <a class="brand" href="index.html">
+        <span>vice</span>
+        <span class="brand-badge">:help vice</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="index.html">Home</a>
+        <a href="#vice-commands">Commands</a>
+        <a href="#vice-options">Options</a>
+        <a href="#vice-lua">Lua API</a>
+        <a href="https://github.com/vstiago/vice">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <div class="docs-shell">
+    <aside class="sidebar" aria-label="Documentation Navigation">
+      <div class="search-box">
+        <input id="doc-search" type="search" placeholder="Filter commands &amp; options (/)" aria-label="Filter commands and options">
+        <div id="search-status" class="search-status"></div>
+      </div>
+      <p class="toc-title">Contents</p>
+      <ul class="toc-list">
+          <li><a href="#vice-intro">1. Introduction</a></li>
+          <li><a href="#vice-commands">2. Commands</a></li>
+          <li><a href="#vice-mappings">3. Mappings</a></li>
+          <li><a href="#vice-options">4. Configuration</a></li>
+          <li><a href="#vice-lua">5. Neovim Lua API</a></li>
+          <li><a href="#vice-security">6. Custom Compilers &amp; Security</a></li>
+      </ul>
+      <div class="sidebar-meta">
+        Generated directly from <a href="https://github.com/vstiago/vice/blob/main/doc/vice.txt"><code>doc/vice.txt</code></a>.
+        In Vim/Neovim, run <code>:help vice</code>.
+      </div>
+    </aside>
+
+    <main>
+      <div class="doc-hero">
+        <h1>*vice.txt*</h1>
+        <p>Local-first Compiler Explorer for Vim and Neovim</p>
+      </div>
+
+        <section class="doc-section" id="vice-intro">
+  <div class="section-head">
+    <h2>1. Introduction</h2>
+    <a class="vimdoc-tag" href="#vice-intro">*vice-intro*</a>
+  </div>
+  <p><code>vice</code> is a fast, local-first live Compiler Explorer for both Vim (8.2+/9+) and Neovim (0.10+) on Linux and Windows.</p>
+<p><code>vice</code> requires zero embedded <code>+python3</code> support in your editor and zero third-party Python packages: it launches the bundled Python 3.11+ <code>vice-core</code> engine asynchronously over binary NDJSON JSON-RPC 2.0.</p>
+</section>
+
+        <section class="doc-section" id="vice-commands">
+  <div class="section-head">
+    <h2>2. Commands</h2>
+    <a class="vimdoc-tag" href="#vice-commands">*vice-commands*</a>
+  </div>
+  <article class="doc-entry cmd-entry" id="viceopen" data-search=":viceopen [compiler] [flags...] :viceopen         open a synchronized scratch output pane (`vice://...`) for the         current buffer. with no compiler (or `auto`), routes automatically by         filetype/extension across c/c++ (`clang`/`gcc`/`msvc`), cuda         (`cuda-ptx`/`cuda-sass`), mlir (`mlir`), python (`python-dis`), sql         (`sqlite` vdbe), java (`java`), rust (`rustc`), go (`go`), and zig         (`zig`). you may invoke `:viceopen` multiple times on the same buffer         (e.g., `:viceopen clang -o2`, `:viceopen llvm-mca`, `:viceopen         cuda-sass`, or `:viceopen python-dis -o1`) to inspect or compare         outputs side-by-side.">
+  <div class="entry-head">
+    <code class="entry-sig">:ViceOpen [compiler] [flags...]</code>
+    <a class="vimdoc-tag" href="#viceopen">*:ViceOpen*</a>
+  </div>
+  <div class="entry-body"><p>Open a synchronized scratch output pane (<code>vice://...</code>) for the current buffer. With no compiler (or <code>auto</code>), routes automatically by filetype/extension across C/C++ (<code>clang</code>/<code>gcc</code>/<code>msvc</code>), CUDA (<code>cuda-ptx</code>/<code>cuda-sass</code>), MLIR (<code>mlir</code>), Python (<code>python-dis</code>), SQL (<code>sqlite</code> VDBE), Java (<code>java</code>), Rust (<code>rustc</code>), Go (<code>go</code>), and Zig (<code>zig</code>). You may invoke <code>:ViceOpen</code> multiple times on the same buffer (e.g., <code>:ViceOpen clang -O2</code>, <code>:ViceOpen llvm-mca</code>, <code>:ViceOpen cuda-sass</code>, or <code>:ViceOpen python-dis -O1</code>) to inspect or compare outputs side-by-side.</p></div>
+</article>
+<article class="doc-entry cmd-entry" id="vicecompare" data-search=":vicecompare [speca] vs [specb] :vicecompare         convenience command opening two synchronized mirrors side-by-side for         the current source buffer. with no arguments, defaults are filetype-         aware: `-o0` vs `-o3` (c/c++), `-o0` vs `-o1` (python), `-c opt-level=0`         vs `-c opt-level=3` (rust), `-g` vs `-g:lines` (java), `/od` vs `/o2`         (msvc).         examples:             :vicecompare             :vicecompare clang -o0 vs clang -o3             :vicecompare clang -o2 vs llvm-ir -o1             :vicecompare gcc clang">
+  <div class="entry-head">
+    <code class="entry-sig">:ViceCompare [specA] vs [specB]</code>
+    <a class="vimdoc-tag" href="#vicecompare">*:ViceCompare*</a>
+  </div>
+  <div class="entry-body"><p>Convenience command opening two synchronized mirrors side-by-side for the current source buffer. With no arguments, defaults are filetype- aware: <code>-O0</code> vs <code>-O3</code> (C/C++), <code>-O0</code> vs <code>-O1</code> (Python), <code>-C opt-level=0</code> vs <code>-C opt-level=3</code> (Rust), <code>-g</code> vs <code>-g:lines</code> (Java), <code>/Od</code> vs <code>/O2</code> (MSVC). Examples:</p>
+<pre class="vimdoc-code"><code>:ViceCompare
+:ViceCompare clang -O0 vs clang -O3
+:ViceCompare clang -O2 vs llvm-ir -O1
+:ViceCompare gcc clang</code></pre></div>
+</article>
+<article class="doc-entry cmd-entry" id="viceclose" data-search=":viceclose :viceclose         close the current `vice` assembly mirror, or close all mirrors         attached to the current source buffer and clear highlights.">
+  <div class="entry-head">
+    <code class="entry-sig">:ViceClose</code>
+    <a class="vimdoc-tag" href="#viceclose">*:ViceClose*</a>
+  </div>
+  <div class="entry-body"><p>Close the current <code>vice</code> assembly mirror, or close all mirrors attached to the current source buffer and clear highlights.</p></div>
+</article>
+<article class="doc-entry cmd-entry" id="viceflags" data-search=":viceflags [flags...] :viceflags         replace the compiler flags on the current mirror (or all mirrors of         the current source buffer) and recompile immediately.">
+  <div class="entry-head">
+    <code class="entry-sig">:ViceFlags [flags...]</code>
+    <a class="vimdoc-tag" href="#viceflags">*:ViceFlags*</a>
+  </div>
+  <div class="entry-body"><p>Replace the compiler flags on the current mirror (or all mirrors of the current source buffer) and recompile immediately.</p></div>
+</article>
+<article class="doc-entry cmd-entry" id="viceremarks" data-search=":viceremarks [pattern] :viceremarks         toggle clang optimization remarks (`-rpass`, `-rpass-missed`,         `-rpass-analysis`) on the active mirror(s) and recompile immediately.         remarks appear as `note` diagnostics right on the corresponding source         lines. pass an optional pass regex (e.g., `:viceremarks loop-vectorize`).">
+  <div class="entry-head">
+    <code class="entry-sig">:ViceRemarks [pattern]</code>
+    <a class="vimdoc-tag" href="#viceremarks">*:ViceRemarks*</a>
+  </div>
+  <div class="entry-body"><p>Toggle Clang optimization remarks (<code>-Rpass</code>, <code>-Rpass-missed</code>, <code>-Rpass-analysis</code>) on the active mirror(s) and recompile immediately. Remarks appear as <code>note</code> diagnostics right on the corresponding source lines. Pass an optional pass regex (e.g., <code>:ViceRemarks loop-vectorize</code>).</p></div>
+</article>
+<article class="doc-entry cmd-entry" id="viceexplain" data-search=":viceexplain [mnemonic] :viceexplain         display an offline instruction reference (286 opcodes across 7 isas:         x86-64, arm64, risc-v, cuda ptx, python bytecode, jvm bytecode, and         webassembly) for the opcode on the current line or the given mnemonic.         also mapped buffer-locally to `k` in `vice://` panes.">
+  <div class="entry-head">
+    <code class="entry-sig">:ViceExplain [mnemonic]</code>
+    <a class="vimdoc-tag" href="#viceexplain">*:ViceExplain*</a>
+  </div>
+  <div class="entry-body"><p>Display an offline instruction reference (286 opcodes across 7 ISAs: x86-64, ARM64, RISC-V, CUDA PTX, Python bytecode, JVM bytecode, and WebAssembly) for the opcode on the current line or the given mnemonic. Also mapped buffer-locally to <code>K</code> in <code>vice://</code> panes.</p></div>
+</article>
+<article class="doc-entry cmd-entry" id="vicesnapshot" data-search=":vicesnapshot[!] [label|clear|git [ref]] :vicesnapshot         pin the current compiled output of the active mirror(s) as a refactor         baseline. subsequent edits display the live instruction-count delta         (`[snap: -4 insns]`, `[snap: +2 insns]`, `[snap: =]`) in the pane         statusline and label-normalized `+`/`-`/`~` gutter diff cues relative         to the baseline.         pass `git [ref]` (e.g., `:vicesnapshot git`, `:vicesnapshot git main`,         `:vicesnapshot git head~1`) to compile the file as it existed at that         git revision via `git show` (without modifying your working tree) and         pin it as the baseline. run `:vicesnapshot clear` or `:vicesnapshot!`         to clear the pinned baseline.">
+  <div class="entry-head">
+    <code class="entry-sig">:ViceSnapshot[!] [label<span class="vimdoc-link">clear</span>git [ref]]</code>
+    <a class="vimdoc-tag" href="#vicesnapshot">*:ViceSnapshot*</a>
+  </div>
+  <div class="entry-body"><p>Pin the current compiled output of the active mirror(s) as a refactor baseline. Subsequent edits display the live instruction-count delta (<code>[snap: -4 insns]</code>, <code>[snap: +2 insns]</code>, <code>[snap: =]</code>) in the pane statusline and label-normalized <code>+</code>/<code>-</code>/<code>~</code> gutter diff cues relative to the baseline. Pass <code>git [ref]</code> (e.g., <code>:ViceSnapshot git</code>, <code>:ViceSnapshot git main</code>, <code>:ViceSnapshot git HEAD~1</code>) to compile the file as it existed at that git revision via <code>git show</code> (without modifying your working tree) and pin it as the baseline. Run <code>:ViceSnapshot clear</code> or <code>:ViceSnapshot!</code> to clear the pinned baseline.</p></div>
+</article>
+<article class="doc-entry cmd-entry" id="vicepasses" data-search=":vicepasses[!] [flags...] :vicepasses         run clang with `-s -emit-llvm -mllvm -print-after-all` (defaulting to         `-o2` if no `-o*` flag is passed) — or `mlir-opt --mlir-print-ir-after-all`         on `.mlir` buffers — and open two synchronized scratch panes:         `vice://passes/list` (pass names and `+a/-r/~m` ir deltas) and         `vice://passes/ir` (llvm/mlir ir with per-pass semantic diff cues and         ssa cursor highlighting). add `!` to include no-op passes that left         the ir unchanged. use `j`/`k`/`&lt;cr&gt;`, `]p`/`[p` to step passes, and         `q` to close the explorer.">
+  <div class="entry-head">
+    <code class="entry-sig">:VicePasses[!] [flags...]</code>
+    <a class="vimdoc-tag" href="#vicepasses">*:VicePasses*</a>
+  </div>
+  <div class="entry-body"><p>Run Clang with <code>-S -emit-llvm -mllvm -print-after-all</code> (defaulting to <code>-O2</code> if no <code>-O*</code> flag is passed) — or <code>mlir-opt --mlir-print-ir-after-all</code> on <code>.mlir</code> buffers — and open two synchronized scratch panes: <code>vice://passes/list</code> (pass names and <code>+A/-R/~M</code> IR deltas) and <code>vice://passes/ir</code> (LLVM/MLIR IR with per-pass semantic diff cues and SSA cursor highlighting). Add <code>!</code> to include no-op passes that left the IR unchanged. Use <code>j</code>/<code>k</code>/<code>&lt;CR&gt;</code>, <code>]p</code>/<code>[p</code> to step passes, and <code>q</code> to close the explorer.</p></div>
+</article>
+<article class="doc-entry cmd-entry" id="vicepreprocess" data-search=":vicepreprocess [flags...] :vicepreprocess         expand c/c++ macros and `#include`s via `clang -e` (or `gcc -e`) in a         live synchronized pane, collapsing system headers and mapping expanded         lines back to your primary buffer.">
+  <div class="entry-head">
+    <code class="entry-sig">:VicePreprocess [flags...]</code>
+    <a class="vimdoc-tag" href="#vicepreprocess">*:VicePreprocess*</a>
+  </div>
+  <div class="entry-body"><p>Expand C/C++ macros and <code>#include</code>s via <code>clang -E</code> (or <code>gcc -E</code>) in a live synchronized pane, collapsing system headers and mapping expanded lines back to your primary buffer.</p></div>
+</article>
+<article class="doc-entry cmd-entry" id="vicetogglehighlight" data-search=":vicetogglehighlight :vicetogglehighlight         toggle source-to-assembly line highlighting for the current session.">
+  <div class="entry-head">
+    <code class="entry-sig">:ViceToggleHighlight</code>
+    <a class="vimdoc-tag" href="#vicetogglehighlight">*:ViceToggleHighlight*</a>
+  </div>
+  <div class="entry-body"><p>Toggle source-to-assembly line highlighting for the current session.</p></div>
+</article>
+<article class="doc-entry cmd-entry" id="vicetogglereghighlight" data-search=":vicetogglereghighlight :vicetogglereghighlight         toggle register-family (x86-64 `rax`/`eax`/`ax`/`al`/`ah`, `r8`..`r15`,         `xmm`/`ymm`/`zmm`; arm64 `xn`/`wn`, `vn`/`qn`/`dn`/`sn`) and llvm ir         ssa (`%val`) def-use highlighting under the cursor inside `vice://`         panes.">
+  <div class="entry-head">
+    <code class="entry-sig">:ViceToggleRegHighlight</code>
+    <a class="vimdoc-tag" href="#vicetogglereghighlight">*:ViceToggleRegHighlight*</a>
+  </div>
+  <div class="entry-body"><p>Toggle register-family (x86-64 <code>rax</code>/<code>eax</code>/<code>ax</code>/<code>al</code>/<code>ah</code>, <code>r8</code>..<code>r15</code>, <code>xmm</code>/<code>ymm</code>/<code>zmm</code>; ARM64 <code>xN</code>/<code>wN</code>, <code>vN</code>/<code>qN</code>/<code>dN</code>/<code>sN</code>) and LLVM IR SSA (<code>%val</code>) def-use highlighting under the cursor inside <code>vice://</code> panes.</p></div>
+</article>
+<article class="doc-entry cmd-entry" id="vicetogglesyntax" data-search=":vicetogglesyntax :vicetogglesyntax         flip the active mirror (or all mirrors) between `intel` and `att`         assembly syntax and recompile immediately.">
+  <div class="entry-head">
+    <code class="entry-sig">:ViceToggleSyntax</code>
+    <a class="vimdoc-tag" href="#vicetogglesyntax">*:ViceToggleSyntax*</a>
+  </div>
+  <div class="entry-body"><p>Flip the active mirror (or all mirrors) between <code>intel</code> and <code>att</code> assembly syntax and recompile immediately.</p></div>
+</article>
+<article class="doc-entry cmd-entry" id="vicetoggledemangle" data-search=":vicetoggledemangle :vicetoggledemangle         toggle symbol demangling on the active mirror(s) and recompile.">
+  <div class="entry-head">
+    <code class="entry-sig">:ViceToggleDemangle</code>
+    <a class="vimdoc-tag" href="#vicetoggledemangle">*:ViceToggleDemangle*</a>
+  </div>
+  <div class="entry-body"><p>Toggle symbol demangling on the active mirror(s) and recompile.</p></div>
+</article>
+<article class="doc-entry cmd-entry" id="vicetogglemetrics" data-search=":vicetogglemetrics :vicetogglemetrics         toggle inline per-source-line instruction counts (`[n insns]`) using         neovim extmarks or vim virtual-text properties.">
+  <div class="entry-head">
+    <code class="entry-sig">:ViceToggleMetrics</code>
+    <a class="vimdoc-tag" href="#vicetogglemetrics">*:ViceToggleMetrics*</a>
+  </div>
+  <div class="entry-body"><p>Toggle inline per-source-line instruction counts (<code>[N insns]</code>) using Neovim extmarks or Vim virtual-text properties.</p></div>
+</article>
+<article class="doc-entry cmd-entry" id="vicecompilers" data-search=":vicecompilers :vicecompilers         list all built-in and user-configured compilers with availability and         target triple information.">
+  <div class="entry-head">
+    <code class="entry-sig">:ViceCompilers</code>
+    <a class="vimdoc-tag" href="#vicecompilers">*:ViceCompilers*</a>
+  </div>
+  <div class="entry-body"><p>List all built-in and user-configured compilers with availability and target triple information.</p></div>
+</article>
+<article class="doc-entry cmd-entry" id="vicetogglejumps" data-search=":vicetogglejumps :vicetogglejumps         toggle unicode cfg jump-arrow lanes in assembly scratch panes         (x86-64, arm64, ptx, risc-v).">
+  <div class="entry-head">
+    <code class="entry-sig">:ViceToggleJumps</code>
+    <a class="vimdoc-tag" href="#vicetogglejumps">*:ViceToggleJumps*</a>
+  </div>
+  <div class="entry-body"><p>Toggle Unicode CFG jump-arrow lanes in assembly scratch panes (x86-64, ARM64, PTX, RISC-V).</p></div>
+</article>
+<article class="doc-entry cmd-entry" id="vicemcaheatmap" data-search=":vicemcaheatmap :vicemcaheatmap         toggle per-instruction `llvm-mca` latency/rthroughput inline badges         (`[3c · 1.0 rt]`) and 3-tier heat highlights (`viceheatcool`,         `viceheatwarm`, `viceheathot`).">
+  <div class="entry-head">
+    <code class="entry-sig">:ViceMcaHeatmap</code>
+    <a class="vimdoc-tag" href="#vicemcaheatmap">*:ViceMcaHeatmap*</a>
+  </div>
+  <div class="entry-body"><p>Toggle per-instruction <code>llvm-mca</code> latency/RThroughput inline badges (<code>[3c · 1.0 RT]</code>) and 3-tier heat highlights (<code>ViceHeatCool</code>, <code>ViceHeatWarm</code>, <code>ViceHeatHot</code>).</p></div>
+</article>
+<article class="doc-entry cmd-entry" id="viceshowinlined" data-search=":viceshowinlined :viceshowinlined         toggle `// inlined from &lt;file&gt;:&lt;line&gt;` virtual-text annotations on         assembly lines mapped to header/inlined files (`source_file_id &gt; 0`).">
+  <div class="entry-head">
+    <code class="entry-sig">:ViceShowInlined</code>
+    <a class="vimdoc-tag" href="#viceshowinlined">*:ViceShowInlined*</a>
+  </div>
+  <div class="entry-body"><p>Toggle <code>// inlined from &lt;file&gt;:&lt;line&gt;</code> virtual-text annotations on assembly lines mapped to header/inlined files (<code>source_file_id &gt; 0</code>).</p></div>
+</article>
+<article class="doc-entry cmd-entry" id="viceinspectbin" data-search=":viceinspectbin {file} [symbol] :viceinspectbin         inspect a compiled binary or object file (`.o`/`.so`/elf/mach-o/pe).         without `{symbol}`, lists defined function symbols (press `&lt;cr&gt;` to         disassemble). with `{symbol}`, disassembles that symbol directly.">
+  <div class="entry-head">
+    <code class="entry-sig">:ViceInspectBin <span class="vimdoc-arg">{file}</span> [symbol]</code>
+    <a class="vimdoc-tag" href="#viceinspectbin">*:ViceInspectBin*</a>
+  </div>
+  <div class="entry-body"><p>Inspect a compiled binary or object file (<code>.o</code>/<code>.so</code>/ELF/Mach-O/PE). Without <code>{symbol}</code>, lists defined function symbols (press <code>&lt;CR&gt;</code> to disassemble). With <code>{symbol}</code>, disassembles that symbol directly.</p></div>
+</article>
+<article class="doc-entry cmd-entry" id="vicetrust" data-search=":vicetrust [path] :vicetrust         trust a repository `.vice.toml` or `compile_commands.json` file by         recording its canonical path and sha-256 hash in user state storage.         if the file later changes on disk, trust is automatically revoked.">
+  <div class="entry-head">
+    <code class="entry-sig">:ViceTrust [path]</code>
+    <a class="vimdoc-tag" href="#vicetrust">*:ViceTrust*</a>
+  </div>
+  <div class="entry-body"><p>Trust a repository <code>.vice.toml</code> or <code>compile_commands.json</code> file by recording its canonical path and SHA-256 hash in user state storage. If the file later changes on disk, trust is automatically revoked.</p></div>
+</article>
+<article class="doc-entry cmd-entry" id="vicecheckhealth" data-search=":vicecheckhealth :vicecheckhealth         run a diagnostic check of the python 3.11+ engine, detected compilers,         and demanglers. neovim users may also run `:checkhealth vice`.">
+  <div class="entry-head">
+    <code class="entry-sig">:ViceCheckHealth</code>
+    <a class="vimdoc-tag" href="#vicecheckhealth">*:ViceCheckHealth*</a>
+  </div>
+  <div class="entry-body"><p>Run a diagnostic check of the Python 3.11+ engine, detected compilers, and demanglers. Neovim users may also run <code>:checkhealth vice</code>.</p></div>
+</article>
+<article class="doc-entry cmd-entry" id="vicecontext" data-search=":[range]vicecontext[!] [markdown|json] :vicecontext         export the selected source lines (or whole buffer if no range is         given), their exact mapped assembly/ir lines from all open mirrors,         compiler flags/target, and diagnostics into the clipboard (`+`) and         unnamed register (`&quot;`). add `!` to also open the bundle in a scratch         `vice://context` buffer. supports `markdown` (default) and `json`.">
+  <div class="entry-head">
+    <code class="entry-sig">:[range]ViceContext[!] [markdown|json]</code>
+    <a class="vimdoc-tag" href="#vicecontext">*:ViceContext*</a>
+  </div>
+  <div class="entry-body"><p>Export the selected source lines (or whole buffer if no range is given), their exact mapped assembly/IR lines from all open mirrors, compiler flags/target, and diagnostics into the clipboard (<code>+</code>) and unnamed register (<code>&quot;</code>). Add <code>!</code> to also open the bundle in a scratch <code>vice://context</code> buffer. Supports <code>markdown</code> (default) and <code>json</code>.</p></div>
+</article>
+</section>
+
+        <section class="doc-section" id="vice-mappings">
+  <div class="section-head">
+    <h2>3. Mappings</h2>
+    <a class="vimdoc-tag" href="#vice-mappings">*vice-mappings*</a>
+  </div>
+  <p><code>vice</code> does not install hardcoded leader mappings. Map the <code>&lt;Plug&gt;</code> targets in your <code>vimrc</code> or <code>init.lua</code>:</p>
+<pre class="vimdoc-code"><code>nmap &lt;leader&gt;vo &lt;Plug&gt;(ViceOpen)
+nmap &lt;leader&gt;vc &lt;Plug&gt;(ViceClose)
+nmap &lt;leader&gt;vh &lt;Plug&gt;(ViceToggleHighlight)
+nmap &lt;leader&gt;vl &lt;Plug&gt;(ViceCompilers)
+nmap &lt;leader&gt;vx &lt;Plug&gt;(ViceContext)
+xmap &lt;leader&gt;vx &lt;Plug&gt;(ViceContext)</code></pre>
+<p>Available <code>&lt;Plug&gt;</code> targets:</p>
+<pre class="vimdoc-code"><code>&lt;Plug&gt;(ViceOpen)
+&lt;Plug&gt;(ViceCompare)
+&lt;Plug&gt;(ViceClose)
+&lt;Plug&gt;(ViceFlags)
+&lt;Plug&gt;(ViceToggleHighlight)
+&lt;Plug&gt;(ViceToggleRegHighlight)
+&lt;Plug&gt;(ViceToggleSyntax)
+&lt;Plug&gt;(ViceToggleDemangle)
+&lt;Plug&gt;(ViceToggleMetrics)
+&lt;Plug&gt;(ViceToggleJumps)
+&lt;Plug&gt;(ViceMcaHeatmap)
+&lt;Plug&gt;(ViceShowInlined)
+&lt;Plug&gt;(ViceRemarks)
+&lt;Plug&gt;(ViceExplain)
+&lt;Plug&gt;(ViceSnapshot)
+&lt;Plug&gt;(VicePasses)
+&lt;Plug&gt;(VicePreprocess)
+&lt;Plug&gt;(ViceInspectBin)
+&lt;Plug&gt;(ViceCompilers)
+&lt;Plug&gt;(ViceTrust)
+&lt;Plug&gt;(ViceCheckHealth)
+&lt;Plug&gt;(ViceContext)</code></pre>
+<p>Buffer-local mappings inside <code>vice://</code> output panes:</p>
+<pre class="vimdoc-code"><code>`K`          Show offline opcode explanation (`:ViceExplain`)
+`gd` / `&lt;CR&gt;` Jump to branch/call target label (adds to jumplist; `&lt;C-o&gt;` returns)
+`gD`         Jump to inlined source header file &amp; line for the current instruction</code></pre>
+<p>Buffer-local mappings inside <code>:VicePasses</code> panes:</p>
+<pre class="vimdoc-code"><code>`]p` / `[p`  Step to next / previous optimization pass
+`&lt;CR&gt;`       Focus the LLVM IR pane for the selected pass (in pass list)
+`q`          Close the `:VicePasses` explorer and return to source</code></pre>
+</section>
+
+        <section class="doc-section" id="vice-options">
+  <div class="section-head">
+    <h2>4. Configuration</h2>
+    <a class="vimdoc-tag" href="#vice-options">*vice-options*</a>
+  </div>
+  <p>Vim users set global variables; Neovim users may call <code>require(&#x27;vice&#x27;).setup({ ... })</code>:</p>
+<article class="doc-entry opt-entry" id="g-vice_default_compiler" data-search="g:vice_default_compiler &#x27;auto&#x27;         default compiler id when `:viceopen` is called without a compiler.">
+  <div class="entry-head">
+    <code class="entry-sig">g:vice_default_compiler</code>
+    <span class="opt-default">default: <code>&#x27;auto&#x27;</code></span>
+  </div>
+  <div class="entry-body"><p>Default compiler ID when <code>:ViceOpen</code> is called without a compiler.</p></div>
+</article>
+<article class="doc-entry opt-entry" id="g-vice_syntax" data-search="g:vice_syntax &#x27;intel&#x27;         assembly syntax flavor (`&#x27;intel&#x27;`, `&#x27;att&#x27;`, `&#x27;auto&#x27;`). intel syntax is         automatically gated to x86/x86-64 targets only.">
+  <div class="entry-head">
+    <code class="entry-sig">g:vice_syntax</code>
+    <span class="opt-default">default: <code>&#x27;intel&#x27;</code></span>
+  </div>
+  <div class="entry-body"><p>Assembly syntax flavor (<code>&#x27;intel&#x27;</code>, <code>&#x27;att&#x27;</code>, <code>&#x27;auto&#x27;</code>). Intel syntax is automatically gated to x86/x86-64 targets only.</p></div>
+</article>
+<article class="doc-entry opt-entry" id="g-vice_demangle" data-search="g:vice_demangle 1         enable batched cross-platform symbol demangling.">
+  <div class="entry-head">
+    <code class="entry-sig">g:vice_demangle</code>
+    <span class="opt-default">default: <code>1</code></span>
+  </div>
+  <div class="entry-body"><p>Enable batched cross-platform symbol demangling.</p></div>
+</article>
+<article class="doc-entry opt-entry" id="g-vice_debounce_ms" data-search="g:vice_debounce_ms 400         debounce delay (milliseconds) before live recompilation after edits.">
+  <div class="entry-head">
+    <code class="entry-sig">g:vice_debounce_ms</code>
+    <span class="opt-default">default: <code>400</code></span>
+  </div>
+  <div class="entry-body"><p>Debounce delay (milliseconds) before live recompilation after edits.</p></div>
+</article>
+<article class="doc-entry opt-entry" id="g-vice_timeout_ms" data-search="g:vice_timeout_ms 10000         per-compile timeout in milliseconds. the editor also enforces a         client-side deadline of `g:vice_timeout_ms + 2000` ms per request; a         request that misses it fails with error `-32002`, and the worker is         restarted after 3 consecutive timeouts.">
+  <div class="entry-head">
+    <code class="entry-sig">g:vice_timeout_ms</code>
+    <span class="opt-default">default: <code>10000</code></span>
+  </div>
+  <div class="entry-body"><p>Per-compile timeout in milliseconds. The editor also enforces a client-side deadline of <code>g:vice_timeout_ms + 2000</code> ms per request; a request that misses it fails with error <code>-32002</code>, and the worker is restarted after 3 consecutive timeouts.</p></div>
+</article>
+<article class="doc-entry opt-entry" id="g-vice_rpc_timeout_ms" data-search="g:vice_rpc_timeout_ms 0         override the client-side per-request deadline (milliseconds). `0`         derives it from `g:vice_timeout_ms` as described above.">
+  <div class="entry-head">
+    <code class="entry-sig">g:vice_rpc_timeout_ms</code>
+    <span class="opt-default">default: <code>0</code></span>
+  </div>
+  <div class="entry-body"><p>Override the client-side per-request deadline (milliseconds). <code>0</code> derives it from <code>g:vice_timeout_ms</code> as described above.</p></div>
+</article>
+<article class="doc-entry opt-entry" id="g-vice_bootstrap_retry_s" data-search="g:vice_bootstrap_retry_s 30         after engine discovery fails (e.g. a broken `g:vice_python_cmd`), vice         waits this many seconds before probing again and reports the error         once per window. changing `g:vice_python_cmd` retries immediately.">
+  <div class="entry-head">
+    <code class="entry-sig">g:vice_bootstrap_retry_s</code>
+    <span class="opt-default">default: <code>30</code></span>
+  </div>
+  <div class="entry-body"><p>After engine discovery fails (e.g. a broken <code>g:vice_python_cmd</code>), vice waits this many seconds before probing again and reports the error once per window. Changing <code>g:vice_python_cmd</code> retries immediately.</p></div>
+</article>
+<article class="doc-entry opt-entry" id="g-vice_highlights_enabled" data-search="g:vice_highlights_enabled 1         enable color-coded source-to-assembly line highlighting by default.">
+  <div class="entry-head">
+    <code class="entry-sig">g:vice_highlights_enabled</code>
+    <span class="opt-default">default: <code>1</code></span>
+  </div>
+  <div class="entry-body"><p>Enable color-coded source-to-assembly line highlighting by default.</p></div>
+</article>
+<article class="doc-entry opt-entry" id="g-vice_diff_cues" data-search="g:vice_diff_cues 1         enable label-normalized semantic diff gutter signs (`+`, `-`, `~`)         when two synchronized mirrors are open (e.g., via `:vicecompare`).">
+  <div class="entry-head">
+    <code class="entry-sig">g:vice_diff_cues</code>
+    <span class="opt-default">default: <code>1</code></span>
+  </div>
+  <div class="entry-body"><p>Enable label-normalized semantic diff gutter signs (<code>+</code>, <code>-</code>, <code>~</code>) when two synchronized mirrors are open (e.g., via <code>:ViceCompare</code>).</p></div>
+</article>
+<article class="doc-entry opt-entry" id="g-vice_folding" data-search="g:vice_folding 1         enable label-based function/section folding in `vice://` panes         (starts unfolded with `foldlevel=99`; toggle with `za`/`zm`/`zr`).">
+  <div class="entry-head">
+    <code class="entry-sig">g:vice_folding</code>
+    <span class="opt-default">default: <code>1</code></span>
+  </div>
+  <div class="entry-body"><p>Enable label-based function/section folding in <code>vice://</code> panes (starts unfolded with <code>foldlevel=99</code>; toggle with <code>za</code>/<code>zM</code>/<code>zR</code>).</p></div>
+</article>
+<article class="doc-entry opt-entry" id="g-vice_show_metrics" data-search="g:vice_show_metrics 0         show inline per-source-line instruction counts (`[n insns]`) by default.">
+  <div class="entry-head">
+    <code class="entry-sig">g:vice_show_metrics</code>
+    <span class="opt-default">default: <code>0</code></span>
+  </div>
+  <div class="entry-body"><p>Show inline per-source-line instruction counts (<code>[N insns]</code>) by default.</p></div>
+</article>
+<article class="doc-entry opt-entry" id="g-vice_show_jumps" data-search="g:vice_show_jumps 0         show unicode cfg jump-arrow lanes in `vice://` assembly panes by         default (toggle with `:vicetogglejumps`).">
+  <div class="entry-head">
+    <code class="entry-sig">g:vice_show_jumps</code>
+    <span class="opt-default">default: <code>0</code></span>
+  </div>
+  <div class="entry-body"><p>Show Unicode CFG jump-arrow lanes in <code>vice://</code> assembly panes by default (toggle with <code>:ViceToggleJumps</code>).</p></div>
+</article>
+<article class="doc-entry opt-entry" id="g-vice_show_heatmap" data-search="g:vice_show_heatmap 0         show `llvm-mca` per-instruction latency/rthroughput heatmap badges and         3-tier heat highlights by default (toggle with `:vicemcaheatmap`).">
+  <div class="entry-head">
+    <code class="entry-sig">g:vice_show_heatmap</code>
+    <span class="opt-default">default: <code>0</code></span>
+  </div>
+  <div class="entry-body"><p>Show <code>llvm-mca</code> per-instruction latency/RThroughput heatmap badges and 3-tier heat highlights by default (toggle with <code>:ViceMcaHeatmap</code>).</p></div>
+</article>
+<article class="doc-entry opt-entry" id="g-vice_show_inlined" data-search="g:vice_show_inlined 0         show `// inlined from &lt;file&gt;:&lt;line&gt;` virtual-text annotations on         assembly lines mapped to header/inlined files by default (toggle with         `:viceshowinlined`).">
+  <div class="entry-head">
+    <code class="entry-sig">g:vice_show_inlined</code>
+    <span class="opt-default">default: <code>0</code></span>
+  </div>
+  <div class="entry-body"><p>Show <code>// inlined from &lt;file&gt;:&lt;line&gt;</code> virtual-text annotations on assembly lines mapped to header/inlined files by default (toggle with <code>:ViceShowInlined</code>).</p></div>
+</article>
+<article class="doc-entry opt-entry" id="g-vice_reg_highlight" data-search="g:vice_reg_highlight 1         highlight matching register-family aliases and llvm ssa values under         the cursor within the enclosing function in `vice://` panes.">
+  <div class="entry-head">
+    <code class="entry-sig">g:vice_reg_highlight</code>
+    <span class="opt-default">default: <code>1</code></span>
+  </div>
+  <div class="entry-body"><p>Highlight matching register-family aliases and LLVM SSA values under the cursor within the enclosing function in <code>vice://</code> panes.</p></div>
+</article>
+<article class="doc-entry opt-entry" id="g-vice_sync_cursor" data-search="g:vice_sync_cursor 1         enable bidirectional cursor synchronization between source and mirrors.">
+  <div class="entry-head">
+    <code class="entry-sig">g:vice_sync_cursor</code>
+    <span class="opt-default">default: <code>1</code></span>
+  </div>
+  <div class="entry-body"><p>Enable bidirectional cursor synchronization between source and mirrors.</p></div>
+</article>
+<article class="doc-entry opt-entry" id="g-vice_python_cmd" data-search="g:vice_python_cmd &#x27;&#x27;         optional explicit python 3.11+ executable path or argv list.">
+  <div class="entry-head">
+    <code class="entry-sig">g:vice_python_cmd</code>
+    <span class="opt-default">default: <code>&#x27;&#x27;</code></span>
+  </div>
+  <div class="entry-body"><p>Optional explicit Python 3.11+ executable path or argv list.</p></div>
+</article>
+<article class="doc-entry opt-entry" id="g-vice_prefer_bundled_core" data-search="g:vice_prefer_bundled_core 1         when `1`, engine discovery prefers the repository&#x27;s bundled         `src/vice_core` over a globally installed `vice` binary. resolution         order: `g:vice_python_cmd` -&gt; bundled `src/vice_core` with python         3.11+ -&gt; installed `vice` cli on `path`.">
+  <div class="entry-head">
+    <code class="entry-sig">g:vice_prefer_bundled_core</code>
+    <span class="opt-default">default: <code>1</code></span>
+  </div>
+  <div class="entry-body"><p>When <code>1</code>, engine discovery prefers the repository&#x27;s bundled <code>src/vice_core</code> over a globally installed <code>vice</code> binary. Resolution order: <code>g:vice_python_cmd</code> -&gt; bundled <code>src/vice_core</code> with Python 3.11+ -&gt; installed <code>vice</code> CLI on <code>PATH</code>.</p></div>
+</article>
+<article class="doc-entry opt-entry" id="g-vice_diagnostics_loclist" data-search="g:vice_diagnostics_loclist 1         classic vim only: populate the window location list with compiler         diagnostics (title `&#x27;vice diagnostics&#x27;`; foreign location lists such         as ale or `:lgrep` are preserved when clearing). set to `0` to disable         location-list updates. neovim always publishes diagnostics via         `vim.diagnostic` instead.">
+  <div class="entry-head">
+    <code class="entry-sig">g:vice_diagnostics_loclist</code>
+    <span class="opt-default">default: <code>1</code></span>
+  </div>
+  <div class="entry-body"><p>Classic Vim only: populate the window location list with compiler diagnostics (title <code>&#x27;vice diagnostics&#x27;</code>; foreign location lists such as ALE or <code>:lgrep</code> are preserved when clearing). Set to <code>0</code> to disable location-list updates. Neovim always publishes diagnostics via <code>vim.diagnostic</code> instead.</p></div>
+</article>
+</section>
+
+        <section class="doc-section" id="vice-lua">
+  <div class="section-head">
+    <h2>5. Neovim Lua API</h2>
+    <a class="vimdoc-tag" href="#vice-lua">*vice-lua*</a>
+  </div>
+  <p>Neovim users can configure and invoke <code>vice</code> from Lua:</p>
+<pre class="vimdoc-code"><code>require(&quot;vice&quot;).setup({
+  default_compiler = &quot;auto&quot;,
+  syntax = &quot;intel&quot;,          -- &quot;intel&quot;, &quot;att&quot;, or &quot;auto&quot;
+  demangle = true,
+  debounce_ms = 400,
+  timeout_ms = 10000,
+  highlights_enabled = true,
+  diff_cues = true,
+  folding = true,
+  show_metrics = false,
+  reg_highlight = true,
+  sync_cursor = true,
+  python_cmd = &quot;&quot;,
+  prefer_bundled_core = true,
+  diagnostics_loclist = true,
+  keymaps = {
+    open = &quot;&lt;leader&gt;vo&quot;,
+    compare = &quot;&lt;leader&gt;vc&quot;,
+    close = &quot;&lt;leader&gt;vq&quot;,
+    flags = &quot;&lt;leader&gt;vf&quot;,
+    toggle_jumps = &quot;&lt;leader&gt;vj&quot;,
+    mca_heatmap = &quot;&lt;leader&gt;vm&quot;,
+    toggle_inlined = &quot;&lt;leader&gt;vi&quot;,
+    inspect_bin = &quot;&lt;leader&gt;vb&quot;,
+    trust = &quot;&lt;leader&gt;vt&quot;,
+    explain = &quot;&lt;leader&gt;ve&quot;,
+    snapshot = &quot;&lt;leader&gt;vs&quot;,
+    passes = &quot;&lt;leader&gt;vp&quot;,
+    preprocess = &quot;&lt;leader&gt;vE&quot;,
+    context = &quot;&lt;leader&gt;vx&quot;,
+  },
+})</code></pre>
+<p>Unknown option or keymap keys emit a warning via <code>vim.notify</code>. Available Lua functions: <code>open()</code>, <code>compare()</code>, <code>close()</code>, <code>set_flags()</code>, <code>toggle_highlights()</code>, <code>toggle_syntax()</code>, <code>toggle_demangle()</code>, <code>toggle_metrics()</code>, <code>toggle_jumps()</code>, <code>mca_heatmap()</code>, <code>toggle_inlined()</code>, <code>toggle_reg_highlight()</code>, <code>toggle_remarks()</code>, <code>explain()</code>, <code>snapshot()</code>, <code>passes()</code>, <code>preprocess()</code>, <code>inspect_bin()</code>, <code>trust()</code>, <code>list_compilers()</code>, <code>check_health()</code>, and <code>context()</code>.</p>
+</section>
+
+        <section class="doc-section" id="vice-security">
+  <div class="section-head">
+    <h2>6. Custom Compilers &amp; Security</h2>
+    <a class="vimdoc-tag" href="#vice-security">*vice-security*</a>
+  </div>
+  <p>Custom compiler executables and command templates are loaded ONLY from your user-owned configuration file:</p>
+<pre class="vimdoc-code"><code>Linux/macOS:  ~/.config/vice/compilers.toml
+Windows:      %APPDATA%\vice\compilers.toml</code></pre>
+<p>Project <code>.vice.toml</code> files can NEVER define custom compiler executables, and both <code>.vice.toml</code> flags and <code>compile_commands.json</code> require explicit approval via <code>:ViceTrust</code>.</p>
+</section>
+    </main>
+  </div>
+
+  <footer>
+    <a href="index.html">vice</a> &middot; MIT License &middot;
+    <a href="https://github.com/vstiago/vice">github.com/vstiago/vice</a>
+  </footer>
+
+  <script>
+    (function () {
+      var input = document.getElementById("doc-search");
+      var status = document.getElementById("search-status");
+      var entries = Array.prototype.slice.call(document.querySelectorAll(".doc-entry"));
+      if (!input || !entries.length) return;
+
+      function applyFilter() {
+        var q = input.value.trim().toLowerCase();
+        var shown = 0;
+        entries.forEach(function (el) {
+          var hay = el.getAttribute("data-search") || "";
+          var match = !q || hay.indexOf(q) !== -1;
+          el.classList.toggle("hidden", !match);
+          if (match) shown += 1;
+        });
+        status.textContent = q ? (shown + " of " + entries.length + " entries") : "";
+      }
+
+      input.addEventListener("input", applyFilter);
+      document.addEventListener("keydown", function (e) {
+        if (e.key === "/" && document.activeElement !== input && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          e.preventDefault();
+          input.focus();
+        } else if (e.key === "Escape" && document.activeElement === input) {
+          input.value = "";
+          applyFilter();
+          input.blur();
+        }
+      });
+    })();
+  </script>
+</body>
+</html>
