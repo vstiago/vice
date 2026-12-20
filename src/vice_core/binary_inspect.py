@@ -177,6 +177,7 @@ def list_binary_symbols(
     try:
         proc = subprocess.run(  # noqa: S603
             argv,
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -263,6 +264,7 @@ def disassemble_binary_symbol(
     try:
         proc = subprocess.run(  # noqa: S603
             argv,
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             encoding="utf-8",
