@@ -40,29 +40,36 @@ src/vice_core/
 ├── compile_db.py        # Multi-build-dir compile_commands.json loader, Windows splitter & @rsp guard
 ├── demangle.py          # Batched thread-safe demangler (Windows dbghelp.dll + llvm-cxxfilt/c++filt)
 ├── diff.py              # Label-normalized semantic assembly diff (difflib)
+├── cfg.py               # Control-flow graph jump-arrow layout (x86-64, ARM64, PTX, RISC-V)
 ├── codegen_diff.py      # CI codegen metrics, MCA delta, Markdown/text reports & regression guard
-├── opt_pipeline.py      # Clang -mllvm -print-after-all runner
-├── opcodes.py           # Lazy loader for packaged 177-opcode reference (data/opcodes.json)
-├── data/opcodes.json    # Packaged offline ISA reference (x86-64, ARM64, Python, JVM, WASM)
+├── git_source.py        # Read-only `git show` baseline fetcher for `:ViceSnapshot git` & `vice diff --git`
+├── binary_inspect.py    # Compiled binary symbol listing & disassembly (`:ViceInspectBin`, `vice inspect`)
+├── flag_policy.py       # Declarative per-adapter MCP/CLI flag allowlist policies (incl. CUDA & MLIR)
+├── opt_pipeline.py      # Clang `-mllvm -print-after-all` & `mlir-opt --mlir-print-ir-after-all` runner
+├── opcodes.py           # Lazy loader for packaged 286-opcode reference (data/opcodes.json)
+├── data/opcodes.json    # Packaged offline ISA reference (x86-64, ARM64, RISC-V, PTX, Python, JVM, WASM)
 ├── plugins.py           # vice.compilers entry-point discovery with error isolation
 ├── rpc.py               # Persistent async NDJSON JSON-RPC 2.0 stdio server (`vice serve`)
-├── mcp_server.py        # Zero-dep MCP v2 stdio server (`vice mcp`, 6 tools)
-├── cli.py               # Standalone CLI (`compile`, `diff`, `passes`, `explain`, `list-compilers`, `trust`, `serve`, `mcp`)
-├── adapters/            # 15 registered adapter IDs from 14 modules + `custom` (c_cpp, llvm_ir, llvm_mca, wasm, objdump, preprocess, rust, msvc, go, zig, python_dis, python_ast, java, sqlite_vdbe, custom)
-└── parsers/             # Pure parsers (gas, llvm_ir, llvm_mca, wasm, objdump, masm, plan9, python_dis, python_ast, javap, sqlite_vdbe, opt_pipeline, diagnostics)
+├── mcp_server.py        # Zero-dep MCP v3 stdio server (`vice mcp`, 7 tools)
+├── cli.py               # Standalone CLI (`compile`, `diff`, `passes`, `inspect`, `explain`, `list-compilers`, `trust`, `serve`, `mcp`)
+├── adapters/            # 18 registered adapter IDs from 16 modules + `custom` (c_cpp, cuda, mlir, llvm_ir, llvm_mca, wasm, objdump, preprocess, rust, msvc, go, zig, python_dis, python_ast, java, sqlite_vdbe, custom)
+└── parsers/             # Pure parsers (gas, ptx, sass, mlir, llvm_ir, llvm_mca, wasm, objdump, masm, plan9, python_dis, python_ast, javap, sqlite_vdbe, opt_pipeline, diagnostics)
 
 plugin/vice.vim          # Commands (:Vice*), <Plug> mappings, global options, highlight autocmds
 autoload/vice/
 ├── bootstrap.vim        # Zero-install Python 3.11+ engine discovery & health checks
 ├── rpc.vim              # Async NDJSON client (Neovim jobstart + Vim job_start) & crash backoff
-├── core.vim             # Multi-pane session manager, debounce, :ViceCompare, :ViceSnapshot, :ViceTrust
-├── view.vim             # Scroll-safe rendering, highlights, cursor sync, reg/SSA hl, K hover, gd, folding
-├── passes.vim           # Interactive two-pane :VicePasses LLVM optimization pipeline explorer
+├── core.vim             # Multi-pane session manager, debounce, :ViceCompare, :ViceSnapshot [git], :ViceInspectBin, :ViceTrust
+├── view.vim             # Scroll-safe rendering, highlights, CFG arrows, MCA heatmap, inlined gD, reg/SSA hl, K hover, gd, folding
+├── passes.vim           # Interactive two-pane :VicePasses LLVM & MLIR optimization pipeline explorer
 ├── context.vim          # :ViceContext Markdown/JSON AI context exporter
 └── compat.vim           # Vim/Neovim compatibility shim (extmarks vs signs/matchaddpos/textprops/popups)
 lua/vice/
 ├── init.lua             # Idiomatic Neovim require("vice").setup() & Lua API wrappers
 └── health.lua           # :checkhealth vice integration
+
+editors/vscode/          # Thin zero-dep VS Code extension talking directly to `vice serve` (no LSP)
+examples/vice-ml-plugin/ # Out-of-core trust-gated ML compiler plugin scaffold (Triton/TorchInductor/JAX)
 
 tests/
 ├── fixtures/            # Offline golden fixtures (must stay free of personal/machine paths!)

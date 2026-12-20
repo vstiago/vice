@@ -22,7 +22,11 @@ SRC_DIR = REPO_ROOT / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
+from vice_core.cfg import compute_cfg_layout  # noqa: E402
 from vice_core.diff import semantic_diff  # noqa: E402
+from vice_core.opt_pipeline import run_opt_pipeline  # noqa: E402
+from vice_core.parsers.llvm_mca import parse_llvm_mca_metrics  # noqa: E402
+from vice_core.parsers.ptx import parse_ptx_assembly, parse_ptxas_info  # noqa: E402
 from vice_core.registry import CompilerRegistry, compile_source  # noqa: E402
 from vice_core.schema import CompilationResult, CompileRequest  # noqa: E402
 
@@ -167,6 +171,14 @@ FONT_5X7: dict[str, tuple[int, ...]] = {
     "}": (0x08, 0x04, 0x04, 0x02, 0x04, 0x04, 0x08),
     "~": (0x00, 0x00, 0x08, 0x15, 0x02, 0x00, 0x00),
     "—": (0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00),
+    "┌": (0x00, 0x00, 0x00, 0x07, 0x04, 0x04, 0x04),
+    "└": (0x04, 0x04, 0x04, 0x07, 0x00, 0x00, 0x00),
+    "│": (0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04),
+    "─": (0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00),
+    "►": (0x10, 0x18, 0x1C, 0x1E, 0x1C, 0x18, 0x10),
+    "·": (0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00),
+    "→": (0x00, 0x04, 0x02, 0x1F, 0x02, 0x04, 0x00),
+    "┼": (0x04, 0x04, 0x04, 0x1F, 0x04, 0x04, 0x04),
 }
 
 
@@ -365,6 +377,9 @@ class PaneSpec:
     kind_by_row: list[str]
     diff_cues: dict[int, str] | None = None
     is_source: bool = False
+    prefixes: dict[int, tuple[str, int]] | None = None
+    badges: dict[int, tuple[str, int]] | None = None
+    active_row: int | None = None
 
 
 def _colorize_code_line(text: str, *, is_python: bool = False) -> list[tuple[str, int]]:
@@ -445,6 +460,7 @@ def render_editor_frame(
     active_src_line: int | None,
     cmdline: str = "",
     is_python: bool = False,
+    status_hint: str = " vice - local-first Compiler Explorer (Vim & Neovim)",
 ) -> bytes:
     canvas = Canvas(cols, rows)
     canvas.draw_titlebar(window_title)
@@ -484,7 +500,9 @@ def render_editor_frame(
                 text, sline = pane.lines[r]
                 kind = pane.kind_by_row[r] if r < len(pane.kind_by_row) else "instruction"
                 row_bg = BG
-                if active_src_line is not None and sline == active_src_line:
+                if (pane.active_row is not None and (r + 1) == pane.active_row) or (
+                    active_src_line is not None and sline == active_src_line
+                ):
                     row_bg = HL_CUR
                 elif sline is not None and sline in line_to_band:
                     row_bg = line_to_band[sline]
@@ -498,7 +516,13 @@ def render_editor_frame(
                     cue = (pane.diff_cues or {}).get(r + 1, " ")
                     cue_color = GREEN if cue == "+" else (RED if cue == "-" else YELLOW)
                     segs.append((f"{cue} ", cue_color if cue != " " else DIM))
+                    if pane.prefixes and (r + 1) in pane.prefixes:
+                        pref_txt, pref_fg = pane.prefixes[r + 1]
+                        segs.append((pref_txt, pref_fg))
                     segs.extend(_colorize_asm_line(text, kind))
+                    if pane.badges and (r + 1) in pane.badges:
+                        badge_txt, badge_fg = pane.badges[r + 1]
+                        segs.append((f"  {badge_txt}", badge_fg))
 
                 canvas.draw_cell_row(r, col_offset, pw, "", bg=row_bg, segments=segs)
             else:
@@ -519,8 +543,7 @@ def render_editor_frame(
         cmd_segs = [(cmdline, WHITE), ("_", BLUE)]
         canvas.draw_cell_row(rows - 1, 0, cols, "", bg=BG, segments=cmd_segs)
     else:
-        hint = " vice - local-first Compiler Explorer (Vim & Neovim)"
-        canvas.draw_cell_row(rows - 1, 0, cols, hint, fg=DIM, bg=BG)
+        canvas.draw_cell_row(rows - 1, 0, cols, status_hint, fg=DIM, bg=BG)
 
     return canvas.to_bytes()
 
@@ -870,12 +893,354 @@ def generate_bytecode_gif(reg: CompilerRegistry) -> None:
     write_gif(ASSETS_DIR / "demo-bytecode.gif", c_probe.width, c_probe.height, frames)
 
 
+def generate_cfg_heatmap_gif(reg: CompilerRegistry) -> None:
+    """Demo :ViceToggleJumps (CFG arrows) + :ViceMcaHeatmap (llvm-mca badges)."""
+    src = (
+        "int sum_pos(const int* a, int n) {\n"
+        "    int total = 0;\n"
+        "    for (int i = 0; i < n; ++i) {\n"
+        "        if (a[i] > 0) {\n"
+        "            total += a[i] * 3;\n"
+        "        }\n"
+        "    }\n"
+        "    return total;\n"
+        "}\n"
+    )
+    res_asm = compile_source(
+        CompileRequest(
+            source_text=src,
+            source_path="loop.cpp",
+            filetype="cpp",
+            compiler_id="clang",
+            extra_args=("-O2", "-fno-vectorize", "-fno-unroll-loops"),
+            timeout_ms=25_000,
+        ),
+        registry=reg,
+    )
+    res_mca = compile_source(
+        CompileRequest(
+            source_text=src,
+            source_path="loop.cpp",
+            filetype="cpp",
+            compiler_id="llvm-mca",
+            extra_args=("-O2", "-fno-vectorize", "-fno-unroll-loops"),
+            timeout_ms=25_000,
+        ),
+        registry=reg,
+    )
+    assert res_asm.ok
+
+    asm_texts = [ln.text for ln in res_asm.lines]
+    cfg = compute_cfg_layout(asm_texts, max_lanes=4)
+    lane_colors = (BLUE, PURPLE, CYAN, YELLOW)
+
+    cols, rows = 104, 20
+    max_rows = rows - 2
+    src_pane = _source_pane("loop.cpp", src)
+
+    prefixes: dict[int, tuple[str, int]] = {}
+    for row_idx in range(1, min(len(res_asm.lines), max_rows) + 1):
+        gutter = cfg.gutter.get(row_idx, "")
+        if gutter:
+            # Pick color from first non-space edge lane
+            color = BLUE
+            for i, ch in enumerate(gutter):
+                if ch != " ":
+                    color = lane_colors[i % len(lane_colors)]
+                    break
+            prefixes[row_idx] = (f"{gutter} ", color)
+
+    badges: dict[int, tuple[str, int]] = {}
+    if res_mca.ok:
+        mca_raw = "\n".join(ln.text for ln in res_mca.lines)
+        metrics = parse_llvm_mca_metrics(mca_raw)
+        inst_rows = [
+            idx + 1 for idx, ln in enumerate(res_asm.lines[:max_rows]) if ln.kind == "instruction"
+        ]
+        for row_idx, m in zip(inst_rows, metrics, strict=False):
+            heat_fg = RED if m.heat == "hot" else (YELLOW if m.heat == "warm" else GREEN)
+            badges[row_idx] = (f"[{m.latency}c · {m.rthroughput:.2g} RT]", heat_fg)
+
+    pane_plain = _asm_pane_from_result("vice://clang -O2", res_asm, max_rows=max_rows)
+    pane_jumps = PaneSpec(
+        title="vice://clang -O2 [CFG]",
+        lines=pane_plain.lines,
+        kind_by_row=pane_plain.kind_by_row,
+        prefixes=prefixes,
+    )
+    pane_both = PaneSpec(
+        title="vice://clang -O2 [CFG + MCA]",
+        lines=pane_plain.lines,
+        kind_by_row=pane_plain.kind_by_row,
+        prefixes=prefixes,
+        badges=badges,
+    )
+
+    frames: list[tuple[bytes, int]] = []
+    frames.append(
+        (
+            render_editor_frame(
+                cols,
+                rows,
+                "nvim loop.cpp — :ViceOpen clang -O2",
+                [src_pane, pane_plain],
+                active_src_line=3,
+            ),
+            90,
+        )
+    )
+    for cmd_slice in (":ViceToggle", ":ViceToggleJumps"):
+        frames.append(
+            (
+                render_editor_frame(
+                    cols,
+                    rows,
+                    "nvim loop.cpp",
+                    [src_pane, pane_plain],
+                    active_src_line=3,
+                    cmdline=cmd_slice,
+                ),
+                26,
+            )
+        )
+    for active_ln, delay in ((3, 120), (4, 110)):
+        frames.append(
+            (
+                render_editor_frame(
+                    cols,
+                    rows,
+                    "nvim loop.cpp — :ViceToggleJumps (CFG jump arrows)",
+                    [src_pane, pane_jumps],
+                    active_src_line=active_ln,
+                ),
+                delay,
+            )
+        )
+    for cmd_slice in (":ViceMca", ":ViceMcaHeatmap"):
+        frames.append(
+            (
+                render_editor_frame(
+                    cols,
+                    rows,
+                    "nvim loop.cpp",
+                    [src_pane, pane_jumps],
+                    active_src_line=5,
+                    cmdline=cmd_slice,
+                ),
+                26,
+            )
+        )
+    for active_ln, delay in ((5, 140), (3, 130), (8, 130)):
+        frames.append(
+            (
+                render_editor_frame(
+                    cols,
+                    rows,
+                    "nvim loop.cpp — CFG arrows + llvm-mca latency heatmap",
+                    [src_pane, pane_both],
+                    active_src_line=active_ln,
+                    status_hint=" [1c · 0.25 RT] cool | [3c · 1 RT] warm | [4c+] hot",
+                ),
+                delay,
+            )
+        )
+
+    c_probe = Canvas(cols, rows)
+    write_gif(ASSETS_DIR / "demo-cfg-heatmap.gif", c_probe.width, c_probe.height, frames)
+
+
+def generate_cuda_ptx_gif(_reg: CompilerRegistry) -> None:
+    """Demo CUDA .cu -> PTX line sync, CFG arrows, and ptxas -v register metrics."""
+    src = (
+        "__global__ void saxpy(\n"
+        "    int n, float a, const float* x, float* y) {\n"
+        "    int i = blockIdx.x * blockDim.x + threadIdx.x;\n"
+        "    if (i < n) {\n"
+        "        y[i] = a * x[i] + y[i];\n"
+        "    }\n"
+        "}\n"
+    )
+    ptx_path = REPO_ROOT / "tests" / "fixtures" / "cuda" / "saxpy.ptx"
+    ptx_raw = ptx_path.read_text(encoding="utf-8")
+    parsed = parse_ptx_assembly(ptx_raw, source_path="saxpy.cu", demangle=True)
+    ptxas_diags = parse_ptxas_info(
+        "ptxas info    : Compiling entry function '_Z5saxpyifPKfPf' for 'sm_80'\n"
+        "ptxas info    : Used 14 registers, 0 bytes spill stores, 0 bytes spill loads\n",
+        source_path="saxpy.cu",
+        demangle=True,
+    )
+    ptxas_note = ptxas_diags[0].message if ptxas_diags else "Used 14 registers, 0 spills (sm_80)"
+
+    cols, rows = 104, 20
+    max_rows = rows - 2
+    src_pane = _source_pane("saxpy.cu", src)
+    cfg = compute_cfg_layout([ln.text for ln in parsed.lines], max_lanes=3)
+    prefixes: dict[int, tuple[str, int]] = {}
+    for row_idx in range(1, min(len(parsed.lines), max_rows) + 1):
+        gutter = cfg.gutter.get(row_idx, "")
+        if gutter:
+            prefixes[row_idx] = (f"{gutter} ", PURPLE)
+
+    ptx_pane = PaneSpec(
+        title="vice://cuda-ptx -O3 --gpu-architecture=sm_80",
+        lines=[(ln.text.replace("\t", " "), ln.source_line) for ln in parsed.lines[:max_rows]],
+        kind_by_row=[ln.kind for ln in parsed.lines[:max_rows]],
+        prefixes=prefixes,
+    )
+
+    frames: list[tuple[bytes, int]] = []
+    for cmd_slice in (":ViceOpen", ":ViceOpen cuda-ptx -O3"):
+        frames.append(
+            (
+                render_editor_frame(
+                    cols,
+                    rows,
+                    "nvim saxpy.cu",
+                    [src_pane],
+                    active_src_line=3,
+                    cmdline=cmd_slice,
+                ),
+                28,
+            )
+        )
+    for active_ln, delay in ((3, 130), (4, 130), (5, 160), (6, 110)):
+        frames.append(
+            (
+                render_editor_frame(
+                    cols,
+                    rows,
+                    "nvim saxpy.cu — CUDA PTX (sm_80) + ptxas -v metrics",
+                    [src_pane, ptx_pane],
+                    active_src_line=active_ln,
+                    status_hint=f" ptxas: {ptxas_note}",
+                ),
+                delay,
+            )
+        )
+
+    c_probe = Canvas(cols, rows)
+    write_gif(ASSETS_DIR / "demo-cuda-ptx.gif", c_probe.width, c_probe.height, frames)
+
+
+def generate_passes_gif(_reg: CompilerRegistry) -> None:
+    """Demo :VicePasses interactive LLVM optimization pipeline explorer."""
+    src = (
+        "int sum_sq(int n) {\n"
+        "    int s = 0;\n"
+        "    for (int i = 0; i < n; ++i) {\n"
+        "        s += i * i;\n"
+        "    }\n"
+        "    return s;\n"
+        "}\n"
+    )
+    pipe = run_opt_pipeline(
+        source_text=src,
+        source_path="sum_sq.cpp",
+        filetype="cpp",
+        extra_args=("-O2",),
+        changed_only=True,
+        max_passes=40,
+        timeout_ms=25_000,
+    )
+    assert pipe.ok and len(pipe.passes) >= 3
+
+    cols, rows = 104, 20
+    max_rows = rows - 2
+    src_pane = _source_pane("sum_sq.cpp", src)
+
+    # Build the pass list lines (index + name + +A/-R/~M summary)
+    pass_list_lines: list[tuple[str, int | None]] = []
+    pass_list_kinds: list[str] = []
+    for idx, p in enumerate(pipe.passes[:max_rows], start=1):
+        short_name = p.name[:24]
+        entry = f"{idx:2d} {short_name:<24s} +{p.added}/-{p.removed}"
+        pass_list_lines.append((entry, None))
+        pass_list_kinds.append("label" if idx == 1 else "instruction")
+
+    # Pick 4 interesting passes to step through
+    step_indices = [
+        0,
+        min(2, len(pipe.passes) - 1),
+        min(5, len(pipe.passes) - 1),
+        len(pipe.passes) - 1,
+    ]
+    seen: list[int] = []
+    for idx in step_indices:
+        if idx not in seen and idx < max_rows:
+            seen.append(idx)
+
+    sign_map = {"added": "+", "removed": "-", "changed": "~"}
+    frames: list[tuple[bytes, int]] = []
+    for cmd_slice in (":Vice", ":VicePasses -O2"):
+        frames.append(
+            (
+                render_editor_frame(
+                    cols,
+                    rows,
+                    "nvim sum_sq.cpp",
+                    [src_pane],
+                    active_src_line=3,
+                    cmdline=cmd_slice,
+                ),
+                28,
+            )
+        )
+
+    for step_num, p_idx in enumerate(seen):
+        p = pipe.passes[p_idx]
+        list_pane = PaneSpec(
+            title=f"vice://passes/list ({len(pipe.passes)} changed)",
+            lines=pass_list_lines,
+            kind_by_row=pass_list_kinds,
+            active_row=p_idx + 1,
+        )
+        ir_lines = p.ir_lines[:max_rows]
+        cues = {ln: sign_map[k] for ln, k in p.diff_cues.items() if ln <= max_rows}
+        ir_pane = PaneSpec(
+            title=f"vice://passes/ir — {p.name}",
+            lines=[(ln.replace("\t", " "), None) for ln in ir_lines],
+            kind_by_row=[
+                "label" if ln.rstrip().endswith(":") else "instruction" for ln in ir_lines
+            ],
+            diff_cues=cues,
+        )
+        hint = " ]p / [p step passes  |  <CR> focus IR  |  q close"
+        if step_num > 0:
+            hint = f" ]p -> pass #{p_idx + 1}: {p.name} (+{p.added}/-{p.removed}/~{p.changed})"
+        frames.append(
+            (
+                render_editor_frame(
+                    cols,
+                    rows,
+                    f"nvim sum_sq.cpp — :VicePasses ({p.name})",
+                    [list_pane, ir_pane],
+                    active_src_line=None,
+                    status_hint=hint,
+                ),
+                145,
+            )
+        )
+
+    c_probe = Canvas(cols, rows)
+    write_gif(ASSETS_DIR / "demo-passes.gif", c_probe.width, c_probe.height, frames)
+
+
 def main() -> None:
     reg = CompilerRegistry()
     generate_live_sync_gif(reg)
     generate_compare_gif(reg)
     generate_bytecode_gif(reg)
-    for name in ("demo-live-sync.gif", "demo-compare.gif", "demo-bytecode.gif"):
+    generate_cfg_heatmap_gif(reg)
+    generate_cuda_ptx_gif(reg)
+    generate_passes_gif(reg)
+    for name in (
+        "demo-live-sync.gif",
+        "demo-compare.gif",
+        "demo-bytecode.gif",
+        "demo-cfg-heatmap.gif",
+        "demo-cuda-ptx.gif",
+        "demo-passes.gif",
+    ):
         p = ASSETS_DIR / name
         print(f"Generated {p.relative_to(REPO_ROOT)} ({p.stat().st_size / 1024:.1f} KB)")
 

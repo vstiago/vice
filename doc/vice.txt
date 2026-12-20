@@ -7,7 +7,8 @@ CONTENTS                                                       *vice-contents*
     2. Commands .............................. |vice-commands|
     3. Mappings .............................. |vice-mappings|
     4. Configuration ......................... |vice-options|
-    5. Custom Compilers & Security ........... |vice-security|
+    5. Neovim Lua API ........................ |vice-lua|
+    6. Custom Compilers & Security ........... |vice-security|
 
 ==============================================================================
 1. INTRODUCTION                                                   *vice-intro*
@@ -25,11 +26,13 @@ engine asynchronously over binary NDJSON JSON-RPC 2.0.
 :ViceOpen [compiler] [flags...]                                    *:ViceOpen*
         Open a synchronized scratch output pane (`vice://...`) for the
         current buffer. With no compiler (or `auto`), routes automatically by
-        filetype/extension across C/C++ (`clang`/`gcc`/`msvc`), Python
-        (`python-dis`), SQL (`sqlite` VDBE), Java (`java`), Rust (`rustc`),
-        Go (`go`), and Zig (`zig`). You may invoke `:ViceOpen` multiple times on the same buffer
-        (e.g., `:ViceOpen clang -O2`, `:ViceOpen llvm-mca`, or `:ViceOpen
-        python-dis -O1`) to inspect or compare outputs side-by-side.
+        filetype/extension across C/C++ (`clang`/`gcc`/`msvc`), CUDA
+        (`cuda-ptx`/`cuda-sass`), MLIR (`mlir`), Python (`python-dis`), SQL
+        (`sqlite` VDBE), Java (`java`), Rust (`rustc`), Go (`go`), and Zig
+        (`zig`). You may invoke `:ViceOpen` multiple times on the same buffer
+        (e.g., `:ViceOpen clang -O2`, `:ViceOpen llvm-mca`, `:ViceOpen
+        cuda-sass`, or `:ViceOpen python-dis -O1`) to inspect or compare
+        outputs side-by-side.
 
 :ViceCompare [specA] vs [specB]                                 *:ViceCompare*
         Convenience command opening two synchronized mirrors side-by-side for
@@ -58,27 +61,32 @@ engine asynchronously over binary NDJSON JSON-RPC 2.0.
         lines. Pass an optional pass regex (e.g., `:ViceRemarks loop-vectorize`).
 
 :ViceExplain [mnemonic]                                         *:ViceExplain*
-        Display an offline instruction reference (x86-64, ARM64, Python
-        bytecode, JVM bytecode, WebAssembly) for the opcode on the current
-        line or the given mnemonic. Also mapped buffer-locally to `K` in
-        `vice://` panes.
+        Display an offline instruction reference (286 opcodes across 7 ISAs:
+        x86-64, ARM64, RISC-V, CUDA PTX, Python bytecode, JVM bytecode, and
+        WebAssembly) for the opcode on the current line or the given mnemonic.
+        Also mapped buffer-locally to `K` in `vice://` panes.
 
-:ViceSnapshot[!] [label|clear]                                 *:ViceSnapshot*
+:ViceSnapshot[!] [label|clear|git [ref]]                       *:ViceSnapshot*
         Pin the current compiled output of the active mirror(s) as a refactor
         baseline. Subsequent edits display the live instruction-count delta
         (`[snap: -4 insns]`, `[snap: +2 insns]`, `[snap: =]`) in the pane
         statusline and label-normalized `+`/`-`/`~` gutter diff cues relative
-        to the baseline. Run `:ViceSnapshot clear` or `:ViceSnapshot!` to
-        clear the pinned baseline.
+        to the baseline.
+        Pass `git [ref]` (e.g., `:ViceSnapshot git`, `:ViceSnapshot git main`,
+        `:ViceSnapshot git HEAD~1`) to compile the file as it existed at that
+        git revision via `git show` (without modifying your working tree) and
+        pin it as the baseline. Run `:ViceSnapshot clear` or `:ViceSnapshot!`
+        to clear the pinned baseline.
 
 :VicePasses[!] [flags...]                                        *:VicePasses*
         Run Clang with `-S -emit-llvm -mllvm -print-after-all` (defaulting to
-        `-O2` if no `-O*` flag is passed) and open two synchronized scratch
-        panes: `vice://passes/list` (pass names and `+A/-R/~M` IR deltas) and
-        `vice://passes/ir` (LLVM IR with per-pass semantic diff cues and SSA
-        cursor highlighting). Add `!` to include no-op passes that left the IR
-        unchanged. Use `j`/`k`/`<CR>`, `]p`/`[p` to step passes, and `q` to
-        close the explorer.
+        `-O2` if no `-O*` flag is passed) — or `mlir-opt --mlir-print-ir-after-all`
+        on `.mlir` buffers — and open two synchronized scratch panes:
+        `vice://passes/list` (pass names and `+A/-R/~M` IR deltas) and
+        `vice://passes/ir` (LLVM/MLIR IR with per-pass semantic diff cues and
+        SSA cursor highlighting). Add `!` to include no-op passes that left
+        the IR unchanged. Use `j`/`k`/`<CR>`, `]p`/`[p` to step passes, and
+        `q` to close the explorer.
 
 :VicePreprocess [flags...]                                   *:VicePreprocess*
         Expand C/C++ macros and `#include`s via `clang -E` (or `gcc -E`) in a
@@ -238,6 +246,19 @@ Vim users set global variables; Neovim users may call
 `g:vice_show_metrics`      (default: `0`)
         Show inline per-source-line instruction counts (`[N insns]`) by default.
 
+`g:vice_show_jumps`        (default: `0`)
+        Show Unicode CFG jump-arrow lanes in `vice://` assembly panes by
+        default (toggle with `:ViceToggleJumps`).
+
+`g:vice_show_heatmap`      (default: `0`)
+        Show `llvm-mca` per-instruction latency/RThroughput heatmap badges and
+        3-tier heat highlights by default (toggle with `:ViceMcaHeatmap`).
+
+`g:vice_show_inlined`      (default: `0`)
+        Show `// inlined from <file>:<line>` virtual-text annotations on
+        assembly lines mapped to header/inlined files by default (toggle with
+        `:ViceShowInlined`).
+
 `g:vice_reg_highlight`     (default: `1`)
         Highlight matching register-family aliases and LLVM SSA values under
         the cursor within the enclosing function in `vice://` panes.
@@ -285,6 +306,10 @@ Neovim users can configure and invoke `vice` from Lua: >lua
         compare = "<leader>vc",
         close = "<leader>vq",
         flags = "<leader>vf",
+        toggle_jumps = "<leader>vj",
+        mca_heatmap = "<leader>vm",
+        toggle_inlined = "<leader>vi",
+        inspect_bin = "<leader>vb",
         trust = "<leader>vt",
         explain = "<leader>ve",
         snapshot = "<leader>vs",
@@ -297,8 +322,9 @@ Neovim users can configure and invoke `vice` from Lua: >lua
 Unknown option or keymap keys emit a warning via `vim.notify`.
 Available Lua functions: `open()`, `compare()`, `close()`, `set_flags()`,
 `toggle_highlights()`, `toggle_syntax()`, `toggle_demangle()`,
-`toggle_metrics()`, `toggle_reg_highlight()`, `toggle_remarks()`, `explain()`,
-`snapshot()`, `passes()`, `preprocess()`, `trust()`, `list_compilers()`,
+`toggle_metrics()`, `toggle_jumps()`, `mca_heatmap()`, `toggle_inlined()`,
+`toggle_reg_highlight()`, `toggle_remarks()`, `explain()`, `snapshot()`,
+`passes()`, `preprocess()`, `inspect_bin()`, `trust()`, `list_compilers()`,
 `check_health()`, and `context()`.
 
 ==============================================================================
