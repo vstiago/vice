@@ -46,6 +46,7 @@ def test_mcp_initialize_list_tools_and_list_compilers(tmp_path: Path) -> None:
         "compare_implementations",
         "analyze_performance",
         "explain_opcode",
+        "inspect_binary",
         "list_compilers",
     ]
 

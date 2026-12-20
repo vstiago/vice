@@ -223,14 +223,42 @@ def _cmd_passes(args: argparse.Namespace) -> int:
 
 
 def _cmd_diff(args: argparse.Namespace) -> int:
+    from vice_core.git_source import GitSourceError, read_file_at_git_ref
+
     left_path = Path(args.left)
-    right_path = Path(args.right)
-    if not left_path.is_file():
-        print(f"vice diff: baseline file not found: {left_path}", file=sys.stderr)
-        return 2
-    if not right_path.is_file():
-        print(f"vice diff: candidate file not found: {right_path}", file=sys.stderr)
-        return 2
+    if args.git:
+        if not left_path.is_file():
+            print(f"vice diff: file not found: {left_path}", file=sys.stderr)
+            return 2
+        try:
+            left_code, left_label = read_file_at_git_ref(left_path, args.git)
+        except GitSourceError as exc:
+            print(f"vice diff --git: {exc}", file=sys.stderr)
+            return 2
+        right_path = Path(args.right) if args.right else left_path
+        if not right_path.is_file():
+            print(f"vice diff: candidate file not found: {right_path}", file=sys.stderr)
+            return 2
+        right_code = right_path.read_text(encoding="utf-8")
+        right_label = right_path.name
+    else:
+        if not args.right:
+            print(
+                "vice diff: provide two files <left> <right>, or use --git <ref> <file>",
+                file=sys.stderr,
+            )
+            return 2
+        right_path = Path(args.right)
+        if not left_path.is_file():
+            print(f"vice diff: baseline file not found: {left_path}", file=sys.stderr)
+            return 2
+        if not right_path.is_file():
+            print(f"vice diff: candidate file not found: {right_path}", file=sys.stderr)
+            return 2
+        left_code = left_path.read_text(encoding="utf-8")
+        left_label = left_path.name
+        right_code = right_path.read_text(encoding="utf-8")
+        right_label = right_path.name
 
     extra_args: list[str] = []
     for raw_arg_group in args.args or []:
@@ -241,10 +269,10 @@ def _cmd_diff(args: argparse.Namespace) -> int:
         mca_args.append(f"-mcpu={args.mcpu}")
 
     result = compare_code_versions(
-        left_code=left_path.read_text(encoding="utf-8"),
-        right_code=right_path.read_text(encoding="utf-8"),
-        left_label=left_path.name,
-        right_label=right_path.name,
+        left_code=left_code,
+        right_code=right_code,
+        left_label=left_label,
+        right_label=right_label,
         left_source_path=str(left_path),
         right_source_path=str(right_path),
         compiler_id=args.compiler,
@@ -269,6 +297,52 @@ def _cmd_diff(args: argparse.Namespace) -> int:
 
     if not result.ok or result.regressed:
         return 1
+    return 0
+
+
+def _cmd_inspect(args: argparse.Namespace) -> int:
+    from vice_core.binary_inspect import (
+        BinaryInspectError,
+        disassemble_binary_symbol,
+        list_binary_symbols,
+    )
+
+    try:
+        if args.symbol:
+            res = disassemble_binary_symbol(
+                args.binary,
+                args.symbol,
+                syntax=args.syntax,
+                demangle=not args.no_demangle,
+                max_lines=args.max_lines,
+                timeout_ms=args.timeout_ms,
+            )
+        else:
+            res = list_binary_symbols(
+                args.binary,
+                demangle=not args.no_demangle,
+                timeout_ms=args.timeout_ms,
+            )
+    except BinaryInspectError as exc:
+        print(f"vice inspect: {exc}", file=sys.stderr)
+        return 2
+
+    if args.format == "json":
+        indent = 2 if args.pretty else None
+        sys.stdout.write(json.dumps(res.to_dict(), ensure_ascii=False, indent=indent) + "\n")
+        return 0 if res.ok else 1
+
+    if not res.ok:
+        print(f"vice inspect: {res.error}", file=sys.stderr)
+        return 1
+
+    if res.mode == "symbols":
+        for sym in res.symbols:
+            size_s = f"{sym.size:6d}B" if sym.size is not None else "      -"
+            sys.stdout.write(f"{sym.address}  {size_s}  {sym.demangled}\n")
+    else:
+        for ln in res.lines:
+            sys.stdout.write(ln.text + "\n")
     return 0
 
 
@@ -342,13 +416,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_mcp.set_defaults(handler=_cmd_mcp)
 
     p_explain = sub.add_parser(
-        "explain", help="Explain an x86-64, ARM64, Python, JVM, or WebAssembly opcode offline"
+        "explain",
+        help="Explain an x86-64, ARM64, PTX, RISC-V, Python, JVM, or WebAssembly opcode offline",
     )
     p_explain.add_argument("mnemonic", help="Opcode mnemonic or full assembly line")
     p_explain.add_argument(
         "--arch",
         default="auto",
-        choices=("auto", "x86-64", "arm64", "python", "jvm", "wasm"),
+        choices=("auto", "x86-64", "arm64", "ptx", "riscv", "python", "jvm", "wasm"),
         help="Target ISA/runtime hint (default: auto)",
     )
     p_explain.add_argument("--compiler", default=None, help="Optional vice compiler ID hint")
@@ -357,15 +432,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_explain.set_defaults(handler=_cmd_explain)
 
     p_passes = sub.add_parser(
-        "passes", help="Inspect LLVM optimization passes (-mllvm -print-after-all) for C/C++"
+        "passes", help="Inspect LLVM or MLIR optimization passes for C/C++ or .mlir"
     )
     p_passes.add_argument("file", nargs="?", help="Source file path (or '-' for stdin)")
     p_passes.add_argument(
         "--args",
         action="append",
-        help="Extra Clang flags (default: -O2 if no -O* flag is given)",
+        help="Extra Clang/mlir-opt flags (default: -O2 for C/C++, --canonicalize --cse for MLIR)",
     )
-    p_passes.add_argument("--filetype", default=None, help="Override filetype (e.g. c, cpp)")
+    p_passes.add_argument("--filetype", default=None, help="Override filetype (e.g. c, cpp, mlir)")
     p_passes.add_argument("--source-path", default=None, help="Virtual source path for stdin")
     p_passes.add_argument(
         "--all",
@@ -383,10 +458,21 @@ def build_parser() -> argparse.ArgumentParser:
     p_passes.set_defaults(handler=_cmd_passes)
 
     p_diff = sub.add_parser(
-        "diff", help="Compare compiled codegen of two files (CI regression guard)"
+        "diff", help="Compare compiled codegen of two files or against a Git ref (CI guard)"
     )
-    p_diff.add_argument("left", help="Baseline source file path")
-    p_diff.add_argument("right", help="Candidate source file path")
+    p_diff.add_argument("left", help="Baseline source file path (or target file when using --git)")
+    p_diff.add_argument(
+        "right",
+        nargs="?",
+        default=None,
+        help="Candidate source file path (optional when using --git <ref>)",
+    )
+    p_diff.add_argument(
+        "--git",
+        default=None,
+        metavar="REF",
+        help="Compare working file against its Git revision at REF (e.g. HEAD, HEAD~1, main)",
+    )
     p_diff.add_argument("--compiler", default="auto", help="Compiler ID (default: auto)")
     p_diff.add_argument(
         "--args",
@@ -425,6 +511,32 @@ def build_parser() -> argparse.ArgumentParser:
     p_diff.add_argument("--pretty", action="store_true")
     p_diff.add_argument("--timeout-ms", type=int, default=15_000, help="Timeout in ms")
     p_diff.set_defaults(handler=_cmd_diff)
+
+    p_inspect = sub.add_parser(
+        "inspect",
+        help="List symbols or disassemble a single symbol in a compiled binary (.o/.so/ELF)",
+    )
+    p_inspect.add_argument("binary", help="Path to compiled object file, shared library, or binary")
+    p_inspect.add_argument(
+        "symbol",
+        nargs="?",
+        default=None,
+        help="Optional symbol name to disassemble (omit to list defined function symbols)",
+    )
+    p_inspect.add_argument(
+        "--syntax",
+        choices=("intel", "att", "auto"),
+        default="intel",
+        help="Assembly syntax flavor on x86/x86-64 (default: intel)",
+    )
+    p_inspect.add_argument("--no-demangle", action="store_true", help="Disable symbol demangling")
+    p_inspect.add_argument(
+        "--max-lines", type=int, default=10_000, help="Maximum disassembly lines (default: 10000)"
+    )
+    p_inspect.add_argument("--timeout-ms", type=int, default=15_000, help="Timeout in ms")
+    p_inspect.add_argument("--format", choices=("text", "json"), default="text")
+    p_inspect.add_argument("--pretty", action="store_true")
+    p_inspect.set_defaults(handler=_cmd_inspect)
 
     return parser
 
