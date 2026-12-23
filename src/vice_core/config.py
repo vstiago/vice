@@ -18,11 +18,13 @@ import os
 import stat
 import sys
 import tempfile
+import threading
+import time
 import tomllib
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, cast
+from typing import Literal, TypeVar, cast
 
 from vice_core.schema import VALID_INPUT_MODES, VALID_OUTPUT_MODES, InputMode, OutputMode
 
@@ -161,6 +163,74 @@ def canonical_key(path: Path) -> str:
     return resolved
 
 
+_T = TypeVar("_T")
+
+# Budget for retrying transient Windows sharing violations on trust.json I/O.
+_TRUST_IO_RETRY_INITIAL_S = 0.005
+_TRUST_IO_RETRY_BUDGET_S = 2.0
+# Budget for acquiring the cross-process trust-store lock on Windows.
+_TRUST_LOCK_TIMEOUT_S = 30.0
+
+_PROCESS_LOCKS: dict[str, threading.Lock] = {}
+_PROCESS_LOCKS_GUARD = threading.Lock()
+
+
+def _process_lock_for(lock_path: Path) -> threading.Lock:
+    """Return the process-wide :class:`threading.Lock` guarding ``lock_path``."""
+    key = os.path.normcase(os.path.abspath(lock_path))
+    with _PROCESS_LOCKS_GUARD:
+        lock = _PROCESS_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _PROCESS_LOCKS[key] = lock
+        return lock
+
+
+def _msvcrt_lock_with_backoff(fileno: int, seek: Callable[[int], object]) -> None:
+    """Acquire a 1-byte ``msvcrt`` lock by polling ``LK_NBLCK`` with short backoff.
+
+    ``msvcrt.LK_LOCK`` sleeps a full second between its 10 internal retries and
+    then raises ``OSError``; polling ``LK_NBLCK`` reacts within milliseconds and
+    honors a longer overall budget for slow cross-process holders.
+    """
+    if sys.platform != "win32":  # pragma: no cover - Windows-only helper
+        raise RuntimeError("_msvcrt_lock_with_backoff is Windows-only")
+    import msvcrt
+
+    delay = 0.002
+    deadline = time.monotonic() + _TRUST_LOCK_TIMEOUT_S
+    while True:
+        seek(0)
+        try:
+            msvcrt.locking(fileno, msvcrt.LK_NBLCK, 1)
+            return
+        except OSError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(delay)
+            delay = min(delay * 2, 0.05)
+
+
+def _retry_transient_oserror(func: Callable[[], _T]) -> _T:
+    """Run ``func`` retrying transient Windows sharing violations with short backoff.
+
+    On Windows, antivirus scanners, the search indexer, or a concurrent reader can
+    briefly hold ``trust.json`` open, making ``open()``/``os.replace()`` fail with
+    ``PermissionError`` (sharing violation). Those are transient and must not be
+    mistaken for a missing/empty store. POSIX never hits this path in practice.
+    """
+    delay = _TRUST_IO_RETRY_INITIAL_S
+    deadline = time.monotonic() + _TRUST_IO_RETRY_BUDGET_S
+    while True:
+        try:
+            return func()
+        except PermissionError:
+            if sys.platform != "win32" or time.monotonic() >= deadline:
+                raise
+            time.sleep(delay)
+            delay = min(delay * 2, 0.1)
+
+
 class WorkspaceTrustStore:
     """Persistent allow-list mapping canonical config file path -> trusted SHA-256 hash."""
 
@@ -171,12 +241,27 @@ class WorkspaceTrustStore:
     def path(self) -> Path:
         return self._path
 
-    def _load(self) -> dict[str, str]:
+    def _load(self, *, strict: bool = False) -> dict[str, str]:
+        """Load the allow-list.
+
+        Non-strict loads (read-only queries) fail closed to ``{}``. Strict loads are
+        used inside read-modify-write cycles: an existing but unreadable store raises
+        instead of returning ``{}``, so a transient read failure can never cause
+        ``_save()`` to silently drop previously trusted entries.
+        """
         if not self._path.is_file():
             return {}
         try:
-            raw = json.loads(self._path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+            text = _retry_transient_oserror(lambda: self._path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return {}
+        except OSError:
+            if strict:
+                raise
+            return {}
+        try:
+            raw = json.loads(text)
+        except json.JSONDecodeError:
             return {}
         if not isinstance(raw, dict):
             return {}
@@ -198,7 +283,8 @@ class WorkspaceTrustStore:
                 tmp_path = Path(fh.name)
                 fh.write(payload)
                 fh.flush()
-            os.replace(tmp_path, self._path)
+            src = tmp_path
+            _retry_transient_oserror(lambda: os.replace(src, self._path))
         finally:
             if tmp_path is not None and tmp_path.exists():
                 with contextlib.suppress(OSError):
@@ -232,10 +318,21 @@ class WorkspaceTrustStore:
 
     @contextlib.contextmanager
     def _file_lock(self) -> Iterator[None]:
-        """Acquire an exclusive cross-process lock around trust-store read-modify-write."""
+        """Acquire an exclusive lock around trust-store read-modify-write.
+
+        Two layers:
+
+        * A process-local :class:`threading.Lock` (shared by every store instance
+          pointing at the same file) serializes threads cheaply. Without it, threads
+          in one process contend on the OS file lock, and on Windows
+          ``msvcrt.LK_LOCK`` polls only once per second (giving up with ``OSError``
+          after 10 attempts), which made concurrent ``trust()`` calls slow and flaky.
+        * An OS file lock (``fcntl.flock`` / ``msvcrt.locking``) serializes processes.
+          On Windows we poll ``LK_NBLCK`` with short backoff instead of ``LK_LOCK``.
+        """
         self.path.parent.mkdir(parents=True, exist_ok=True)
         lock_path = self.path.with_suffix(self.path.suffix + ".lock")
-        with lock_path.open("a+b") as lock_fh:
+        with _process_lock_for(lock_path), lock_path.open("a+b") as lock_fh:
             if sys.platform == "win32":
                 import msvcrt
 
@@ -243,8 +340,7 @@ class WorkspaceTrustStore:
                 if lock_fh.tell() == 0 and lock_path.stat().st_size == 0:
                     lock_fh.write(b"\0")
                     lock_fh.flush()
-                lock_fh.seek(0)
-                msvcrt.locking(lock_fh.fileno(), msvcrt.LK_LOCK, 1)
+                _msvcrt_lock_with_backoff(lock_fh.fileno(), lock_fh.seek)
                 try:
                     yield
                 finally:
@@ -272,7 +368,7 @@ class WorkspaceTrustStore:
             raise FileNotFoundError(f"Cannot trust missing file: {config_file}")
         digest = file_sha256(config_file)
         with self._file_lock():
-            entries = self._load()
+            entries = self._load(strict=True)
             entries[canonical_key(config_file)] = digest
             self._save(entries)
         return digest
@@ -280,7 +376,7 @@ class WorkspaceTrustStore:
     def revoke(self, config_file: Path) -> bool:
         """Remove ``config_file`` from the trust allow-list."""
         with self._file_lock():
-            entries = self._load()
+            entries = self._load(strict=True)
             key = canonical_key(config_file)
             if key not in entries:
                 return False

@@ -254,3 +254,105 @@ def test_workspace_trust_store_concurrent_trust(tmp_path: object) -> None:
         t.join(timeout=5.0)
 
     assert all(store.is_trusted(f) for f in files)
+
+
+def test_workspace_trust_store_concurrent_trust_across_instances(tmp_path: object) -> None:
+    """Threads using distinct store objects on one file must not lose entries (#255)."""
+    import threading
+    from pathlib import Path
+
+    from vice_core.config import WorkspaceTrustStore
+
+    assert isinstance(tmp_path, Path)
+    store_path = tmp_path / "trust.json"
+    files = []
+    for i in range(16):
+        p = tmp_path / f"cfg_{i}.toml"
+        p.write_text(f"extra_args = ['-O{i % 3}']\n", encoding="utf-8")
+        files.append(p)
+
+    errors: list[BaseException] = []
+
+    def worker(path: Path) -> None:
+        try:
+            WorkspaceTrustStore(store_path).trust(path)
+        except BaseException as exc:  # pragma: no cover - surfaced via assertion
+            errors.append(exc)
+
+    threads = [threading.Thread(target=worker, args=(f,)) for f in files]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=10.0)
+
+    assert not any(t.is_alive() for t in threads), "trust() threads did not finish in time"
+    assert errors == []
+    store = WorkspaceTrustStore(store_path)
+    assert all(store.is_trusted(f) for f in files)
+    assert len(store.list_trusted()) == len(files)
+
+
+def test_workspace_trust_store_unreadable_store_never_wipes_entries(
+    tmp_path: object, monkeypatch: object
+) -> None:
+    """A failed read inside trust() must raise, not overwrite trust.json with one entry."""
+    from pathlib import Path
+
+    import pytest
+
+    from vice_core.config import WorkspaceTrustStore
+
+    assert isinstance(tmp_path, Path)
+    assert isinstance(monkeypatch, pytest.MonkeyPatch)
+    store_path = tmp_path / "trust.json"
+    store = WorkspaceTrustStore(store_path)
+    first = tmp_path / "a.toml"
+    first.write_text("extra_args = []\n", encoding="utf-8")
+    store.trust(first)
+    before = store_path.read_bytes()
+
+    second = tmp_path / "b.toml"
+    second.write_text("extra_args = ['-O2']\n", encoding="utf-8")
+    real_read_text = Path.read_text
+
+    def flaky_read_text(self: Path, *args: object, **kwargs: object) -> str:
+        if self == store_path:
+            raise OSError(13, "simulated sharing violation")
+        return real_read_text(self, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(Path, "read_text", flaky_read_text)
+    with pytest.raises(OSError):
+        store.trust(second)
+    # Read-only queries still fail closed.
+    assert store.list_trusted() == {}
+    monkeypatch.undo()
+
+    assert store_path.read_bytes() == before
+    assert store.is_trusted(first)
+    assert not store.is_trusted(second)
+
+
+def test_retry_transient_oserror_retries_windows_sharing_violations(monkeypatch: object) -> None:
+    import pytest
+
+    from vice_core import config
+
+    assert isinstance(monkeypatch, pytest.MonkeyPatch)
+    monkeypatch.setattr(config.sys, "platform", "win32")
+    monkeypatch.setattr(config.time, "sleep", lambda _s: None)
+    calls = {"n": 0}
+
+    def flaky() -> str:
+        calls["n"] += 1
+        if calls["n"] < 3:
+            raise PermissionError(13, "sharing violation")
+        return "ok"
+
+    assert config._retry_transient_oserror(flaky) == "ok"
+    assert calls["n"] == 3
+
+    monkeypatch.setattr(config.sys, "platform", "linux")
+    calls["n"] = 0
+    with pytest.raises(PermissionError):
+        config._retry_transient_oserror(flaky)
+    assert calls["n"] == 1
