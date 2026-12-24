@@ -22,6 +22,11 @@ InputMode = Literal["stdin", "file"]
 OutputMode = Literal["stdout", "file"]
 SyntaxFlavor = Literal["intel", "att", "auto"]
 AbiKind = Literal["itanium", "msvc", "rust", "auto"]
+RemarkKind = Literal["passed", "missed", "analysis"]
+RemarksMode = Literal["off", "missed", "passed", "analysis", "all"]
+
+VALID_REMARK_KINDS: frozenset[str] = frozenset({"passed", "missed", "analysis"})
+VALID_REMARKS_MODES: frozenset[str] = frozenset({"off", "missed", "passed", "analysis", "all"})
 
 VALID_LINE_KINDS: frozenset[str] = frozenset(
     {"label", "instruction", "directive", "data", "comment"}
@@ -431,6 +436,65 @@ class Diagnostic:
 
 
 @dataclass(frozen=True)
+class OptRemark:
+    """Normalized compiler optimization remark (Schema v1.x additive field).
+
+    ``kind`` is ``"passed"`` (optimization applied), ``"missed"`` (optimization
+    attempted but not applied) or ``"analysis"`` (supporting information).
+    ``file_id`` indexes :attr:`CompilationResult.files` (``0`` is the primary
+    buffer); ``file_id``, ``line`` and ``column`` are ``None`` when the compiler
+    reported no usable location (never magic ``0``).
+    """
+
+    kind: RemarkKind
+    pass_name: str
+    message: str
+    file_id: int | None = None
+    line: int | None = None
+    column: int | None = None
+    function: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.kind not in VALID_REMARK_KINDS:
+            raise ValueError(f"Invalid remark kind: {self.kind!r}")
+        if self.file_id is not None and self.file_id < 0:
+            raise ValueError("remark file_id must be >= 0 or None")
+        if self.line is not None and self.line < 1:
+            raise ValueError("remark line must be >= 1 or None (never 0)")
+        if self.column is not None and self.column < 1:
+            raise ValueError("remark column must be >= 1 or None (never 0)")
+        if self.line is not None and self.file_id is None:
+            raise ValueError("remark with a line must reference a file_id")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "kind": self.kind,
+            "pass_name": self.pass_name,
+            "message": self.message,
+            "file_id": self.file_id,
+            "line": self.line,
+            "column": self.column,
+            "function": self.function,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> OptRemark:
+        raw = _require_mapping(data, "remark")
+        kind_raw = _require_str(raw.get("kind"), "remark.kind")
+        if kind_raw not in VALID_REMARK_KINDS:
+            raise ValueError(f"Invalid remark kind: {kind_raw!r}")
+        return cls(
+            kind=cast(RemarkKind, kind_raw),
+            pass_name=_require_str(raw.get("pass_name", ""), "remark.pass_name"),
+            message=_require_str(raw.get("message"), "remark.message"),
+            file_id=_require_opt_int(raw.get("file_id"), "remark.file_id"),
+            line=_require_opt_int(raw.get("line"), "remark.line"),
+            column=_require_opt_int(raw.get("column"), "remark.column"),
+            function=_require_opt_str(raw.get("function"), "remark.function"),
+        )
+
+
+@dataclass(frozen=True)
 class CompileStats:
     """Lightweight compilation performance and size telemetry."""
 
@@ -483,6 +547,7 @@ class CompilationResult:
     diagnostics: tuple[Diagnostic, ...] = ()
     raw_stderr: str = ""
     stats: CompileStats = field(default_factory=CompileStats)
+    remarks: tuple[OptRemark, ...] = ()
 
     def __post_init__(self) -> None:
         if self.schema_version != SCHEMA_VERSION:
@@ -508,6 +573,12 @@ class CompilationResult:
                     f"line {idx} references out-of-range source_file_id {line.source_file_id} "
                     f"(files length is {file_count})"
                 )
+        for ridx, remark in enumerate(self.remarks):
+            if remark.file_id is not None and remark.file_id >= file_count:
+                raise ValueError(
+                    f"remarks[{ridx}] references out-of-range file_id {remark.file_id} "
+                    f"(files length is {file_count})"
+                )
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -523,6 +594,7 @@ class CompilationResult:
             "lines": [line.to_dict() for line in self.lines],
             "mappings": self.mappings.to_dict(),
             "diagnostics": [diag.to_dict() for diag in self.diagnostics],
+            "remarks": [remark.to_dict() for remark in self.remarks],
             "raw_stderr": self.raw_stderr,
             "stats": self.stats.to_dict(),
         }
@@ -551,6 +623,12 @@ class CompilationResult:
             raise ValueError("diagnostics must be a list")
         diagnostics = tuple(Diagnostic.from_dict(item) for item in raw_diags)
 
+        # ``remarks`` is an additive Schema v1.x field: absent in older payloads.
+        raw_remarks = raw.get("remarks", [])
+        if not isinstance(raw_remarks, list):
+            raise ValueError("remarks must be a list")
+        remarks = tuple(OptRemark.from_dict(item) for item in raw_remarks)
+
         return cls(
             schema_version=_require_int(
                 raw.get("schema_version", SCHEMA_VERSION), "schema_version"
@@ -568,6 +646,7 @@ class CompilationResult:
             diagnostics=diagnostics,
             raw_stderr=_require_str(raw.get("raw_stderr", ""), "raw_stderr"),
             stats=CompileStats.from_dict(raw.get("stats", {})),
+            remarks=remarks,
         )
 
     @classmethod

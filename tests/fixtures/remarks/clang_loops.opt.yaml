@@ -1,0 +1,573 @@
+--- !Passed
+Pass:            inline
+Name:            Inlined
+DebugLoc:        { File: '<stdin>', Line: 8, Column: 70 }
+Function:        use
+Args:
+  - String:          ''''
+  - Callee:          sq
+  - String:          ''' inlined into '''
+  - Caller:          use
+    DebugLoc:        { File: '<stdin>', Line: 8, Column: 0 }
+  - String:          ''''
+  - String:          ' with '
+  - String:          '(cost='
+  - Cost:            '-15030'
+  - String:          ', threshold='
+  - Threshold:       '337'
+  - String:          ')'
+  - String:          ' at callsite '
+  - String:          use
+  - String:          ':'
+  - Line:            '0'
+  - String:          ':'
+  - Column:          '70'
+  - String:          ';'
+...
+--- !AnalysisFPCommute
+Pass:            loop-vectorize
+Name:            CantReorderFPOps
+DebugLoc:        { File: '<stdin>', Line: 5, Column: 38 }
+Function:        sum
+Args:
+  - String:          'loop not vectorized: cannot prove it is safe to reorder floating-point operations'
+...
+--- !Missed
+Pass:            loop-vectorize
+Name:            MissedDetails
+DebugLoc:        { File: '<stdin>', Line: 5, Column: 5 }
+Function:        sum
+Args:
+  - String:          loop not vectorized
+...
+--- !Passed
+Pass:            loop-unroll
+Name:            PartialUnrolled
+DebugLoc:        { File: '<stdin>', Line: 5, Column: 5 }
+Function:        sum
+Args:
+  - String:          'unrolled loop by a factor of '
+  - UnrollCount:     '8'
+  - String:          ' with run-time trip count'
+...
+--- !Passed
+Pass:            loop-vectorize
+Name:            Vectorized
+DebugLoc:        { File: '<stdin>', Line: 8, Column: 37 }
+Function:        use
+Args:
+  - String:          'vectorized '
+  - String:          ''
+  - String:          'loop (vectorization width: '
+  - VectorizationFactor: '4'
+  - String:          ', interleaved count: '
+  - InterleaveCount: '2'
+  - String:          ')'
+...
+--- !Missed
+Pass:            slp-vectorizer
+Name:            NotPossible
+DebugLoc:        { File: '<stdin>', Line: 8, Column: 73 }
+Function:        use
+Args:
+  - String:          'Cannot SLP vectorize list: vectorization was impossible'
+  - String:          ' with available vectorization factors'
+...
+--- !Missed
+Pass:            regalloc
+Name:            SpillReloadCopies
+DebugLoc:        { File: '<stdin>', Line: 3, Column: 1 }
+Function:        sum
+Args:
+  - NumVRCopies:     '1'
+  - String:          ' virtual registers copies '
+  - TotalCopiesCost: '6.250000e-01'
+  - String:          ' total copies cost '
+  - String:          generated in function
+...
+--- !Analysis
+Pass:            prologepilog
+Name:            StackSize
+DebugLoc:        { File: '<stdin>', Line: 3, Column: 0 }
+Function:        sum
+Args:
+  - NumStackBytes:   '0'
+  - String:          ' stack bytes in function '''
+  - Function:        sum
+  - String:          ''''
+...
+--- !Analysis
+Pass:            asm-printer
+Name:            InstructionMix
+DebugLoc:        { File: '<stdin>', Line: 5, Column: 26 }
+Function:        sum
+Args:
+  - String:          'BasicBlock: '
+  - BasicBlock:      ''
+  - String:          "\n"
+  - String:          j
+  - String:          ': '
+  - INST_j:          '1'
+  - String:          "\n"
+  - String:          'testq	'
+  - String:          ': '
+  - INST_testq:      '1'
+  - String:          "\n"
+...
+--- !Analysis
+Pass:            asm-printer
+Name:            InstructionMix
+DebugLoc:        { File: '<stdin>', Line: 5, Column: 5 }
+Function:        sum
+Args:
+  - String:          'BasicBlock: '
+  - BasicBlock:      ''
+  - String:          "\n"
+  - String:          'andl	'
+  - String:          ': '
+  - INST_andl:       '1'
+  - String:          "\n"
+  - String:          'cmpq	'
+  - String:          ': '
+  - INST_cmpq:       '1'
+  - String:          "\n"
+  - String:          j
+  - String:          ': '
+  - INST_j:          '1'
+  - String:          "\n"
+  - String:          'movl	'
+  - String:          ': '
+  - INST_movl:       '1'
+  - String:          "\n"
+...
+--- !Analysis
+Pass:            asm-printer
+Name:            InstructionMix
+Function:        sum
+Args:
+  - String:          'BasicBlock: '
+  - BasicBlock:      ''
+  - String:          "\n"
+  - String:          'jmp	'
+  - String:          ': '
+  - INST_jmp:        '1'
+  - String:          "\n"
+  - String:          'xorl	'
+  - String:          ': '
+  - INST_xorl:       '1'
+  - String:          "\n"
+  - String:          'xorps	'
+  - String:          ': '
+  - INST_xorps:      '1'
+  - String:          "\n"
+...
+--- !Analysis
+Pass:            asm-printer
+Name:            InstructionMix
+Function:        sum
+Args:
+  - String:          'BasicBlock: '
+  - BasicBlock:      ''
+  - String:          "\n"
+  - String:          retq
+  - String:          ': '
+  - INST_retq:       '1'
+  - String:          "\n"
+  - String:          'xorps	'
+  - String:          ': '
+  - INST_xorps:      '1'
+  - String:          "\n"
+...
+--- !Analysis
+Pass:            asm-printer
+Name:            InstructionMix
+DebugLoc:        { File: '<stdin>', Line: 5, Column: 5 }
+Function:        sum
+Args:
+  - String:          'BasicBlock: '
+  - BasicBlock:      ''
+  - String:          "\n"
+  - String:          'andq	'
+  - String:          ': '
+  - INST_andq:       '1'
+  - String:          "\n"
+  - String:          'xorl	'
+  - String:          ': '
+  - INST_xorl:       '1'
+  - String:          "\n"
+  - String:          'xorps	'
+  - String:          ': '
+  - INST_xorps:      '1'
+  - String:          "\n"
+...
+--- !Analysis
+Pass:            asm-printer
+Name:            InstructionMix
+DebugLoc:        { File: '<stdin>', Line: 5, Column: 38 }
+Function:        sum
+Args:
+  - String:          'BasicBlock: '
+  - BasicBlock:      ''
+  - String:          "\n"
+  - String:          'addss	'
+  - String:          ': '
+  - INST_addss:      '8'
+  - String:          "\n"
+  - String:          'addq	'
+  - String:          ': '
+  - INST_addq:       '1'
+  - String:          "\n"
+  - String:          'cmpq	'
+  - String:          ': '
+  - INST_cmpq:       '1'
+  - String:          "\n"
+  - String:          j
+  - String:          ': '
+  - INST_j:          '1'
+  - String:          "\n"
+...
+--- !Analysis
+Pass:            asm-printer
+Name:            InstructionMix
+DebugLoc:        { File: '<stdin>', Line: 5, Column: 5 }
+Function:        sum
+Args:
+  - String:          'BasicBlock: '
+  - BasicBlock:      ''
+  - String:          "\n"
+  - String:          j
+  - String:          ': '
+  - INST_j:          '1'
+  - String:          "\n"
+  - String:          'testq	'
+  - String:          ': '
+  - INST_testq:      '1'
+  - String:          "\n"
+...
+--- !Analysis
+Pass:            asm-printer
+Name:            InstructionMix
+DebugLoc:        { File: '<stdin>', Line: 5, Column: 5 }
+Function:        sum
+Args:
+  - String:          'BasicBlock: '
+  - BasicBlock:      ''
+  - String:          "\n"
+  - String:          'leaq	'
+  - String:          ': '
+  - INST_leaq:       '1'
+  - String:          "\n"
+  - String:          'xorl	'
+  - String:          ': '
+  - INST_xorl:       '1'
+  - String:          "\n"
+...
+--- !Analysis
+Pass:            asm-printer
+Name:            InstructionMix
+DebugLoc:        { File: '<stdin>', Line: 5, Column: 38 }
+Function:        sum
+Args:
+  - String:          'BasicBlock: '
+  - BasicBlock:      ''
+  - String:          "\n"
+  - String:          'addss	'
+  - String:          ': '
+  - INST_addss:      '1'
+  - String:          "\n"
+  - String:          'cmpq	'
+  - String:          ': '
+  - INST_cmpq:       '1'
+  - String:          "\n"
+  - String:          'incq	'
+  - String:          ': '
+  - INST_incq:       '1'
+  - String:          "\n"
+  - String:          j
+  - String:          ': '
+  - INST_j:          '1'
+  - String:          "\n"
+...
+--- !Analysis
+Pass:            asm-printer
+Name:            InstructionMix
+DebugLoc:        { File: '<stdin>', Line: 6, Column: 5 }
+Function:        sum
+Args:
+  - String:          'BasicBlock: '
+  - BasicBlock:      ''
+  - String:          "\n"
+  - String:          retq
+  - String:          ': '
+  - INST_retq:       '1'
+  - String:          "\n"
+...
+--- !Analysis
+Pass:            asm-printer
+Name:            InstructionCount
+DebugLoc:        { File: '<stdin>', Line: 3, Column: 0 }
+Function:        sum
+Args:
+  - NumInstructions: '34'
+  - String:          ' instructions in function'
+...
+--- !Missed
+Pass:            regalloc
+Name:            SpillReloadCopies
+DebugLoc:        { File: '<stdin>', Line: 8, Column: 1 }
+Function:        use
+Args:
+  - NumVRCopies:     '2'
+  - String:          ' virtual registers copies '
+  - TotalCopiesCost: '6.250000e-01'
+  - String:          ' total copies cost '
+  - String:          generated in function
+...
+--- !Analysis
+Pass:            prologepilog
+Name:            StackSize
+DebugLoc:        { File: '<stdin>', Line: 8, Column: 0 }
+Function:        use
+Args:
+  - NumStackBytes:   '0'
+  - String:          ' stack bytes in function '''
+  - Function:        use
+  - String:          ''''
+...
+--- !Analysis
+Pass:            asm-printer
+Name:            InstructionMix
+DebugLoc:        { File: '<stdin>', Line: 8, Column: 55 }
+Function:        use
+Args:
+  - String:          'BasicBlock: '
+  - BasicBlock:      ''
+  - String:          "\n"
+  - String:          j
+  - String:          ': '
+  - INST_j:          '1'
+  - String:          "\n"
+  - String:          'testl	'
+  - String:          ': '
+  - INST_testl:      '1'
+  - String:          "\n"
+...
+--- !Analysis
+Pass:            asm-printer
+Name:            InstructionMix
+DebugLoc:        { File: '<stdin>', Line: 8, Column: 55 }
+Function:        use
+Args:
+  - String:          'BasicBlock: '
+  - BasicBlock:      ''
+  - String:          "\n"
+  - String:          'cmpl	'
+  - String:          ': '
+  - INST_cmpl:       '1'
+  - String:          "\n"
+  - String:          j
+  - String:          ': '
+  - INST_j:          '1'
+  - String:          "\n"
+  - String:          'movl	'
+  - String:          ': '
+  - INST_movl:       '1'
+  - String:          "\n"
+...
+--- !Analysis
+Pass:            asm-printer
+Name:            InstructionMix
+Function:        use
+Args:
+  - String:          'BasicBlock: '
+  - BasicBlock:      ''
+  - String:          "\n"
+  - String:          'xorl	'
+  - String:          ': '
+  - INST_xorl:       '2'
+  - String:          "\n"
+  - String:          'jmp	'
+  - String:          ': '
+  - INST_jmp:        '1'
+  - String:          "\n"
+...
+--- !Analysis
+Pass:            asm-printer
+Name:            InstructionMix
+Function:        use
+Args:
+  - String:          'BasicBlock: '
+  - BasicBlock:      ''
+  - String:          "\n"
+  - String:          retq
+  - String:          ': '
+  - INST_retq:       '1'
+  - String:          "\n"
+  - String:          'xorl	'
+  - String:          ': '
+  - INST_xorl:       '1'
+  - String:          "\n"
+...
+--- !Analysis
+Pass:            asm-printer
+Name:            InstructionMix
+DebugLoc:        { File: '<stdin>', Line: 8, Column: 37 }
+Function:        use
+Args:
+  - String:          'BasicBlock: '
+  - BasicBlock:      ''
+  - String:          "\n"
+  - String:          'andl	'
+  - String:          ': '
+  - INST_andl:       '2'
+  - String:          "\n"
+  - String:          'movl	'
+  - String:          ': '
+  - INST_movl:       '2'
+  - String:          "\n"
+  - String:          'pxor	'
+  - String:          ': '
+  - INST_pxor:       '2'
+  - String:          "\n"
+  - String:          'shlq	'
+  - String:          ': '
+  - INST_shlq:       '1'
+  - String:          "\n"
+  - String:          'shrl	'
+  - String:          ': '
+  - INST_shrl:       '1'
+  - String:          "\n"
+  - String:          'xorl	'
+  - String:          ': '
+  - INST_xorl:       '1'
+  - String:          "\n"
+...
+--- !Analysis
+Pass:            asm-printer
+Name:            InstructionMix
+DebugLoc:        { File: '<stdin>', Line: 8, Column: 73 }
+Function:        use
+Args:
+  - String:          'BasicBlock: '
+  - BasicBlock:      ''
+  - String:          "\n"
+  - String:          'pshufd	'
+  - String:          ': '
+  - INST_pshufd:     '6'
+  - String:          "\n"
+  - String:          'pmuludq	'
+  - String:          ': '
+  - INST_pmuludq:    '4'
+  - String:          "\n"
+  - String:          'movdqu	'
+  - String:          ': '
+  - INST_movdqu:     '2'
+  - String:          "\n"
+  - String:          'paddd	'
+  - String:          ': '
+  - INST_paddd:      '2'
+  - String:          "\n"
+  - String:          'punpckldq	'
+  - String:          ': '
+  - INST_punpckldq:  '2'
+  - String:          "\n"
+  - String:          'addq	'
+  - String:          ': '
+  - INST_addq:       '1'
+  - String:          "\n"
+  - String:          'cmpq	'
+  - String:          ': '
+  - INST_cmpq:       '1'
+  - String:          "\n"
+  - String:          j
+  - String:          ': '
+  - INST_j:          '1'
+  - String:          "\n"
+...
+--- !Analysis
+Pass:            asm-printer
+Name:            InstructionMix
+DebugLoc:        { File: '<stdin>', Line: 8, Column: 37 }
+Function:        use
+Args:
+  - String:          'BasicBlock: '
+  - BasicBlock:      ''
+  - String:          "\n"
+  - String:          'paddd	'
+  - String:          ': '
+  - INST_paddd:      '3'
+  - String:          "\n"
+  - String:          'pshufd	'
+  - String:          ': '
+  - INST_pshufd:     '2'
+  - String:          "\n"
+  - String:          'cmpq	'
+  - String:          ': '
+  - INST_cmpq:       '1'
+  - String:          "\n"
+  - String:          j
+  - String:          ': '
+  - INST_j:          '1'
+  - String:          "\n"
+  - String:          'movd	'
+  - String:          ': '
+  - INST_movd:       '1'
+  - String:          "\n"
+...
+--- !Analysis
+Pass:            asm-printer
+Name:            InstructionMix
+DebugLoc:        { File: '<stdin>', Line: 8, Column: 73 }
+Function:        use
+Args:
+  - String:          'BasicBlock: '
+  - BasicBlock:      ''
+  - String:          "\n"
+  - String:          'addl	'
+  - String:          ': '
+  - INST_addl:       '1'
+  - String:          "\n"
+  - String:          'cmpq	'
+  - String:          ': '
+  - INST_cmpq:       '1'
+  - String:          "\n"
+  - String:          'imull	'
+  - String:          ': '
+  - INST_imull:      '1'
+  - String:          "\n"
+  - String:          'incq	'
+  - String:          ': '
+  - INST_incq:       '1'
+  - String:          "\n"
+  - String:          j
+  - String:          ': '
+  - INST_j:          '1'
+  - String:          "\n"
+  - String:          'movl	'
+  - String:          ': '
+  - INST_movl:       '1'
+  - String:          "\n"
+...
+--- !Analysis
+Pass:            asm-printer
+Name:            InstructionMix
+DebugLoc:        { File: '<stdin>', Line: 8, Column: 80 }
+Function:        use
+Args:
+  - String:          'BasicBlock: '
+  - BasicBlock:      ''
+  - String:          "\n"
+  - String:          retq
+  - String:          ': '
+  - INST_retq:       '1'
+  - String:          "\n"
+...
+--- !Analysis
+Pass:            asm-printer
+Name:            InstructionCount
+DebugLoc:        { File: '<stdin>', Line: 8, Column: 0 }
+Function:        use
+Args:
+  - NumInstructions: '53'
+  - String:          ' instructions in function'
+...

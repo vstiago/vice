@@ -1,0 +1,199 @@
+<stdin>:8:70: remark: 'sq' inlined into 'use' with (cost=-15030, threshold=337) at callsite use:0:70; [-Rpass=inline]
+    8 | int use(int *a, int n) { int t = 0; for (int i = 0; i < n; i++) t += sq(a[i]); return t; }
+      |                                                                      ^
+<stdin>:5:38: remark: loop not vectorized: cannot prove it is safe to reorder floating-point operations; allow reordering by specifying '#pragma clang loop vectorize(enable)' before the loop or by providing the compiler option '-ffast-math'. [-Rpass-analysis=loop-vectorize]
+    5 |     for (size_t i = 0; i < n; i++) s += v[i];
+      |                                      ^
+<stdin>:5:5: remark: loop not vectorized [-Rpass-missed=loop-vectorize]
+    5 |     for (size_t i = 0; i < n; i++) s += v[i];
+      |     ^
+<stdin>:5:5: remark: unrolled loop by a factor of 8 with run-time trip count [-Rpass=loop-unroll]
+<stdin>:8:37: remark: vectorized loop (vectorization width: 4, interleaved count: 2) [-Rpass=loop-vectorize]
+    8 | int use(int *a, int n) { int t = 0; for (int i = 0; i < n; i++) t += sq(a[i]); return t; }
+      |                                     ^
+<stdin>:8:73: remark: Cannot SLP vectorize list: vectorization was impossible with available vectorization factors [-Rpass-missed=slp-vectorizer]
+    8 | int use(int *a, int n) { int t = 0; for (int i = 0; i < n; i++) t += sq(a[i]); return t; }
+      |                                                                         ^
+<stdin>:3:7: remark: Canonicalize natural loops: IR instruction count changed from 101 to 104; Delta: 3 [-Rpass-analysis=size-info]
+    3 | float sum(const float *v, size_t n) {
+      |       ^
+<stdin>:3:7: remark: Canonicalize natural loops: Function: sum: IR instruction count changed from 62 to 65; Delta: 3 [-Rpass-analysis=size-info]
+<stdin>:3:7: remark: Loop Strength Reduction: IR instruction count changed from 104 to 105; Delta: 1 [-Rpass-analysis=size-info]
+<stdin>:3:7: remark: Loop Strength Reduction: Function: sum: IR instruction count changed from 65 to 66; Delta: 1 [-Rpass-analysis=size-info]
+<stdin>:3:7: remark: Loop Strength Reduction: IR instruction count changed from 105 to 113; Delta: 8 [-Rpass-analysis=size-info]
+<stdin>:3:7: remark: Loop Strength Reduction: Function: sum: IR instruction count changed from 66 to 74; Delta: 8 [-Rpass-analysis=size-info]
+<stdin>:3:7: remark: CodeGen Prepare: IR instruction count changed from 113 to 109; Delta: -4 [-Rpass-analysis=size-info]
+<stdin>:3:7: remark: CodeGen Prepare: Function: sum: IR instruction count changed from 65 to 70; Delta: 5 [-Rpass-analysis=size-info]
+<stdin>:3:1: remark: X86 DAG->DAG Instruction Selection: Function: sum: MI Instruction count changed from 0 to 54; Delta: 54 [-Rpass-analysis=size-info]
+    3 | float sum(const float *v, size_t n) {
+      | ^
+<stdin>:3:1: remark: Process Implicit Definitions: Function: sum: MI Instruction count changed from 54 to 53; Delta: -1 [-Rpass-analysis=size-info]
+<stdin>:3:1: remark: Eliminate PHI nodes for register allocation: Function: sum: MI Instruction count changed from 53 to 70; Delta: 17 [-Rpass-analysis=size-info]
+<stdin>:3:1: remark: Two-Address instruction pass: Function: sum: MI Instruction count changed from 70 to 83; Delta: 13 [-Rpass-analysis=size-info]
+<stdin>:3:1: remark: Register Coalescer: Function: sum: MI Instruction count changed from 83 to 41; Delta: -42 [-Rpass-analysis=size-info]
+<stdin>:3:1: remark: 1 virtual registers copies 6.250000e-01 total copies cost generated in function [-Rpass-missed=regalloc]
+<stdin>:3:1: remark: Virtual Register Rewriter: Function: sum: MI Instruction count changed from 41 to 38; Delta: -3 [-Rpass-analysis=size-info]
+<stdin>:3:1: remark: 0 stack bytes in function 'sum' [-Rpass-analysis=prologepilog]
+<stdin>:3:1: remark: Control Flow Optimizer: Function: sum: MI Instruction count changed from 38 to 34; Delta: -4 [-Rpass-analysis=size-info]
+<stdin>:3:1: remark: 
+Function: sum [-Rpass-analysis=stack-frame-layout]
+<stdin>:5:26: remark: BasicBlock: 
+j: 1
+testq	: 1
+ [-Rpass-analysis=asm-printer]
+    5 |     for (size_t i = 0; i < n; i++) s += v[i];
+      |                          ^
+<stdin>:5:5: remark: BasicBlock: 
+andl	: 1
+cmpq	: 1
+j: 1
+movl	: 1
+ [-Rpass-analysis=asm-printer]
+    5 |     for (size_t i = 0; i < n; i++) s += v[i];
+      |     ^
+<stdin>:3:7: remark: BasicBlock: 
+jmp	: 1
+xorl	: 1
+xorps	: 1
+ [-Rpass-analysis=asm-printer]
+    3 | float sum(const float *v, size_t n) {
+      |       ^
+<stdin>:3:7: remark: BasicBlock: 
+retq: 1
+xorps	: 1
+ [-Rpass-analysis=asm-printer]
+<stdin>:5:5: remark: BasicBlock: 
+andq	: 1
+xorl	: 1
+xorps	: 1
+ [-Rpass-analysis=asm-printer]
+    5 |     for (size_t i = 0; i < n; i++) s += v[i];
+      |     ^
+<stdin>:5:38: remark: BasicBlock: 
+addss	: 8
+addq	: 1
+cmpq	: 1
+j: 1
+ [-Rpass-analysis=asm-printer]
+    5 |     for (size_t i = 0; i < n; i++) s += v[i];
+      |                                      ^
+<stdin>:5:5: remark: BasicBlock: 
+j: 1
+testq	: 1
+ [-Rpass-analysis=asm-printer]
+    5 |     for (size_t i = 0; i < n; i++) s += v[i];
+      |     ^
+<stdin>:5:5: remark: BasicBlock: 
+leaq	: 1
+xorl	: 1
+ [-Rpass-analysis=asm-printer]
+<stdin>:5:38: remark: BasicBlock: 
+addss	: 1
+cmpq	: 1
+incq	: 1
+j: 1
+ [-Rpass-analysis=asm-printer]
+    5 |     for (size_t i = 0; i < n; i++) s += v[i];
+      |                                      ^
+<stdin>:6:5: remark: BasicBlock: 
+retq: 1
+ [-Rpass-analysis=asm-printer]
+    6 |     return s;
+      |     ^
+<stdin>:3:1: remark: 34 instructions in function [-Rpass-analysis=asm-printer]
+    3 | float sum(const float *v, size_t n) {
+      | ^
+<stdin>:8:5: remark: Canonicalize natural loops: IR instruction count changed from 109 to 110; Delta: 1 [-Rpass-analysis=size-info]
+    8 | int use(int *a, int n) { int t = 0; for (int i = 0; i < n; i++) t += sq(a[i]); return t; }
+      |     ^
+<stdin>:8:5: remark: Canonicalize natural loops: Function: use: IR instruction count changed from 39 to 40; Delta: 1 [-Rpass-analysis=size-info]
+<stdin>:8:5: remark: Loop Strength Reduction: IR instruction count changed from 110 to 111; Delta: 1 [-Rpass-analysis=size-info]
+<stdin>:8:5: remark: Loop Strength Reduction: Function: use: IR instruction count changed from 40 to 41; Delta: 1 [-Rpass-analysis=size-info]
+<stdin>:8:5: remark: Loop Strength Reduction: IR instruction count changed from 111 to 116; Delta: 5 [-Rpass-analysis=size-info]
+<stdin>:8:5: remark: Loop Strength Reduction: Function: use: IR instruction count changed from 41 to 46; Delta: 5 [-Rpass-analysis=size-info]
+<stdin>:8:5: remark: Expand reduction intrinsics: IR instruction count changed from 116 to 120; Delta: 4 [-Rpass-analysis=size-info]
+<stdin>:8:5: remark: Expand reduction intrinsics: Function: use: IR instruction count changed from 40 to 50; Delta: 10 [-Rpass-analysis=size-info]
+<stdin>:8:5: remark: CodeGen Prepare: IR instruction count changed from 120 to 119; Delta: -1 [-Rpass-analysis=size-info]
+<stdin>:8:5: remark: CodeGen Prepare: Function: use: IR instruction count changed from 50 to 49; Delta: -1 [-Rpass-analysis=size-info]
+<stdin>:8:1: remark: X86 DAG->DAG Instruction Selection: Function: use: MI Instruction count changed from 0 to 70; Delta: 70 [-Rpass-analysis=size-info]
+    8 | int use(int *a, int n) { int t = 0; for (int i = 0; i < n; i++) t += sq(a[i]); return t; }
+      | ^
+<stdin>:8:1: remark: Eliminate PHI nodes for register allocation: Function: use: MI Instruction count changed from 70 to 87; Delta: 17 [-Rpass-analysis=size-info]
+<stdin>:8:1: remark: Two-Address instruction pass: Function: use: MI Instruction count changed from 87 to 106; Delta: 19 [-Rpass-analysis=size-info]
+<stdin>:8:1: remark: Register Coalescer: Function: use: MI Instruction count changed from 106 to 60; Delta: -46 [-Rpass-analysis=size-info]
+<stdin>:8:1: remark: 2 virtual registers copies 6.250000e-01 total copies cost generated in function [-Rpass-missed=regalloc]
+<stdin>:8:1: remark: Virtual Register Rewriter: Function: use: MI Instruction count changed from 60 to 57; Delta: -3 [-Rpass-analysis=size-info]
+<stdin>:8:1: remark: 0 stack bytes in function 'use' [-Rpass-analysis=prologepilog]
+<stdin>:8:1: remark: Control Flow Optimizer: Function: use: MI Instruction count changed from 57 to 53; Delta: -4 [-Rpass-analysis=size-info]
+<stdin>:8:1: remark: 
+Function: use [-Rpass-analysis=stack-frame-layout]
+<stdin>:8:55: remark: BasicBlock: 
+j: 1
+testl	: 1
+ [-Rpass-analysis=asm-printer]
+    8 | int use(int *a, int n) { int t = 0; for (int i = 0; i < n; i++) t += sq(a[i]); return t; }
+      |                                                       ^
+<stdin>:8:55: remark: BasicBlock: 
+cmpl	: 1
+j: 1
+movl	: 1
+ [-Rpass-analysis=asm-printer]
+<stdin>:8:5: remark: BasicBlock: 
+xorl	: 2
+jmp	: 1
+ [-Rpass-analysis=asm-printer]
+    8 | int use(int *a, int n) { int t = 0; for (int i = 0; i < n; i++) t += sq(a[i]); return t; }
+      |     ^
+<stdin>:8:5: remark: BasicBlock: 
+retq: 1
+xorl	: 1
+ [-Rpass-analysis=asm-printer]
+<stdin>:8:37: remark: BasicBlock: 
+andl	: 2
+movl	: 2
+pxor	: 2
+shlq	: 1
+shrl	: 1
+xorl	: 1
+ [-Rpass-analysis=asm-printer]
+    8 | int use(int *a, int n) { int t = 0; for (int i = 0; i < n; i++) t += sq(a[i]); return t; }
+      |                                     ^
+<stdin>:8:73: remark: BasicBlock: 
+pshufd	: 6
+pmuludq	: 4
+movdqu	: 2
+paddd	: 2
+punpckldq	: 2
+addq	: 1
+cmpq	: 1
+j: 1
+ [-Rpass-analysis=asm-printer]
+    8 | int use(int *a, int n) { int t = 0; for (int i = 0; i < n; i++) t += sq(a[i]); return t; }
+      |                                                                         ^
+<stdin>:8:37: remark: BasicBlock: 
+paddd	: 3
+pshufd	: 2
+cmpq	: 1
+j: 1
+movd	: 1
+ [-Rpass-analysis=asm-printer]
+    8 | int use(int *a, int n) { int t = 0; for (int i = 0; i < n; i++) t += sq(a[i]); return t; }
+      |                                     ^
+<stdin>:8:73: remark: BasicBlock: 
+addl	: 1
+cmpq	: 1
+imull	: 1
+incq	: 1
+j: 1
+movl	: 1
+ [-Rpass-analysis=asm-printer]
+    8 | int use(int *a, int n) { int t = 0; for (int i = 0; i < n; i++) t += sq(a[i]); return t; }
+      |                                                                         ^
+<stdin>:8:80: remark: BasicBlock: 
+retq: 1
+ [-Rpass-analysis=asm-printer]
+    8 | int use(int *a, int n) { int t = 0; for (int i = 0; i < n; i++) t += sq(a[i]); return t; }
+      |                                                                                ^
+<stdin>:8:1: remark: 53 instructions in function [-Rpass-analysis=asm-printer]
+    8 | int use(int *a, int n) { int t = 0; for (int i = 0; i < n; i++) t += sq(a[i]); return t; }
+      | ^

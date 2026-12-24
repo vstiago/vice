@@ -90,6 +90,17 @@ Every compiler adapter outputs one editor-agnostic JSON schema:
       "message": "unused variable 'x'"
     }
   ],
+  "remarks": [
+    {
+      "kind": "missed",
+      "pass_name": "loop-vectorize",
+      "message": "loop not vectorized",
+      "file_id": 0,
+      "line": 5,
+      "column": 5,
+      "function": "sum"
+    }
+  ],
   "raw_stderr": "",
   "stats": { "compile_ms": 38, "instruction_count": 2, "raw_bytes": 1240 }
 }
@@ -102,6 +113,7 @@ Key schema invariants:
 - `kind` is one of `"label" | "instruction" | "directive" | "data" | "comment"`.
 - `severity` is one of `"error" | "warning" | "note"` (Clang optimization remarks map to `"note"`).
 - `error_kind` is `null` when `ok: true`, or `"compile_error" | "compiler_not_found" | "timeout" | "internal_error" | "cancelled"` (`"cancelled"` added in Schema v1.x when a run is superseded or explicitly cancelled).
+- `remarks[]` (additive Schema v1.x field, empty unless the request opts in with `"remarks": "missed" | "passed" | "analysis" | "all"`) holds normalized optimization remarks parsed by the pure `parsers/opt_remarks.py` (LLVM `-fsave-optimization-record` YAML subset, GCC `-fopt-info-all`, Clang `-Rpass*`, rustc `-C remark=all`). `kind` is `"passed" | "missed" | "analysis"`; `file_id` indexes `files[]` (`<stdin>`/`<anon>`/runner temp sources normalize to `0`); `file_id`/`line`/`column` are `null` when the compiler reported no location (never `0`).
 
 ### 2.4 Compilation, Cross-Platform Parsing & Batched Demangling
 - **Stdin compilation**: Prefer piping unsaved buffers via `stdin` (`-x <lang> - -o -`) with `-iquote <source_dir>` and `cwd` set to `compile_commands.json`'s `directory` (or `<source_dir>`). This preserves relative `#include "..."` resolution, avoids temp-file leaks and Windows file-locking bugs, and makes primary-file vs header isolation straightforward. When a compiler requires a file path, write inside a `TemporaryDirectory` and close the handle before spawning.

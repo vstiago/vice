@@ -53,7 +53,7 @@ src/vice_core/
 ├── mcp_server.py        # Zero-dep MCP v3 stdio server (`vice mcp`, 7 tools)
 ├── cli.py               # Standalone CLI (`compile`, `diff`, `passes`, `inspect`, `explain`, `list-compilers`, `trust`, `serve`, `mcp`)
 ├── adapters/            # 18 registered adapter IDs from 16 modules + `custom` (c_cpp, cuda, mlir, llvm_ir, llvm_mca, wasm, objdump, preprocess, rust, msvc, go, zig, python_dis, python_ast, java, sqlite_vdbe, custom)
-└── parsers/             # Pure parsers (gas, ptx, sass, mlir, llvm_ir, llvm_mca, wasm, objdump, masm, plan9, python_dis, python_ast, javap, sqlite_vdbe, opt_pipeline, diagnostics)
+└── parsers/             # Pure parsers (gas, ptx, sass, mlir, llvm_ir, llvm_mca, wasm, objdump, masm, plan9, python_dis, python_ast, javap, sqlite_vdbe, opt_pipeline, opt_remarks, diagnostics)
 
 plugin/vice.vim          # Commands (:Vice*), <Plug> mappings, global options, highlight autocmds
 autoload/vice/
