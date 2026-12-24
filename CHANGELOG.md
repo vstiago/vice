@@ -5,6 +5,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Fixed
+- **Windows Trust-Store Concurrency**: `WorkspaceTrustStore` now serializes in-process writers with a per-file `threading.Lock`, polls `msvcrt` `LK_NBLCK` with millisecond backoff instead of `LK_LOCK`'s 1 s retries, retries transient Windows sharing violations on read/replace, and raises (instead of silently wiping `trust.json`) when the store is unreadable during `trust()`/`revoke()` (#255).
+
 ---
 
 ## [0.5.0] - 2026-12-20 — M12 + M13 Release
