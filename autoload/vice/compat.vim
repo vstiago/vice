@@ -11,12 +11,16 @@ let s:nvim_diag_ns = has('nvim') ? nvim_create_namespace('vice_diagnostics') : 0
 let s:nvim_jumps_ns = has('nvim') ? nvim_create_namespace('vice_jumps') : 0
 let s:nvim_heatmap_ns = has('nvim') ? nvim_create_namespace('vice_heatmap') : 0
 let s:nvim_inlined_ns = has('nvim') ? nvim_create_namespace('vice_inlined') : 0
+let s:nvim_remarks_ns = has('nvim') ? nvim_create_namespace('vice_remarks') : 0
 let s:vim_reg_matches = {}
 let s:signs_defined = 0
 let s:metric_prop_defined = 0
 let s:jump_prop_defined = 0
 let s:heat_prop_defined = 0
 let s:inlined_prop_defined = 0
+let s:remark_props_defined = 0
+let s:remark_hl = {'missed': 'ViceRemarkMissed', 'passed': 'ViceRemarkPassed', 'analysis': 'ViceRemarkAnalysis'}
+let s:remark_sign_text = {'missed': 'R!', 'passed': 'R+', 'analysis': 'R?'}
 
 function! vice#compat#hl_count() abort
   return s:hl_count
@@ -38,6 +42,9 @@ function! vice#compat#ensure_signs_defined() abort
   call sign_define('ViceHeatCoolSign', {'linehl': 'ViceHeatCool'})
   call sign_define('ViceHeatWarmSign', {'linehl': 'ViceHeatWarm'})
   call sign_define('ViceHeatHotSign', {'linehl': 'ViceHeatHot'})
+  for [l:kind, l:hl] in items(s:remark_hl)
+    call sign_define(l:hl . 'Sign', {'text': s:remark_sign_text[l:kind], 'texthl': l:hl})
+  endfor
   let s:signs_defined = 1
 endfunction
 
@@ -67,6 +74,9 @@ function! vice#compat#define_default_highlights(...) abort
     execute l:hi . ' ViceHeatCool ctermbg=194 guibg=#e8f5e9'
     execute l:hi . ' ViceHeatWarm ctermbg=230 guibg=#fff3cd'
     execute l:hi . ' ViceHeatHot  ctermbg=224 guibg=#fde2e2'
+    execute l:hi . ' ViceRemarkMissed   ctermfg=166 guifg=#b35900 cterm=italic gui=italic'
+    execute l:hi . ' ViceRemarkPassed   ctermfg=28  guifg=#2e7d32 cterm=italic gui=italic'
+    execute l:hi . ' ViceRemarkAnalysis ctermfg=244 guifg=#7a7a7a cterm=italic gui=italic'
     execute l:hilink . ' ViceDiffAdd DiffAdd'
     execute l:hilink . ' ViceDiffDelete DiffDelete'
     execute l:hilink . ' ViceDiffChange DiffChange'
@@ -95,6 +105,9 @@ function! vice#compat#define_default_highlights(...) abort
     execute l:hi . ' ViceHeatCool ctermbg=22  guibg=#172b1f'
     execute l:hi . ' ViceHeatWarm ctermbg=58  guibg=#362c14'
     execute l:hi . ' ViceHeatHot  ctermbg=52  guibg=#3d1a1f'
+    execute l:hi . ' ViceRemarkMissed   ctermfg=215 guifg=#e5a050 cterm=italic gui=italic'
+    execute l:hi . ' ViceRemarkPassed   ctermfg=114 guifg=#8fbf7f cterm=italic gui=italic'
+    execute l:hi . ' ViceRemarkAnalysis ctermfg=245 guifg=#8b949e cterm=italic gui=italic'
     execute l:hilink . ' ViceDiffAdd DiffAdd'
     execute l:hilink . ' ViceDiffDelete DiffDelete'
     execute l:hilink . ' ViceDiffChange DiffChange'
@@ -779,4 +792,127 @@ function! vice#compat#set_inlined(bufnr, notes) abort
     endfor
   endif
   return l:applied
+endfunction
+
+" ---------------------------------------------------------------------------
+" Optimization remarks: Neovim extmark virtual text, Vim 9 virtual-text props,
+" Vim 8.2 (or g:vice_remarks_virtual_text = 0) fallback to bufnr-keyed signs.
+" ---------------------------------------------------------------------------
+
+function! vice#compat#remark_highlight(kind) abort
+  return get(s:remark_hl, a:kind, 'ViceRemarkAnalysis')
+endfunction
+
+function! vice#compat#clear_remarks(bufnr) abort
+  if !bufexists(a:bufnr)
+    return
+  endif
+  if has('nvim')
+    call nvim_buf_clear_namespace(a:bufnr, s:nvim_remarks_ns, 0, -1)
+    return
+  endif
+  call sign_unplace('vice_remarks', {'buffer': a:bufnr})
+  if has('textprop') && exists('*prop_remove') && s:remark_props_defined
+    for l:hl in values(s:remark_hl)
+      silent! call prop_remove({'type': l:hl . 'Prop', 'bufnr': a:bufnr, 'all': 1})
+    endfor
+  endif
+endfunction
+
+function! s:ensure_remark_props() abort
+  if s:remark_props_defined
+    return 1
+  endif
+  if !has('textprop') || !exists('*prop_add') || !exists('*prop_type_add')
+    return 0
+  endif
+  for l:hl in values(s:remark_hl)
+    if empty(prop_type_get(l:hl . 'Prop'))
+      silent! call prop_type_add(l:hl . 'Prop', {'highlight': l:hl})
+    endif
+  endfor
+  let s:remark_props_defined = 1
+  return 1
+endfunction
+
+" by_line: {'<lnum>': {'line', 'kind', 'label', ...}} (see vice#view#group_remarks_by_line).
+" Returns the display backend used: 'virtual', 'signs' or 'none'.
+function! vice#compat#set_remarks(bufnr, by_line) abort
+  if !bufexists(a:bufnr)
+    return 'none'
+  endif
+  call vice#compat#clear_remarks(a:bufnr)
+  if empty(a:by_line)
+    return 'none'
+  endif
+  let l:virtual = get(g:, 'vice_remarks_virtual_text', 1)
+
+  if has('nvim')
+    let l:max_ln = nvim_buf_line_count(a:bufnr)
+    for l:g in values(a:by_line)
+      let l:ln = get(l:g, 'line', 0)
+      if l:ln < 1 || l:ln > l:max_ln
+        continue
+      endif
+      let l:hl = vice#compat#remark_highlight(l:g.kind)
+      let l:opts = {'priority': 16}
+      if l:virtual
+        let l:opts.virt_text = [['  ' . l:g.label, l:hl]]
+        let l:opts.virt_text_pos = 'eol'
+      else
+        let l:opts.sign_text = get(s:remark_sign_text, l:g.kind, 'R?')
+        let l:opts.sign_hl_group = l:hl
+      endif
+      call nvim_buf_set_extmark(a:bufnr, s:nvim_remarks_ns, l:ln - 1, 0, l:opts)
+    endfor
+    return l:virtual ? 'virtual' : 'signs'
+  endif
+
+  let l:max_ln = len(getbufline(a:bufnr, 1, '$'))
+  if l:virtual && s:ensure_remark_props()
+    let l:ok = 1
+    for l:g in values(a:by_line)
+      let l:ln = get(l:g, 'line', 0)
+      if l:ln < 1 || l:ln > l:max_ln
+        continue
+      endif
+      try
+        call prop_add(l:ln, 0, {
+              \ 'bufnr': a:bufnr,
+              \ 'type': vice#compat#remark_highlight(l:g.kind) . 'Prop',
+              \ 'text': '  ' . l:g.label,
+              \ 'text_align': 'after',
+              \ })
+      catch
+        " Vim 8.2 without virtual-text props: fall back to signs + echo.
+        let l:ok = 0
+        break
+      endtry
+    endfor
+    if l:ok
+      return 'virtual'
+    endif
+    call vice#compat#clear_remarks(a:bufnr)
+  endif
+
+  call vice#compat#ensure_signs_defined()
+  let l:signs = []
+  for l:g in values(a:by_line)
+    let l:ln = get(l:g, 'line', 0)
+    if l:ln < 1 || l:ln > l:max_ln
+      continue
+    endif
+    call add(l:signs, {
+          \ 'id': 0,
+          \ 'group': 'vice_remarks',
+          \ 'name': vice#compat#remark_highlight(l:g.kind) . 'Sign',
+          \ 'buffer': a:bufnr,
+          \ 'lnum': l:ln,
+          \ 'priority': 15,
+          \ })
+  endfor
+  if !empty(l:signs)
+    call sign_placelist(l:signs)
+  endif
+  return 'signs'
 endfunction

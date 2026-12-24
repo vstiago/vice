@@ -138,6 +138,8 @@ function! vice#core#open(compiler_id, extra_args) abort
         \ 'stale': 0,
         \ 'snapshot': v:null,
         \ 'snapshot_diff_seq': 0,
+        \ 'remarks': vice#core#default_remarks_mode(),
+        \ 'remarks_filter': '',
         \ }
 
   let l:sess.mirrors[l:pane.pane_id] = l:pane
@@ -248,6 +250,7 @@ function! vice#core#compile_pane(src_bufnr, pane_id) abort
         \ 'demangle': l:pane.demangle ? v:true : v:false,
         \ 'buffer_tick': l:tick,
         \ 'timeout_ms': get(g:, 'vice_timeout_ms', 10000),
+        \ 'remarks': get(l:pane, 'remarks', 'off'),
         \ }
 
   let l:req_id = vice#rpc#request(
@@ -329,47 +332,89 @@ function! vice#core#set_flags(extra_args) abort
   call vice#core#compile_all_mirrors(l:sess.src_bufnr)
 endfunction
 
-function! s:toggle_remarks_on_pane(pane, pattern) abort
-  let l:has_remarks = !empty(filter(copy(a:pane.extra_args), 'v:val =~# "^-Rpass"'))
-  let l:cleaned = filter(copy(a:pane.extra_args), 'v:val !~# "^-Rpass"')
-  if l:has_remarks && empty(a:pattern)
-    let a:pane.extra_args = l:cleaned
-    let l:enabled = 0
-  else
-    let l:pat = empty(a:pattern) ? '.*' : a:pattern
-    let a:pane.extra_args = l:cleaned + [
-          \ '-Rpass=' . l:pat,
-          \ '-Rpass-missed=' . l:pat,
-          \ '-Rpass-analysis=' . l:pat,
-          \ ]
-    let l:enabled = 1
-  endif
-  call vice#view#update_pane_status(a:pane)
-  return l:enabled
+" Optimization remarks (Schema v1.x `remarks` request mode). The engine
+" collects and filters remarks server-side; the editor only picks the mode.
+let s:remark_modes = ['missed', 'passed', 'analysis', 'all', 'off']
+
+function! vice#core#remark_modes() abort
+  return copy(s:remark_modes)
 endfunction
 
-function! vice#core#toggle_remarks(pattern) abort
-  let l:cur = bufnr('%')
-  let l:pane = vice#core#get_pane_for_buf(l:cur)
-  if !empty(l:pane)
-    let l:enabled = s:toggle_remarks_on_pane(l:pane, a:pattern)
-    call vice#compat#notify('Optimization remarks ' . (l:enabled ? 'enabled' : 'disabled'), 'info')
-    call vice#core#compile_pane(l:pane.src_bufnr, l:pane.pane_id)
-    return l:enabled
-  endif
+function! vice#core#complete_remarks(arglead, cmdline, cursorpos) abort
+  return filter(copy(s:remark_modes), {_, m -> stridx(m, a:arglead) == 0})
+endfunction
 
-  let l:sess = vice#core#get_session(l:cur)
-  if empty(l:sess)
-    call vice#compat#notify('No active vice pane for current buffer.', 'warn')
-    return 0
+function! s:valid_remark_mode(mode) abort
+  return type(a:mode) == v:t_string && index(s:remark_modes, a:mode) >= 0
+endfunction
+
+function! vice#core#default_remarks_mode() abort
+  let l:mode = get(g:, 'vice_remarks', 'off')
+  return s:valid_remark_mode(l:mode) ? l:mode : 'off'
+endfunction
+
+function! s:toggle_on_mode() abort
+  let l:mode = get(g:, 'vice_remarks_default', 'missed')
+  return s:valid_remark_mode(l:mode) && l:mode !=# 'off' ? l:mode : 'missed'
+endfunction
+
+" Resolves a :ViceRemarks argument into [mode, pass_filter] or [] on error.
+" '' toggles off <-> g:vice_remarks_default; a known mode selects it; any other
+" token is the legacy pass-name regex (e.g. `loop-vectorize`) => mode 'all'.
+function! s:resolve_remarks_arg(arg, current) abort
+  let l:a = trim(a:arg)
+  if empty(l:a)
+    return a:current ==# 'off' ? [s:toggle_on_mode(), ''] : ['off', '']
   endif
-  let l:enabled = 0
-  for l:p in values(l:sess.mirrors)
-    let l:enabled = s:toggle_remarks_on_pane(l:p, a:pattern)
+  if s:valid_remark_mode(tolower(l:a))
+    return [tolower(l:a), '']
+  endif
+  try
+    call match('', l:a)
+  catch
+    call vice#compat#notify('Invalid remarks pass filter: ' . l:a, 'error')
+    return []
+  endtry
+  return ['all', l:a]
+endfunction
+
+function! vice#core#remarks(arg) abort
+  let [l:sess, l:panes] = s:snapshot_target_panes(bufnr('%'))
+  if empty(l:sess) || empty(l:panes)
+    call vice#compat#notify('No active vice pane for current buffer.', 'warn')
+    return ''
+  endif
+  let l:resolved = s:resolve_remarks_arg(a:arg, get(l:panes[0], 'remarks', 'off'))
+  if empty(l:resolved)
+    return ''
+  endif
+  let [l:mode, l:filter] = l:resolved
+  for l:p in l:panes
+    let l:p.remarks = l:mode
+    let l:p.remarks_filter = l:filter
+    " Drop flags injected by the pre-v0.6 `-Rpass` implementation.
+    call filter(l:p.extra_args, {_, a -> a !~# '^-Rpass'})
+    call vice#view#update_pane_status(l:p)
   endfor
-  call vice#compat#notify('Optimization remarks ' . (l:enabled ? 'enabled' : 'disabled'), 'info')
-  call vice#core#compile_all_mirrors(l:sess.src_bufnr)
-  return l:enabled
+  if l:mode ==# 'off'
+    for l:p in l:panes
+      if type(l:p.last_result) == v:t_dict
+        let l:p.last_result.remarks = []
+      endif
+    endfor
+  endif
+  call vice#view#render_remarks(l:sess)
+  let l:label = l:mode ==# 'off' ? 'disabled' : (l:mode . (empty(l:filter) ? '' : (' /' . l:filter . '/')))
+  call vice#compat#notify('Optimization remarks: ' . l:label, 'info')
+  for l:p in l:panes
+    call vice#core#compile_pane(l:sess.src_bufnr, l:p.pane_id)
+  endfor
+  return l:mode
+endfunction
+
+" Back-compat alias for the pre-v0.6 Lua/Vimscript API.
+function! vice#core#toggle_remarks(pattern) abort
+  return vice#core#remarks(a:pattern)
 endfunction
 
 function! vice#core#toggle_syntax() abort
@@ -710,6 +755,7 @@ function! vice#core#on_dst_closed(dst_bufnr) abort
     call vice#view#render_highlights(l:sess)
     call vice#view#render_metrics(l:sess)
     call vice#view#render_diagnostics(l:sess)
+    call vice#view#render_remarks(l:sess)
     call vice#view#refresh_semantic_diff(l:sess)
   endif
 endfunction
@@ -727,6 +773,8 @@ function! s:cleanup_session_only(src_bufnr) abort
     call vice#compat#clear_highlights(a:src_bufnr)
     call vice#compat#clear_metrics(a:src_bufnr)
     call vice#compat#clear_diagnostics(a:src_bufnr)
+    call vice#compat#clear_remarks(a:src_bufnr)
+    call vice#view#clear_remarks_list(a:src_bufnr)
   endif
 endfunction
 

@@ -313,3 +313,14 @@ def test_compilation_result_without_remarks_key_is_backward_compatible() -> None
     payload["remarks"] = [{"kind": "nope", "message": "m"}]
     with pytest.raises(ValueError):
         CompilationResult.from_dict(payload)
+
+
+def test_editor_compile_result_fixture_is_valid_schema_v1() -> None:
+    """The headless-editor fixture must stay a valid CompilationResult with remarks."""
+    text = (FIXTURES / "compile_result_loops.json").read_text(encoding="utf-8")
+    res = CompilationResult.from_json(text)
+    assert res.ok
+    kinds = {r.kind for r in res.remarks}
+    assert kinds == {"missed", "passed", "analysis"}
+    missed_lines = sorted({r.line for r in res.remarks if r.kind == "missed" and r.file_id == 0})
+    assert missed_lines == [3, 5, 8]

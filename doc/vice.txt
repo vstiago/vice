@@ -54,11 +54,31 @@ engine asynchronously over binary NDJSON JSON-RPC 2.0.
         Replace the compiler flags on the current mirror (or all mirrors of
         the current source buffer) and recompile immediately.
 
-:ViceRemarks [pattern]                                          *:ViceRemarks*
-        Toggle Clang optimization remarks (`-Rpass`, `-Rpass-missed`,
-        `-Rpass-analysis`) on the active mirror(s) and recompile immediately.
-        Remarks appear as `note` diagnostics right on the corresponding source
-        lines. Pass an optional pass regex (e.g., `:ViceRemarks loop-vectorize`).
+:ViceRemarks [missed|passed|analysis|all|off]                  *:ViceRemarks*
+        Show compiler optimization remarks inline on the source buffer and
+        recompile immediately. The engine collects them opt-in (Clang
+        optimization records / `-Rpass*`, GCC `-fopt-info`, rustc
+        `-C remark=all`) and returns structured Schema v1.x `remarks`.
+        Without an argument the command toggles between `off` and
+        |g:vice_remarks_default|; `<Tab>` completes the modes. Inside a
+        `vice://` pane it applies to that pane only, otherwise to every mirror
+        of the source buffer. Any other argument is treated as a pass-name
+        regex filter with mode `all` (e.g., `:ViceRemarks loop-vectorize`).
+        Rendering:
+        - Neovim: end-of-line extmark virtual text.
+        - Vim 9: virtual-text properties (`text_align: 'after'`).
+        - Vim 8.2 (or |g:vice_remarks_virtual_text| `= 0`): `R!`/`R+`/`R?`
+          signs keyed by `bufnr`, echoing the remark when the cursor lands on
+          the line.
+        One label per line shows the most important remark (missed > passed >
+        analysis) plus `(+N)` for the rest; highlight groups are
+        `ViceRemarkMissed`, `ViceRemarkPassed` and `ViceRemarkAnalysis`. All
+        remarks also populate a quickfix list titled `'vice remarks'` (see
+        |g:vice_remarks_list|), replaced in place on every recompile without
+        clobbering your current `:grep`/`:make` list. Use `]r` / `[r` in the
+        source buffer to jump between remark lines. Compilers without remark
+        support (e.g. `zig`, `llvm-ir`, `preprocess`) report a `note`
+        diagnostic instead.
 
 :ViceExplain [mnemonic]                                         *:ViceExplain*
         Display an offline instruction reference (286 opcodes across 7 ISAs:
@@ -178,6 +198,8 @@ Available `<Plug>` targets:
     <Plug>(ViceMcaHeatmap)
     <Plug>(ViceShowInlined)
     <Plug>(ViceRemarks)
+    <Plug>(ViceRemarkNext)
+    <Plug>(ViceRemarkPrev)
     <Plug>(ViceExplain)
     <Plug>(ViceSnapshot)
     <Plug>(VicePasses)
@@ -192,6 +214,11 @@ Buffer-local mappings inside `vice://` output panes:
     `K`          Show offline opcode explanation (`:ViceExplain`)
     `gd` / `<CR>` Jump to branch/call target label (adds to jumplist; `<C-o>` returns)
     `gD`         Jump to inlined source header file & line for the current instruction
+
+Buffer-local mappings in the source buffer while `:ViceRemarks` is active
+(skipped if `]r`/`[r` are already mapped or |g:vice_remark_mappings| is `0`):
+    `]r` / `[r`  Jump to next / previous source line with an optimization remark
+                 (accepts a count, honours 'wrapscan')
 
 Buffer-local mappings inside `:VicePasses` panes:
     `]p` / `[p`  Step to next / previous optimization pass
@@ -280,7 +307,29 @@ Vim users set global variables; Neovim users may call
         diagnostics (title `'vice diagnostics'`; foreign location lists such
         as ALE or `:lgrep` are preserved when clearing). Set to `0` to disable
         location-list updates. Neovim always publishes diagnostics via
-        `vim.diagnostic` instead.
+        `vim.diagnostic` instead. When `0`, vice also never touches the
+        quickfix/location list for `:ViceRemarks` (both editors).
+
+`g:vice_remarks`           (default: `'off'`)                  *g:vice_remarks*
+        Remarks mode for newly opened mirrors (`'off'`, `'missed'`,
+        `'passed'`, `'analysis'`, `'all'`).
+
+`g:vice_remarks_default`   (default: `'missed'`)       *g:vice_remarks_default*
+        Mode enabled when `:ViceRemarks` is run without an argument.
+
+`g:vice_remarks_virtual_text` (default: `1`)      *g:vice_remarks_virtual_text*
+        Render remarks as end-of-line virtual text. `0` (or Vim 8.2 without
+        virtual-text properties) uses signs plus echo-on-cursor instead.
+
+`g:vice_remarks_list`      (default: `'quickfix'`)        *g:vice_remarks_list*
+        Where to list remarks: `'quickfix'`, `'loclist'` (source window) or
+        `'none'`.
+
+`g:vice_remarks_max_width` (default: `100`)          *g:vice_remarks_max_width*
+        Maximum characters of a remark virtual-text label (`0` = unlimited).
+
+`g:vice_remark_mappings`   (default: `1`)              *g:vice_remark_mappings*
+        Install buffer-local `]r`/`[r` in the source buffer.
 
 ==============================================================================
 5. NEOVIM LUA API                                                  *vice-lua*
@@ -301,6 +350,11 @@ Neovim users can configure and invoke `vice` from Lua: >lua
       python_cmd = "",
       prefer_bundled_core = true,
       diagnostics_loclist = true,
+      remarks = "off",           -- default mode for new mirrors
+      remarks_default = "missed",
+      remarks_virtual_text = true,
+      remarks_list = "quickfix", -- "quickfix", "loclist", or "none"
+      remark_mappings = true,
       keymaps = {
         open = "<leader>vo",
         compare = "<leader>vc",
@@ -316,6 +370,7 @@ Neovim users can configure and invoke `vice` from Lua: >lua
         passes = "<leader>vp",
         preprocess = "<leader>vE",
         context = "<leader>vx",
+        remarks = "<leader>vr",
       },
     })
 <
@@ -323,7 +378,8 @@ Unknown option or keymap keys emit a warning via `vim.notify`.
 Available Lua functions: `open()`, `compare()`, `close()`, `set_flags()`,
 `toggle_highlights()`, `toggle_syntax()`, `toggle_demangle()`,
 `toggle_metrics()`, `toggle_jumps()`, `mca_heatmap()`, `toggle_inlined()`,
-`toggle_reg_highlight()`, `toggle_remarks()`, `explain()`, `snapshot()`,
+`toggle_reg_highlight()`, `remarks()` (alias `toggle_remarks()`),
+`remark_next()`, `remark_prev()`, `explain()`, `snapshot()`,
 `passes()`, `preprocess()`, `inspect_bin()`, `trust()`, `list_compilers()`,
 `check_health()`, and `context()`.
 

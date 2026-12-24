@@ -60,7 +60,7 @@ autoload/vice/
 ├── bootstrap.vim        # Zero-install Python 3.11+ engine discovery & health checks
 ├── rpc.vim              # Async NDJSON client (Neovim jobstart + Vim job_start) & crash backoff
 ├── core.vim             # Multi-pane session manager, debounce, :ViceCompare, :ViceSnapshot [git], :ViceInspectBin, :ViceTrust
-├── view.vim             # Scroll-safe rendering, highlights, CFG arrows, MCA heatmap, inlined gD, reg/SSA hl, K hover, gd, folding
+├── view.vim             # Scroll-safe rendering, highlights, CFG arrows, MCA heatmap, inlined gD, remarks/]r, reg/SSA hl, K hover, gd, folding
 ├── passes.vim           # Interactive two-pane :VicePasses LLVM & MLIR optimization pipeline explorer
 ├── context.vim          # :ViceContext Markdown/JSON AI context exporter
 └── compat.vim           # Vim/Neovim compatibility shim (extmarks vs signs/matchaddpos/textprops/popups)

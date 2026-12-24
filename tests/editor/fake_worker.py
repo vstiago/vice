@@ -15,6 +15,10 @@ Behaviour is selected by the request method:
 - ``crash``: exits immediately with status 3.
 - ``pid``: replies with the worker process id.
 - ``shutdown``: replies ``{"ok": true}`` and exits 0.
+- ``compile``: replies with the Schema v1 ``CompilationResult`` JSON fixture named
+  by ``VICE_FAKE_COMPILE_FIXTURE`` (``request_id``/``buffer_tick`` echoed and
+  ``remarks`` filtered by the request's ``remarks`` mode, like ``vice serve``).
+- ``last_compile``: replies with the params of the most recent ``compile``.
 - anything else: JSON-RPC ``-32601`` error.
 
 Notifications (no ``id``) are recorded but never answered. When
@@ -44,6 +48,28 @@ def _result(req_id: object, result: object) -> bytes:
     return _encode({"jsonrpc": "2.0", "id": req_id, "result": result})
 
 
+_REMARK_MODE_KINDS = {
+    "off": (),
+    "missed": ("missed",),
+    "passed": ("passed",),
+    "analysis": ("analysis",),
+    "all": ("missed", "passed", "analysis"),
+}
+
+
+def _fake_compile(req_id: object, params: dict[str, object]) -> dict[str, object]:
+    fixture = os.environ.get("VICE_FAKE_COMPILE_FIXTURE", "")
+    with open(fixture, encoding="utf-8") as fh:
+        result = dict(json.load(fh))
+    result["request_id"] = req_id
+    result["buffer_tick"] = params.get("buffer_tick")
+    kinds = _REMARK_MODE_KINDS.get(str(params.get("remarks", "off")), ())
+    remarks = result.get("remarks", [])
+    if isinstance(remarks, list):
+        result["remarks"] = [r for r in remarks if isinstance(r, dict) and r.get("kind") in kinds]
+    return result
+
+
 def main() -> int:
     args = sys.argv[1:]
     if "-c" in args:
@@ -56,6 +82,7 @@ def main() -> int:
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
 
     held: list[object] = []
+    last_compile: dict[str, object] = {}
     while True:
         raw = sys.stdin.buffer.readline()
         if not raw:
@@ -92,6 +119,12 @@ def main() -> int:
             return 3
         elif method == "pid":
             _write(_result(req_id, {"pid": os.getpid()}))
+        elif method == "compile":
+            params = msg.get("params")
+            last_compile = dict(params) if isinstance(params, dict) else {}
+            _write(_result(req_id, _fake_compile(req_id, last_compile)))
+        elif method == "last_compile":
+            _write(_result(req_id, last_compile))
         elif method == "shutdown":
             _write(_result(req_id, {"ok": True}))
             return 0

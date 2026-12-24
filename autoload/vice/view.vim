@@ -330,6 +330,11 @@ function! vice#view#update_pane_status(pane, ...) abort
   if !empty(l:badge)
     let l:status .= ' ' . l:badge
   endif
+  let l:rmode = get(a:pane, 'remarks', 'off')
+  if l:rmode !=# 'off'
+    let l:rfilter = get(a:pane, 'remarks_filter', '')
+    let l:status .= ' [remarks:' . l:rmode . (empty(l:rfilter) ? '' : ('/' . l:rfilter . '/')) . ']'
+  endif
   if bufexists(a:pane.dst_bufnr)
     call setbufvar(a:pane.dst_bufnr, 'vice_status', l:status)
   endif
@@ -499,6 +504,305 @@ function! vice#view#render_diagnostics(sess) abort
   call vice#compat#set_diagnostics(a:sess.src_bufnr, l:merged)
 endfunction
 
+" ---------------------------------------------------------------------------
+" Optimization remarks (:ViceRemarks)
+" ---------------------------------------------------------------------------
+
+let s:remark_rank = {'missed': 3, 'passed': 2, 'analysis': 1}
+let s:remark_list_title = 'vice remarks'
+let s:remark_echo_line = {}
+
+function! s:remark_sort(a, b) abort
+  if a:a.line != a:b.line
+    return a:a.line - a:b.line
+  endif
+  return a:a.col - a:b.col
+endfunction
+
+" Primary-file remarks from every pane with remarks enabled, de-duplicated and
+" sorted by (line, col). Remarks without a source location stay in the result
+" (and :ViceContext) but cannot be anchored to a buffer line.
+function! vice#view#collect_remarks(sess) abort
+  let l:items = []
+  if empty(a:sess)
+    return l:items
+  endif
+  let l:multi = len(a:sess.mirrors) > 1
+  let l:seen = {}
+  for l:pid in vice#view#sorted_pane_ids(a:sess.mirrors)
+    let l:pane = a:sess.mirrors[l:pid]
+    if get(l:pane, 'remarks', 'off') ==# 'off' || type(l:pane.last_result) != v:t_dict
+      continue
+    endif
+    let l:filter = get(l:pane, 'remarks_filter', '')
+    let l:prefix = l:multi ? ('[' . get(l:pane, 'compiler_id', 'vice') . '] ') : ''
+    let l:remarks = get(l:pane.last_result, 'remarks', [])
+    if type(l:remarks) != v:t_list
+      continue
+    endif
+    for l:r in l:remarks
+      if type(l:r) != v:t_dict
+        continue
+      endif
+      let l:fid = get(l:r, 'file_id', v:null)
+      let l:lnum = get(l:r, 'line', v:null)
+      if type(l:fid) != v:t_number || l:fid != 0 || type(l:lnum) != v:t_number || l:lnum < 1
+        continue
+      endif
+      let l:pass = get(l:r, 'pass_name', '')
+      if !empty(l:filter) && l:pass !~# l:filter
+        continue
+      endif
+      let l:kind = get(l:r, 'kind', 'analysis')
+      if !has_key(s:remark_rank, l:kind)
+        let l:kind = 'analysis'
+      endif
+      let l:col = get(l:r, 'column', v:null)
+      let l:msg = get(l:r, 'message', '')
+      let l:key = l:lnum . '|' . l:kind . '|' . l:pass . '|' . l:msg
+      if has_key(l:seen, l:key)
+        continue
+      endif
+      let l:seen[l:key] = 1
+      let l:func = get(l:r, 'function', v:null)
+      call add(l:items, {
+            \ 'line': l:lnum,
+            \ 'col': type(l:col) == v:t_number && l:col >= 1 ? l:col : 1,
+            \ 'kind': l:kind,
+            \ 'pass_name': l:pass,
+            \ 'message': l:msg,
+            \ 'function': type(l:func) == v:t_string ? l:func : '',
+            \ 'text': l:prefix . '[' . l:kind . '] ' . (empty(l:pass) ? '' : (l:pass . ': ')) . l:msg,
+            \ })
+    endfor
+  endfor
+  return sort(l:items, function('s:remark_sort'))
+endfunction
+
+" One virtual-text label per source line: the most important remark kind wins
+" (missed > passed > analysis) and the rest are summarised as "(+N)".
+function! vice#view#group_remarks_by_line(items) abort
+  let l:by_line = {}
+  for l:it in a:items
+    let l:k = string(l:it.line)
+    if !has_key(l:by_line, l:k)
+      let l:by_line[l:k] = {'line': l:it.line, 'kind': l:it.kind, 'text': l:it.text, 'count': 1}
+      continue
+    endif
+    let l:g = l:by_line[l:k]
+    let l:g.count += 1
+    if s:remark_rank[l:it.kind] > s:remark_rank[l:g.kind]
+      let l:g.kind = l:it.kind
+      let l:g.text = l:it.text
+    endif
+  endfor
+  let l:max_width = get(g:, 'vice_remarks_max_width', 100)
+  for l:g in values(l:by_line)
+    let l:label = l:g.text
+    if l:max_width > 0 && strchars(l:label) > l:max_width
+      let l:label = strcharpart(l:label, 0, l:max_width - 1) . '…'
+    endif
+    if l:g.count > 1
+      let l:label .= ' (+' . (l:g.count - 1) . ')'
+    endif
+    let l:g.label = l:label
+  endfor
+  return l:by_line
+endfunction
+
+function! s:remarks_list_target() abort
+  if !get(g:, 'vice_diagnostics_loclist', 1)
+    return 'none'
+  endif
+  let l:target = get(g:, 'vice_remarks_list', 'quickfix')
+  return index(['quickfix', 'loclist', 'none'], l:target) >= 0 ? l:target : 'quickfix'
+endfunction
+
+" Finds the quickfix/location list owned by vice (by title) so updates replace
+" it in place without clobbering the user's current :grep/:make list.
+function! s:find_remarks_list(winid) abort
+  let l:last = a:winid > 0 ? getloclist(a:winid, {'nr': '$'}).nr : getqflist({'nr': '$'}).nr
+  let l:nr = l:last
+  while l:nr >= 1
+    let l:info = a:winid > 0 ? getloclist(a:winid, {'nr': l:nr, 'title': 1}) : getqflist({'nr': l:nr, 'title': 1})
+    if get(l:info, 'title', '') ==# s:remark_list_title
+      return l:nr
+    endif
+    let l:nr -= 1
+  endwhile
+  return 0
+endfunction
+
+function! s:set_remarks_list(src_bufnr, items, target) abort
+  if a:target ==# 'none'
+    return
+  endif
+  let l:winid = 0
+  if a:target ==# 'loclist'
+    let l:winid = bufwinid(a:src_bufnr)
+    if l:winid == -1
+      return
+    endif
+  endif
+  let l:nr = s:find_remarks_list(l:winid)
+  if l:nr == 0 && empty(a:items)
+    return
+  endif
+  let l:qf_items = []
+  for l:it in a:items
+    call add(l:qf_items, {
+          \ 'bufnr': a:src_bufnr,
+          \ 'lnum': l:it.line,
+          \ 'col': l:it.col,
+          \ 'type': l:it.kind ==# 'missed' ? 'W' : 'I',
+          \ 'text': l:it.text . (empty(l:it.function) ? '' : (' (in ' . l:it.function . ')')),
+          \ })
+  endfor
+  let l:what = {'title': s:remark_list_title, 'items': l:qf_items}
+  if l:nr > 0
+    let l:what.nr = l:nr
+    let l:action = 'r'
+  else
+    let l:action = ' '
+  endif
+  if l:winid > 0
+    call setloclist(l:winid, [], l:action, l:what)
+  else
+    call setqflist([], l:action, l:what)
+  endif
+endfunction
+
+function! vice#view#clear_remarks_list(src_bufnr) abort
+  let l:target = s:remarks_list_target()
+  if l:target ==# 'none'
+    return
+  endif
+  if l:target ==# 'loclist' && bufwinid(a:src_bufnr) == -1
+    return
+  endif
+  call s:set_remarks_list(a:src_bufnr, [], l:target)
+endfunction
+
+function! vice#view#render_remarks(sess) abort
+  if empty(a:sess) || !bufexists(a:sess.src_bufnr)
+    return []
+  endif
+  let l:items = vice#view#collect_remarks(a:sess)
+  let a:sess.remarks_items = l:items
+  let a:sess.remarks_by_line = vice#view#group_remarks_by_line(l:items)
+  let l:active = 0
+  for l:pane in values(a:sess.mirrors)
+    if get(l:pane, 'remarks', 'off') !=# 'off'
+      let l:active = 1
+      break
+    endif
+  endfor
+  let a:sess.remarks_display = vice#compat#set_remarks(a:sess.src_bufnr, a:sess.remarks_by_line)
+  if l:active || !empty(get(a:sess, 'remarks_listed', []))
+    call s:set_remarks_list(a:sess.src_bufnr, l:items, s:remarks_list_target())
+  endif
+  let a:sess.remarks_listed = copy(l:items)
+  if l:active
+    call vice#view#install_remark_mappings(a:sess.src_bufnr)
+  endif
+  return l:items
+endfunction
+
+" Buffer-local ]r / [r in the source buffer (never overriding user mappings).
+function! vice#view#install_remark_mappings(src_bufnr) abort
+  if !get(g:, 'vice_remark_mappings', 1) || bufnr('%') != a:src_bufnr || get(b:, 'vice_remark_maps', 0)
+    return
+  endif
+  if empty(maparg(']r', 'n'))
+    nmap <buffer> <silent> ]r <Plug>(ViceRemarkNext)
+  endif
+  if empty(maparg('[r', 'n'))
+    nmap <buffer> <silent> [r <Plug>(ViceRemarkPrev)
+  endif
+  let b:vice_remark_maps = 1
+endfunction
+
+function! s:echo_remark(text) abort
+  let l:max = &columns - 12
+  let l:msg = (l:max > 10 && strchars(a:text) > l:max) ? (strcharpart(a:text, 0, l:max - 1) . '…') : a:text
+  echo l:msg
+endfunction
+
+" Jumps to the next (dir > 0) / previous (dir < 0) source line with a remark,
+" honouring 'wrapscan'. Returns the target line or 0.
+function! vice#view#remark_jump(dir, ...) abort
+  let l:sess = vice#core#get_session(bufnr('%'))
+  if empty(l:sess) || bufnr('%') != l:sess.src_bufnr
+    call vice#compat#notify(']r/[r work in the source buffer of an active vice session.', 'warn')
+    return 0
+  endif
+  let l:lines = map(keys(get(l:sess, 'remarks_by_line', {})), 'str2nr(v:val)')
+  if empty(l:lines)
+    call vice#compat#notify('No optimization remarks (try :ViceRemarks all).', 'warn')
+    return 0
+  endif
+  call sort(l:lines, 'n')
+  let l:count = a:0 > 0 && a:1 > 0 ? a:1 : 1
+  let l:cur = line('.')
+  let l:target = 0
+  while l:count > 0
+    let l:next = 0
+    if a:dir > 0
+      for l:ln in l:lines
+        if l:ln > l:cur
+          let l:next = l:ln
+          break
+        endif
+      endfor
+      if l:next == 0 && &wrapscan
+        let l:next = l:lines[0]
+      endif
+    else
+      for l:ln in reverse(copy(l:lines))
+        if l:ln < l:cur
+          let l:next = l:ln
+          break
+        endif
+      endfor
+      if l:next == 0 && &wrapscan
+        let l:next = l:lines[-1]
+      endif
+    endif
+    if l:next == 0
+      break
+    endif
+    let l:target = l:next
+    let l:cur = l:next
+    let l:count -= 1
+  endwhile
+  if l:target == 0
+    return 0
+  endif
+  normal! m'
+  call cursor(l:target, 1)
+  let l:g = get(l:sess.remarks_by_line, string(l:target), {})
+  if !empty(l:g)
+    call s:echo_remark(l:g.label)
+  endif
+  return l:target
+endfunction
+
+" Vim 8.2 / no-virtual-text fallback: echo the remark of the cursor line.
+function! s:echo_remark_on_cursor(sess) abort
+  if get(a:sess, 'remarks_display', '') !=# 'signs'
+    return
+  endif
+  let l:key = string(a:sess.src_bufnr)
+  let l:g = get(get(a:sess, 'remarks_by_line', {}), string(line('.')), {})
+  if !empty(l:g)
+    call s:echo_remark(l:g.label)
+    let s:remark_echo_line[l:key] = 1
+  elseif get(s:remark_echo_line, l:key, 0)
+    echo ''
+    let s:remark_echo_line[l:key] = 0
+  endif
+endfunction
+
 function! vice#view#on_compile_response(src_bufnr, pane_id, sent_tick, err, res) abort
   let l:sess = vice#core#get_session(a:src_bufnr)
   if empty(l:sess) || !has_key(l:sess.mirrors, a:pane_id)
@@ -551,6 +855,7 @@ function! vice#view#on_compile_response(src_bufnr, pane_id, sent_tick, err, res)
     call vice#view#render_jumps(l:pane)
     call vice#view#render_heatmap(l:pane)
     call vice#view#render_inlined(l:pane)
+    call vice#view#render_remarks(l:sess)
     call vice#view#refresh_semantic_diff(l:sess)
   elseif get(a:res, 'error_kind', '') ==# 'cancelled'
     " Schema v1.x: a cancelled run was superseded by a newer request; leave the
@@ -600,6 +905,9 @@ function! vice#view#on_cursor_moved(bufnr) abort
   let l:sess = vice#core#get_session(a:bufnr)
   if !empty(l:sess) && a:bufnr != l:sess.src_bufnr
     call vice#view#highlight_reg_under_cursor(a:bufnr)
+  endif
+  if !empty(l:sess) && a:bufnr == l:sess.src_bufnr
+    call s:echo_remark_on_cursor(l:sess)
   endif
 
   if s:syncing || !get(g:, 'vice_sync_cursor', 1) || empty(l:sess)
