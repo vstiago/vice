@@ -12,6 +12,7 @@ from vice_core.demangle import Demangler
 from vice_core.flag_policy import RUSTC_POLICY, FlagPolicy
 from vice_core.parsers.diagnostics import parse_diagnostics as parse_stderr_diagnostics
 from vice_core.parsers.gas import ParsedAssembly, parse_gas_assembly
+from vice_core.parsers.opt_remarks import RawRemark, parse_rustc_remarks
 from vice_core.process_utils import probe_rustc_cached
 from vice_core.schema import CommandSpec, CompileRequest, CompilerInfo, Diagnostic
 
@@ -103,6 +104,9 @@ class RustcAdapter:
             argv.extend(["-C", "debuginfo=1"])
         if req.syntax == "intel" and is_x86_target(effective_target):
             argv.extend(["-C", "llvm-args=-x86-asm-syntax=intel"])
+        # Opt-in LLVM optimization remarks on stderr (stable, -Z-free).
+        if req.remarks != "off" and not any(arg.startswith("remark=") for arg in combined):
+            argv.extend(["-C", "remark=all"])
 
         argv.extend(combined)
         argv.append("-")
@@ -138,6 +142,11 @@ class RustcAdapter:
     def parse_diagnostics(self, stderr: str, req: CompileRequest) -> tuple[Diagnostic, ...]:
         _ = req
         return parse_stderr_diagnostics(stderr)
+
+    def parse_remarks(self, remarks_text: str, stderr: str, req: CompileRequest) -> list[RawRemark]:
+        """Parse ``-C remark=all`` notes from rustc stderr."""
+        _ = (remarks_text, req)
+        return parse_rustc_remarks(stderr)
 
     def compiler_info(self, spec: CommandSpec) -> CompilerInfo:
         exe = spec.argv[0]

@@ -448,6 +448,12 @@ GNU_CC_POLICY = FlagPolicy(
         r"-m(no-)?(" + _alt(_GNU_M_DASHED) + r")",
         r"-m(" + _alt(_GNU_M_VALUED) + r")=[A-Za-z0-9_.,+-]{1,128}",
         r"-R(pass|pass-missed|pass-analysis)=[^\x00\r\n]{1,128}",
+        # Optimization-remark controls that never name an output file. Record
+        # *paths* (-foptimization-record-file=, -fsave-optimization-record,
+        # -fopt-info-*=<file>) stay rejected: vice owns the temp record file.
+        r"-foptimization-record-passes=[A-Za-z0-9_.*|-]{1,128}",
+        r"-fdiagnostics-show-hotness",
+        r"-fdiagnostics-hotness-threshold=(auto|\d{1,9})",
     ),
     value_flags=(
         ValueFlag("-D", is_macro_definition),
@@ -599,6 +605,7 @@ _RUST_CODEGEN_KEYS: tuple[str, ...] = (
     "panic",
     "relocation-model",
     "relro-level",
+    "remark",
     "soft-float",
     "strip",
     "symbol-mangling-version",
@@ -787,6 +794,10 @@ GNU_CC_PROJECT_DENIED: tuple[DeniedFlag, ...] = (
     DeniedFlag("-fpass-plugin", joiners=("=",)),
     DeniedFlag("-dumpdir", separate=True),
     DeniedFlag("-dumpbase", separate=True),
+    # Optimization-record outputs: vice writes records only to its private temp dir.
+    DeniedFlag("-foptimization-record-file", joiners=("=",)),
+    DeniedFlag("-fsave-optimization-record", joiners=("=",)),
+    DeniedFlag("-fopt-info", joiners=("=", "-")),
 )
 
 JAVAC_PROJECT_DENIED: tuple[DeniedFlag, ...] = (

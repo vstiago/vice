@@ -110,10 +110,15 @@ class CompileRequest:
     timeout_ms: int = 10_000
     max_output_bytes: int = 4 * 1024 * 1024
     max_lines: int = 50_000
+    #: Opt-in optimization remarks (Schema v1.x): ``off`` (default) never adds
+    #: remark flags; other modes collect remarks and keep only that kind.
+    remarks: RemarksMode = "off"
 
     def __post_init__(self) -> None:
         if self.syntax not in VALID_SYNTAX_FLAVORS:
             raise ValueError(f"Invalid syntax flavor: {self.syntax!r}")
+        if self.remarks not in VALID_REMARKS_MODES:
+            raise ValueError(f"Invalid remarks mode: {self.remarks!r}")
         if self.timeout_ms <= 0:
             raise ValueError("timeout_ms must be positive")
         if self.max_output_bytes <= 0:
@@ -149,6 +154,7 @@ class CompileRequest:
             "timeout_ms": self.timeout_ms,
             "max_output_bytes": self.max_output_bytes,
             "max_lines": self.max_lines,
+            "remarks": self.remarks,
         }
 
     @classmethod
@@ -157,6 +163,9 @@ class CompileRequest:
         syntax_raw = _require_str(raw.get("syntax", "intel"), "syntax")
         if syntax_raw not in VALID_SYNTAX_FLAVORS:
             raise ValueError(f"Invalid syntax flavor: {syntax_raw!r}")
+        remarks_raw = _require_str(raw.get("remarks", "off"), "remarks")
+        if remarks_raw not in VALID_REMARKS_MODES:
+            raise ValueError(f"Invalid remarks mode: {remarks_raw!r}")
         req_id = raw.get("request_id")
         if req_id is not None and (isinstance(req_id, bool) or not isinstance(req_id, (int, str))):
             raise ValueError("request_id must be an int, string, or null")
@@ -183,6 +192,7 @@ class CompileRequest:
                 raw.get("max_output_bytes", 4 * 1024 * 1024), "max_output_bytes"
             ),
             max_lines=_require_int(raw.get("max_lines", 50_000), "max_lines"),
+            remarks=cast(RemarksMode, remarks_raw),
         )
 
 
@@ -199,6 +209,11 @@ class CommandSpec:
     temp_suffix: str = ".cpp"
     input_placeholder: str = "{input}"
     output_placeholder: str = "{output}"
+    #: Optional argv placeholder (e.g. ``"{remarks}"``; empty = disabled) replaced
+    #: with a runner-owned temp file path for compiler optimization records
+    #: (``-foptimization-record-file={remarks}``). The file only ever lives inside
+    #: the runner's private temp directory and is read back capped.
+    remarks_placeholder: str = ""
     target: str = ""
 
     def __post_init__(self) -> None:

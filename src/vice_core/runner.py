@@ -39,6 +39,10 @@ class RunResult:
     not_found: bool = False
     cancelled: bool = False
     compile_ms: int = 0
+    #: Contents of the optional optimization-record temp file (``CommandSpec.remarks_placeholder``).
+    remarks_text: str = ""
+    #: True when the optimization-record file exceeded ``max_output_bytes``.
+    remarks_truncated: bool = False
 
 
 #: Slice used to re-check ``cancel_event`` while waiting for the child.
@@ -133,9 +137,13 @@ def run_command_spec(
     with contextlib.ExitStack() as stack:
         argv = list(spec.argv)
         output_file: Path | None = None
+        remarks_file: Path | None = None
         tmp_dir: Path | None = None
+        wants_remarks = bool(spec.remarks_placeholder) and any(
+            spec.remarks_placeholder in arg for arg in argv
+        )
 
-        if spec.input_mode == "file" or spec.output_mode == "file":
+        if spec.input_mode == "file" or spec.output_mode == "file" or wants_remarks:
             tmp_dir_str = stack.enter_context(
                 tempfile.TemporaryDirectory(prefix="vice_", ignore_cleanup_errors=True)
             )
@@ -153,6 +161,11 @@ def run_command_spec(
         if spec.output_mode == "file" and tmp_dir is not None:
             output_file = tmp_dir / "output.s"
             argv = [arg.replace(spec.output_placeholder, str(output_file)) for arg in argv]
+
+        if wants_remarks and tmp_dir is not None:
+            # Optimization records only ever live inside the private temp dir.
+            remarks_file = tmp_dir / "remarks.opt"
+            argv = [arg.replace(spec.remarks_placeholder, str(remarks_file)) for arg in argv]
 
         env: dict[str, str] | None = None
         if spec.env:
@@ -214,6 +227,7 @@ def run_command_spec(
                 cancel_event=cancel_event,
                 on_process_start=on_process_start,
                 output_file=output_file,
+                remarks_file=remarks_file,
             )
         finally:
             tree.close()
@@ -233,6 +247,7 @@ def _supervise(
     cancel_event: threading.Event | None,
     on_process_start: Callable[[subprocess.Popen[bytes]], None] | None,
     output_file: Path | None,
+    remarks_file: Path | None = None,
 ) -> RunResult:
     if on_process_start is not None:
         on_process_start(proc)
@@ -326,6 +341,8 @@ def _supervise(
         raw_out = raw_stdout
         total_out = seen_stdout
 
+    remarks_text, remarks_truncated = _read_capped_text(remarks_file, max_output_bytes)
+
     elapsed_ms = int((time.monotonic() - start) * 1000)
 
     return RunResult(
@@ -339,4 +356,21 @@ def _supervise(
         not_found=False,
         cancelled=cancelled,
         compile_ms=elapsed_ms,
+        remarks_text=remarks_text,
+        remarks_truncated=remarks_truncated,
     )
+
+
+def _read_capped_text(path: Path | None, max_bytes: int) -> tuple[str, bool]:
+    """Read at most ``max_bytes`` of ``path`` as UTF-8 (missing/unreadable -> empty)."""
+    if path is None:
+        return "", False
+    try:
+        with path.open("rb") as fh:
+            raw = fh.read(max_bytes + 1)
+    except OSError:
+        return "", False
+    truncated = len(raw) > max_bytes
+    if truncated:
+        raw = raw[:max_bytes]
+    return raw.decode("utf-8", errors="replace").replace("\r\n", "\n"), truncated

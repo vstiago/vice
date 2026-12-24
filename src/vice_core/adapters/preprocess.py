@@ -142,6 +142,10 @@ def parse_preprocessed_output(
 class PreprocessAdapter(ClangAdapter):
     """Runs C/C++ preprocessor (``clang -E`` or fallback ``gcc -E``) for live macro inspection."""
 
+    #: Preprocessing runs no optimization passes.
+    supports_remarks = False
+    remarks_unsupported_reason = "the preprocess view runs no optimization passes"
+
     def __init__(
         self,
         *,
