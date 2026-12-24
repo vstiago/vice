@@ -272,5 +272,110 @@ def test_mcp_v2_analyze_performance_live_clang(tmp_path: Path) -> None:
     assert sc["metrics"]["instruction_count"] >= 2
     assert isinstance(sc["remarks"], list)
     assert len(sc["remarks"]) >= 1
+    # Structured Schema v1.x OptRemark dicts from parsers/opt_remarks.py.
+    assert all(set(r) >= {"kind", "pass_name", "message", "file_id", "line"} for r in sc["remarks"])
+    assert any(r["kind"] == "passed" and r["pass_name"] == "inline" for r in sc["remarks"])
+    assert sc["remarks_summary"]["total"] == len(sc["remarks"])
+    assert isinstance(sc["files"], list) and sc["files"]
     if sc["mca_available"]:
         assert sc["metrics"]["mca"]["block_rthroughput"] is not None
+
+
+_REMARKS_FIXTURE = REPO_ROOT / "tests/fixtures/remarks/compile_result_loops.json"
+
+
+def _mcp_call(
+    srv: McpServer, name: str, args: dict[str, object], req_id: int = 1
+) -> dict[str, object]:
+    out = io.BytesIO()
+    req = {
+        "jsonrpc": "2.0",
+        "id": req_id,
+        "method": "tools/call",
+        "params": {"name": name, "arguments": args},
+    }
+    srv.handle_line((json.dumps(req) + "\n").encode("utf-8"), out)
+    return dict(json.loads(out.getvalue().decode("utf-8")))
+
+
+def test_mcp_tool_schemas_expose_remarks_modes(tmp_path: Path) -> None:
+    from vice_core.mcp_server import TOOLS_SPEC
+
+    by_name = {t["name"]: t for t in TOOLS_SPEC}
+    perf = by_name["analyze_performance"]["inputSchema"]["properties"]
+    assert perf["remarks"]["enum"] == ["missed", "passed", "analysis", "all"]
+    assert perf["remarks"]["default"] == "all"
+    assert "default" not in perf["remarks_pattern"]
+    comp = by_name["compile_code"]["inputSchema"]["properties"]
+    assert comp["remarks"]["enum"] == ["off", "missed", "passed", "analysis", "all"]
+    assert comp["remarks"]["default"] == "off"
+    assert "-Rpass" not in by_name["analyze_performance"]["description"]
+
+
+def test_mcp_analyze_performance_reuses_structured_remarks_offline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """analyze_performance must forward the opt-in remarks mode and return Schema v1.x remarks."""
+    import vice_core.mcp_server as mcp_mod
+    from vice_core.schema import CompilationResult, CompileRequest, CompilerInfo
+
+    fixture = CompilationResult.from_json(_REMARKS_FIXTURE.read_text(encoding="utf-8"))
+    seen: list[CompileRequest] = []
+
+    def fake_compile(req: CompileRequest, **_: object) -> CompilationResult:
+        seen.append(req)
+        if req.compiler_id == "llvm-mca":
+            return CompilationResult(
+                ok=False,
+                error_kind="compiler_not_found",
+                compiler=CompilerInfo(id="llvm-mca", executable="llvm-mca"),
+            )
+        kinds = {"all": {"missed", "passed", "analysis"}}.get(req.remarks, {req.remarks})
+        return CompilationResult.from_dict(
+            {
+                **fixture.to_dict(),
+                "remarks": [r.to_dict() for r in fixture.remarks if r.kind in kinds],
+            }
+        )
+
+    monkeypatch.setattr(mcp_mod, "compile_source", fake_compile)
+    reg = CompilerRegistry(user_config_path=tmp_path / "missing.toml", load_plugins=False)
+    srv = McpServer(registry=reg, trust_store=WorkspaceTrustStore(tmp_path / "trust.json"))
+
+    resp = _mcp_call(srv, "analyze_performance", {"source_text": "int f(void);\n"})
+    sc = resp["result"]["structuredContent"]  # type: ignore[index]
+    assert seen[0].remarks == "all"
+    assert not any(a.startswith("-Rpass") for a in seen[0].extra_args)
+    assert sc["remarks_summary"] == {
+        "passed": 3,
+        "missed": 4,
+        "analysis": len(fixture.remarks) - 7,
+        "total": len(fixture.remarks),
+    }
+    assert sc["remarks"][0] == fixture.remarks[0].to_dict()
+    assert sc["files"] == list(fixture.files)
+
+    seen.clear()
+    resp = _mcp_call(
+        srv,
+        "analyze_performance",
+        {"source_text": "x", "remarks": "missed", "remarks_pattern": "^loop-"},
+        req_id=2,
+    )
+    sc = resp["result"]["structuredContent"]  # type: ignore[index]
+    assert seen[0].remarks == "missed"
+    assert [(r["kind"], r["pass_name"], r["line"]) for r in sc["remarks"]] == [
+        ("missed", "loop-vectorize", 5)
+    ]
+    assert sc["remarks_summary"]["total"] == 1
+
+    for bad in ({"remarks": "off"}, {"remarks": "bogus"}, {"remarks_pattern": "(unclosed"}):
+        err = _mcp_call(srv, "analyze_performance", {"source_text": "x", **bad}, req_id=3)
+        assert err["error"]["code"] == -32602, bad  # type: ignore[index]
+
+    seen.clear()
+    resp = _mcp_call(srv, "compile_code", {"source_text": "x", "remarks": "passed"}, req_id=4)
+    assert seen[0].remarks == "passed"
+    assert {r["kind"] for r in resp["result"]["structuredContent"]["remarks"]} == {"passed"}  # type: ignore[index]
+    err = _mcp_call(srv, "compile_code", {"source_text": "x", "remarks": 3}, req_id=5)
+    assert err["error"]["code"] == -32602  # type: ignore[index]

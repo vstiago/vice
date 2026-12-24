@@ -1347,6 +1347,11 @@ ViceRemarks all
 call s:wait('len(filter(copy(get(s:sess, "remarks_items", [])), "v:val.kind ==# ''analysis''")) > 0', 5000)
 let s:r.all_kinds = uniq(sort(map(copy(s:sess.remarks_items), 'v:val.kind')))
 let s:r.all_count = len(s:sess.remarks_items)
+let s:ctx = vice#context#build_dict(s:src, 1, 8)
+let s:r.ctx_remarks = map(copy(s:ctx.mirrors[0].remarks), {_, x -> [x.kind, x.line]})
+let s:r.ctx_summary = s:ctx.mirrors[0].remarks_summary
+let s:r.ctx_md = vice#context#format_markdown(s:ctx)
+let s:r.ctx_json = json_decode(json_encode(vice#context#build_dict(s:src, 5, 5)))
 ViceRemarks loop-vectorize
 call s:wait('s:pane.last_request_id > 0 && !get(s:pane, "compiling", 0)', 5000)
 sleep 100m
@@ -1417,6 +1422,21 @@ qa!
 
     assert res["all_kinds"] == ["analysis", "missed", "passed"], res
     assert int(str(res["all_count"])) > len(items), res
+    ctx_remarks = res["ctx_remarks"]
+    assert isinstance(ctx_remarks, list) and len(ctx_remarks) == 10, res
+    assert [k for k, _ in ctx_remarks[:4]] == ["missed"] * 4, res
+    assert ctx_remarks[0] == ["missed", 3], res
+    ctx_summary = res["ctx_summary"]
+    assert isinstance(ctx_summary, dict)
+    assert ctx_summary["missed"] == 4 and ctx_summary["passed"] == 3, res
+    assert ctx_summary["omitted"] == ctx_summary["total"] - 10, res
+    assert "Optimization remarks (top 10 of" in str(res["ctx_md"]), res
+    assert "`missed` line 5: loop-vectorize: loop not vectorized (in `sum`)" in str(res["ctx_md"])
+    ctx_json = res["ctx_json"]
+    assert isinstance(ctx_json, dict)
+    line5 = ctx_json["mirrors"][0]
+    assert line5["remarks_summary"]["total"] == 10, res
+    assert {r["line"] for r in line5["remarks"]} == {5}, res
     assert res["filter_mode"] == ["all", "loop-vectorize"], res
     assert res["filter_passes"] == ["loop-vectorize"], res
 

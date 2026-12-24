@@ -23,6 +23,7 @@
     "onCommand:vice.setFlags",
     "onCommand:vice.trustConfig",
     "onCommand:vice.toggleMetrics",
+    "onCommand:vice.toggleRemarks",
     "onCommand:vice.close"
   ],
   "main": "./dist/extension.js",
@@ -47,6 +48,10 @@
       {
         "command": "vice.toggleMetrics",
         "title": "Vice: Toggle Instruction Count CodeLens"
+      },
+      {
+        "command": "vice.toggleRemarks",
+        "title": "Vice: Toggle Remarks"
       },
       {
         "command": "vice.close",
@@ -90,6 +95,18 @@
           "type": "boolean",
           "default": false,
           "description": "Show [N insns] CodeLens instruction counts above mapped source lines."
+        },
+        "vice.remarks": {
+          "type": "string",
+          "enum": ["off", "missed", "passed", "analysis", "all"],
+          "default": "off",
+          "description": "Optimization remarks collected on activation (Clang optimization records, GCC -fopt-info, rustc -C remark), shown as after-line decorations."
+        },
+        "vice.remarksDefault": {
+          "type": "string",
+          "enum": ["missed", "passed", "analysis", "all"],
+          "default": "missed",
+          "description": "Remarks mode enabled by `Vice: Toggle Remarks`."
         }
       }
     }

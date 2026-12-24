@@ -23,6 +23,7 @@ local OPTION_MAP = {
   remarks_list = "vice_remarks_list",
   remarks_max_width = "vice_remarks_max_width",
   remark_mappings = "vice_remark_mappings",
+  context_max_remarks = "vice_context_max_remarks",
 }
 
 local BOOL_KEYS = {

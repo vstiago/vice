@@ -343,13 +343,13 @@ Configure any MCP-compatible AI agent (Claude Code, Cursor, Antigravity, etc.):
 | `compile_code` | Schema v1 assembly/IR/CUDA/MLIR/bytecode output, exact source↔output mappings, and diagnostics. |
 | `compare_compilers` | Side-by-side comparison of two compiler/flag specs + label-normalized semantic diff. |
 | `compare_implementations` | Before/after diff of two code versions with instruction, branch, call, SIMD, and optional `llvm-mca` RThroughput deltas + Markdown summary. |
-| `analyze_performance` | Combined instruction/branch/SIMD metrics + `llvm-mca` IPC/cycles/RThroughput + Clang `-Rpass`/`-Rpass-missed`/`-Rpass-analysis` remarks in one call. |
+| `analyze_performance` | Combined instruction/branch/SIMD metrics + `llvm-mca` IPC/cycles/RThroughput + structured Schema v1.x optimization remarks (Clang optimization records, GCC `-fopt-info`, rustc `-C remark`; `remarks` = `missed`/`passed`/`analysis`/`all`, optional `remarks_pattern` pass regex) with `remarks_summary` counts in one call. `compile_code` also accepts an opt-in `remarks` mode. |
 | `explain_opcode` | Offline ISA reference across x86-64, ARM64, RISC-V, CUDA PTX, Python, JVM, and WebAssembly (286 instructions). |
 | `list_compilers` | Discovered local compilers, target triples, and availability status. |
 | `inspect_binary` | Workspace-confined symbol listing and single-symbol disassembly of `.o`/`.so`/ELF/Mach-O/PE binaries. |
 
 An agent can autonomously loop:
-1. Call `analyze_performance` on a hot function → see `-Rpass-missed` reason and `Block RThroughput`.
+1. Call `analyze_performance` on a hot function → see the `missed` remark reason (e.g. `loop-vectorize: loop not vectorized`) and `Block RThroughput`.
 2. Propose a refactored version.
 3. Call `compare_implementations(code_a, code_b, include_mca=True, max_regression_pct=0)` → objectively verify fewer instructions, fewer branches, and lower RThroughput before proposing the edit to you.
 

@@ -30,6 +30,7 @@ let g:vice_remarks_virtual_text = get(g:, 'vice_remarks_virtual_text', 1)
 let g:vice_remarks_list       = get(g:, 'vice_remarks_list', 'quickfix')
 let g:vice_remarks_max_width  = get(g:, 'vice_remarks_max_width', 100)
 let g:vice_remark_mappings    = get(g:, 'vice_remark_mappings', 1)
+let g:vice_context_max_remarks = get(g:, 'vice_context_max_remarks', 10)
 
 function! s:cmd_open(fargs) abort
   if empty(a:fargs)

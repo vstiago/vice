@@ -1,6 +1,57 @@
 " autoload/vice/context.vim — AI-friendly :ViceContext export (Markdown & JSON)
 " Exports selected source lines, exact mapped assembly/IR per mirror, compiler
-" metadata/flags, and diagnostics for pasting into AI chats or automated tools.
+" metadata/flags, diagnostics, and the top optimization remarks (missed first)
+" for pasting into AI chats or automated tools.
+
+let s:remark_order = {'missed': 0, 'passed': 1, 'analysis': 2}
+
+function! s:remark_cmp(a, b) abort
+  let l:ka = get(s:remark_order, get(a:a, 'kind', ''), 3)
+  let l:kb = get(s:remark_order, get(a:b, 'kind', ''), 3)
+  if l:ka != l:kb
+    return l:ka - l:kb
+  endif
+  return get(a:a, 'line', 0) - get(a:b, 'line', 0)
+endfunction
+
+" Primary-file remarks inside [start_line, end_line], missed remarks first,
+" capped at g:vice_context_max_remarks. Returns [remarks, summary].
+function! s:collect_remarks(pane, res, start_line, end_line) abort
+  let l:summary = {'missed': 0, 'passed': 0, 'analysis': 0, 'total': 0, 'omitted': 0}
+  let l:raw = get(a:res, 'remarks', [])
+  if type(l:raw) != v:t_list
+    return [[], l:summary]
+  endif
+  let l:filter = get(a:pane, 'remarks_filter', '')
+  let l:in_range = []
+  for l:r in l:raw
+    if type(l:r) != v:t_dict
+      continue
+    endif
+    let l:fid = get(l:r, 'file_id', v:null)
+    let l:ln = get(l:r, 'line', v:null)
+    if type(l:fid) != v:t_number || l:fid != 0 || type(l:ln) != v:t_number
+          \ || l:ln < a:start_line || l:ln > a:end_line
+      continue
+    endif
+    if !empty(l:filter) && get(l:r, 'pass_name', '') !~# l:filter
+      continue
+    endif
+    let l:kind = get(l:r, 'kind', '')
+    if has_key(l:summary, l:kind)
+      let l:summary[l:kind] += 1
+    endif
+    call add(l:in_range, l:r)
+  endfor
+  let l:summary.total = len(l:in_range)
+  let l:max = get(g:, 'vice_context_max_remarks', 10)
+  let l:top = sort(l:in_range, function('s:remark_cmp'))
+  if l:max >= 0 && len(l:top) > l:max
+    let l:top = l:max == 0 ? [] : l:top[: l:max - 1]
+  endif
+  let l:summary.omitted = l:summary.total - len(l:top)
+  return [l:top, l:summary]
+endfunction
 
 function! s:collect_mirror_slice(pane, start_line, end_line) abort
   let l:res = get(a:pane, 'last_result', v:null)
@@ -45,6 +96,8 @@ function! s:collect_mirror_slice(pane, start_line, end_line) abort
     endif
   endfor
 
+  let [l:remarks, l:remarks_summary] = s:collect_remarks(a:pane, l:res, a:start_line, a:end_line)
+
   return {
         \ 'pane_id': a:pane.pane_id,
         \ 'compiler': l:comp,
@@ -53,6 +106,8 @@ function! s:collect_mirror_slice(pane, start_line, end_line) abort
         \ 'filetype': getbufvar(a:pane.dst_bufnr, '&filetype', 'asm'),
         \ 'lines': l:out_lines,
         \ 'diagnostics': get(l:res, 'diagnostics', []),
+        \ 'remarks': l:remarks,
+        \ 'remarks_summary': l:remarks_summary,
         \ }
 endfunction
 
@@ -136,6 +191,20 @@ function! vice#context#format_markdown(bundle) abort
       call add(l:out, 'Diagnostics:')
       for l:d in l:diags
         call add(l:out, '- `' . get(l:d, 'severity', 'error') . '` ' . get(l:d, 'file', '') . ':' . string(get(l:d, 'line', 0)) . ': ' . get(l:d, 'message', ''))
+      endfor
+    endif
+
+    let l:remarks = get(l:m, 'remarks', [])
+    let l:rsum = get(l:m, 'remarks_summary', {})
+    if get(l:rsum, 'total', 0) > 0
+      call add(l:out, printf('Optimization remarks (top %d of %d; %d missed, %d passed, %d analysis):',
+            \ len(l:remarks), l:rsum.total, l:rsum.missed, l:rsum.passed, l:rsum.analysis))
+      for l:r in l:remarks
+        let l:func = get(l:r, 'function', v:null)
+        let l:pass = get(l:r, 'pass_name', '')
+        call add(l:out, '- `' . get(l:r, 'kind', '') . '` line ' . get(l:r, 'line', 0) . ': '
+              \ . (empty(l:pass) ? '' : (l:pass . ': ')) . get(l:r, 'message', '')
+              \ . (type(l:func) == v:t_string && !empty(l:func) ? (' (in `' . l:func . '`)') : ''))
       endfor
     endif
   endfor

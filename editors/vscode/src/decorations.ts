@@ -1,10 +1,23 @@
 /**
  * 16-color light/dark bidirectional sync decorations, semantic diff markers,
- * and register/SSA highlight decorations for VS Code.
+ * register/SSA highlight and optimization-remark decorations for VS Code.
  */
 
 import * as vscode from "vscode";
-import { CompilationResult, DiffResult, TextSpan } from "./protocol";
+import {
+  CompilationResult,
+  DiffResult,
+  RemarkDecoration,
+  RemarkKind,
+  TextSpan,
+} from "./protocol";
+
+/** After-line remark colours matching the Vim/Neovim ViceRemark* defaults. */
+const REMARK_COLORS: Record<RemarkKind, { dark: string; light: string }> = {
+  missed: { dark: "#e5a050", light: "#b35900" },
+  passed: { dark: "#8fbf7f", light: "#2e7d32" },
+  analysis: { dark: "#8b949e", light: "#7a7a7a" },
+};
 
 const DARK_PALETTE = [
   "rgba(56, 139, 253, 0.14)",
@@ -50,6 +63,7 @@ export class ViceDecorationManager implements vscode.Disposable {
   private readonly diffRemoved: vscode.TextEditorDecorationType;
   private readonly diffChanged: vscode.TextEditorDecorationType;
   private readonly regHighlight: vscode.TextEditorDecorationType;
+  private readonly remarkTypes: Record<RemarkKind, vscode.TextEditorDecorationType>;
 
   constructor() {
     this.lineTypes = DARK_PALETTE.map((darkBg, idx) =>
@@ -90,6 +104,45 @@ export class ViceDecorationManager implements vscode.Disposable {
       dark: { backgroundColor: "rgba(88, 166, 255, 0.25)", borderColor: "#58a6ff" },
       light: { backgroundColor: "rgba(9, 105, 218, 0.16)", borderColor: "#0969da" },
     });
+
+    const remarkType = (kind: RemarkKind): vscode.TextEditorDecorationType =>
+      vscode.window.createTextEditorDecorationType({
+        rangeBehavior: vscode.DecorationRangeBehavior.ClosedClosed,
+        after: { margin: "0 0 0 2em", fontStyle: "italic" },
+        dark: { after: { color: REMARK_COLORS[kind].dark } },
+        light: { after: { color: REMARK_COLORS[kind].light } },
+      });
+    this.remarkTypes = {
+      missed: remarkType("missed"),
+      passed: remarkType("passed"),
+      analysis: remarkType("analysis"),
+    };
+  }
+
+  /** Render optimization remarks as after-line decorations on the source editor. */
+  public applyRemarks(editor: vscode.TextEditor | undefined, remarks: readonly RemarkDecoration[]): void {
+    if (!editor) {
+      return;
+    }
+    const buckets: Record<RemarkKind, vscode.DecorationOptions[]> = {
+      missed: [],
+      passed: [],
+      analysis: [],
+    };
+    for (const rk of remarks) {
+      if (rk.line < 0 || rk.line >= editor.document.lineCount) {
+        continue;
+      }
+      const end = editor.document.lineAt(rk.line).range.end;
+      buckets[rk.kind].push({
+        range: new vscode.Range(end, end),
+        hoverMessage: rk.hover.map((h) => new vscode.MarkdownString().appendText(h)),
+        renderOptions: { after: { contentText: rk.label } },
+      });
+    }
+    for (const kind of Object.keys(buckets) as RemarkKind[]) {
+      editor.setDecorations(this.remarkTypes[kind], buckets[kind]);
+    }
   }
 
   public applySyncHighlights(
@@ -179,6 +232,9 @@ export class ViceDecorationManager implements vscode.Disposable {
     editor.setDecorations(this.diffRemoved, []);
     editor.setDecorations(this.diffChanged, []);
     editor.setDecorations(this.regHighlight, []);
+    for (const dt of Object.values(this.remarkTypes)) {
+      editor.setDecorations(dt, []);
+    }
   }
 
   public dispose(): void {
@@ -189,5 +245,8 @@ export class ViceDecorationManager implements vscode.Disposable {
     this.diffRemoved.dispose();
     this.diffChanged.dispose();
     this.regHighlight.dispose();
+    for (const dt of Object.values(this.remarkTypes)) {
+      dt.dispose();
+    }
   }
 }

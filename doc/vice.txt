@@ -167,7 +167,9 @@ engine asynchronously over binary NDJSON JSON-RPC 2.0.
 :[range]ViceContext[!] [markdown|json]                          *:ViceContext*
         Export the selected source lines (or whole buffer if no range is
         given), their exact mapped assembly/IR lines from all open mirrors,
-        compiler flags/target, and diagnostics into the clipboard (`+`) and
+        compiler flags/target, diagnostics, and the top optimization remarks
+        of the range (missed first, capped by |g:vice_context_max_remarks|;
+        enable them with |:ViceRemarks|) into the clipboard (`+`) and
         unnamed register (`"`). Add `!` to also open the bundle in a scratch
         `vice://context` buffer. Supports `markdown` (default) and `json`.
 
@@ -330,6 +332,10 @@ Vim users set global variables; Neovim users may call
 
 `g:vice_remark_mappings`   (default: `1`)              *g:vice_remark_mappings*
         Install buffer-local `]r`/`[r` in the source buffer.
+
+`g:vice_context_max_remarks` (default: `10`)     *g:vice_context_max_remarks*
+        Maximum remarks per mirror in `:ViceContext` (missed first). The
+        JSON bundle also carries `remarks_summary` counts for the range.
 
 ==============================================================================
 5. NEOVIM LUA API                                                  *vice-lua*
