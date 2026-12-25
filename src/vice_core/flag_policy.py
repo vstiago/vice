@@ -824,6 +824,149 @@ SPIRV_POLICY = FlagPolicy(
     ),
 )
 
+SWIFT_POLICY = FlagPolicy(
+    name="swift",
+    style="gnu",
+    exact=frozenset(
+        {
+            "-g",
+            "-O",
+            "-Onone",
+            "-Osize",
+            "-Ounchecked",
+            "-whole-module-optimization",
+            "-enable-library-evolution",
+            "-parse-as-library",
+        }
+    ),
+    patterns=_re(r"-O(?:none|size|unchecked)?"),
+    value_flags=(
+        ValueFlag("-swift-version", regex_value(r"[456](?:\.[0-9]+)?"), joiners=()),
+        ValueFlag("-target", regex_value(r"[A-Za-z0-9_.-]{1,128}"), joiners=()),
+        ValueFlag("-D", is_macro_name),
+    ),
+)
+
+OCAML_POLICY = FlagPolicy(
+    name="ocaml",
+    style="gnu",
+    exact=frozenset(
+        {
+            "-g",
+            "-O2",
+            "-O3",
+            "-Oclassic",
+            "-unbox-closures",
+            "-nodynlink",
+            "-compact",
+            "-noassert",
+        }
+    ),
+    value_flags=(
+        ValueFlag("-inline", regex_value(r"[0-9]{1,5}"), joiners=()),
+        ValueFlag("-inline-max-depth", regex_value(r"[0-9]{1,3}"), joiners=()),
+    ),
+)
+
+HASKELL_POLICY = FlagPolicy(
+    name="haskell",
+    style="gnu",
+    exact=frozenset(
+        {
+            "-O",
+            "-O0",
+            "-O1",
+            "-O2",
+            "-g",
+            "-g1",
+            "-g2",
+            "-dsuppress-all",
+            "-dsuppress-uniques",
+            "-dsuppress-idinfo",
+            "-dsuppress-coercions",
+            "-dsuppress-type-applications",
+            "-dsuppress-module-prefixes",
+            "-fllvm",
+            "-fasm",
+            "-fno-full-laziness",
+            "-funbox-strict-fields",
+            "-Wall",
+            "-XBangPatterns",
+            "-XDataKinds",
+            "-XDeriveGeneric",
+            "-XDerivingStrategies",
+            "-XExistentialQuantification",
+            "-XFlexibleContexts",
+            "-XFlexibleInstances",
+            "-XFunctionalDependencies",
+            "-XGADTs",
+            "-XGeneralizedNewtypeDeriving",
+            "-XKindSignatures",
+            "-XLambdaCase",
+            "-XMagicHash",
+            "-XMultiParamTypeClasses",
+            "-XNumericUnderscores",
+            "-XOverloadedStrings",
+            "-XPatternGuards",
+            "-XRankNTypes",
+            "-XRecordWildCards",
+            "-XScopedTypeVariables",
+            "-XStandaloneDeriving",
+            "-XStrict",
+            "-XStrictData",
+            "-XTupleSections",
+            "-XTypeApplications",
+            "-XTypeFamilies",
+            "-XUnboxedSums",
+            "-XUnboxedTuples",
+            "-XViewPatterns",
+        }
+    ),
+)
+
+NIM_POLICY = FlagPolicy(
+    name="nim",
+    style="gnu",
+    exact=frozenset(
+        {
+            "-d:release",
+            "-d:danger",
+            "-d:debug",
+            "-opt:speed",
+            "-opt:size",
+            "-opt:none",
+            "-lineDir:on",
+            "-mm:orc",
+            "-mm:arc",
+            "-mm:refc",
+            "-threads:on",
+            "-threads:off",
+            "-checks:off",
+        }
+    ),
+)
+
+ODIN_POLICY = FlagPolicy(
+    name="odin",
+    style="gnu",
+    exact=frozenset(
+        {
+            "-o:none",
+            "-o:minimal",
+            "-o:size",
+            "-o:speed",
+            "-o:aggressive",
+            "-debug",
+            "-no-bounds-check",
+            "-no-type-assert",
+        }
+    ),
+    patterns=_re(
+        r"-microarch:[A-Za-z0-9_.-]{1,64}",
+        r"-target:[A-Za-z0-9_.-]{1,64}",
+    ),
+)
+
 
 # ---------------------------------------------------------------------------
 # Project-flag denylists
