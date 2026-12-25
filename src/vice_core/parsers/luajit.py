@@ -13,7 +13,7 @@ from vice_core.schema import AsmLine, LineMappings
 
 _HDR_RE = re.compile(r"^--\s*BYTECODE\s*--\s*(?P<loc>.+?)\s*$")
 _INSN_RE = re.compile(
-    r"^(?P<pc>\d{4})\s+(?:\[(?P<line>\d+)\]\s+)?(?P<op>[A-Z0-9_]+)(?P<rest>.*?)\s*$"
+    r"^(?P<pc>\d{4,})\s+(?:\[(?P<line>\d+)\]\s+)?(?P<op>[A-Z0-9_]+)(?P<rest>.*?)\s*$"
 )
 
 

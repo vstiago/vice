@@ -118,8 +118,15 @@ class LuaJitAdapter:
                 src_name = "input.lua"
             tmp_file = Path(tmpdir) / src_name
             tmp_file.write_text(req.source_text, encoding="utf-8")
+            argv_list = list(spec.argv)
+            try:
+                bl_idx = argv_list.index("-bl")
+                dd_idx = argv_list.index("--", bl_idx + 1)
+                extra = tuple(argv_list[bl_idx + 1 : dd_idx])
+            except ValueError:
+                extra = req.extra_args
             run_spec = CommandSpec(
-                argv=(exe, "-bl", *req.extra_args, "--", str(tmp_file)),
+                argv=(exe, "-bl", *extra, "--", str(tmp_file)),
                 input_mode="file",
                 output_mode="stdout",
                 cwd=spec.cwd or tmpdir,

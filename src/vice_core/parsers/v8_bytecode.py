@@ -51,6 +51,24 @@ def _offset_to_line(offset: int, starts: list[int]) -> int | None:
     return bisect.bisect_right(starts, offset)
 
 
+def _slice_between_markers(text: str, begin: str, end: str) -> str:
+    """Slice strictly on standalone line boundaries after the last ``begin`` marker."""
+    lines = text.splitlines()
+    begin_idx: int | None = None
+    for idx, line in enumerate(lines):
+        if line == begin:
+            begin_idx = idx
+    if begin_idx is None:
+        return text
+    end_idx: int | None = None
+    for idx in range(begin_idx + 1, len(lines)):
+        if lines[idx] == end:
+            end_idx = idx
+            break
+    body = lines[begin_idx + 1 : end_idx] if end_idx is not None else lines[begin_idx + 1 :]
+    return "\n".join(body)
+
+
 def parse_v8_bytecode(
     raw_text: str,
     *,
@@ -59,9 +77,7 @@ def parse_v8_bytecode(
 ) -> ParsedAssembly:
     """Parse V8 Ignition bytecode output into :class:`ParsedAssembly`."""
     text = raw_text.replace("\r\n", "\n")
-    if BEGIN_MARKER in text:
-        after_begin = text.split(BEGIN_MARKER, 1)[1]
-        text = after_begin.split(END_MARKER, 1)[0] if END_MARKER in after_begin else after_begin
+    text = _slice_between_markers(text, BEGIN_MARKER, END_MARKER)
 
     starts = _line_starts(source_text) if source_text else []
     files = (primary_file,)

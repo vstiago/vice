@@ -3,10 +3,18 @@
 Security: NEVER executes user JavaScript. The inline harness only reads the
 temporary source file and invokes ``new vm.Script(code)`` with ``--no-lazy`` so
 V8 emits Ignition bytecode for every function without running top-level code.
+
+Limitations:
+* ``new vm.Script()`` parses classic scripts only; ES module ``import``/``export``
+  syntax is rejected with a SyntaxError.
+* Node emits ~4 MiB of bootstrap bytecode under ``--print-bytecode-filter=*``,
+  so ``execute()`` enforces a 16 MiB ``max_output_bytes`` floor to avoid truncating
+  user bytecode before the harness runs.
 """
 
 from __future__ import annotations
 
+import secrets
 import shutil
 import subprocess
 import tempfile
@@ -24,13 +32,42 @@ from vice_core.process_utils import creation_flags
 from vice_core.runner import RunResult, run_command_spec
 from vice_core.schema import CommandSpec, CompileRequest, CompilerInfo, Diagnostic
 
-_COMPILE_ONLY_HARNESS = (
-    'const fs=require("fs"),vm=require("vm");'
-    'process.stdout.write("===VICE_"+"V8_BEGIN===\\n");'
-    'const src=fs.readFileSync(process.argv[1],"utf8");'
-    "new vm.Script(src,{filename:process.argv[1]});"
-    'process.stdout.write("===VICE_"+"V8_END===\\n");'
-)
+
+def _build_harness(begin_marker: str, end_marker: str) -> str:
+    """Build compile-only JS harness splitting nonces so V8 never embeds them verbatim."""
+    b_mid = len(begin_marker) // 2
+    e_mid = len(end_marker) // 2
+    b_expr = f'"{begin_marker[:b_mid]}"+"{begin_marker[b_mid:]}"'
+    e_expr = f'"{end_marker[:e_mid]}"+"{end_marker[e_mid:]}"'
+    return (
+        'const fs=require("fs"),vm=require("vm");'
+        f'process.stdout.write({b_expr}+"\\n");'
+        'const src=fs.readFileSync(process.argv[1],"utf8");'
+        "new vm.Script(src,{filename:process.argv[1]});"
+        f'process.stdout.write({e_expr}+"\\n");'
+    )
+
+
+_COMPILE_ONLY_HARNESS = _build_harness(BEGIN_MARKER, END_MARKER)
+_BOOTSTRAP_OUTPUT_FLOOR = 16 * 1024 * 1024
+
+
+def _slice_nonce_section(stdout: str, begin_marker: str, end_marker: str) -> str | None:
+    """Return content strictly between standalone ``begin_marker`` and ``end_marker`` lines."""
+    lines = stdout.replace("\r\n", "\n").splitlines()
+    begin_idx: int | None = None
+    for idx, line in enumerate(lines):
+        if line == begin_marker:
+            begin_idx = idx
+    if begin_idx is None:
+        return None
+    end_idx: int | None = None
+    for idx in range(begin_idx + 1, len(lines)):
+        if lines[idx] == end_marker:
+            end_idx = idx
+            break
+    body = lines[begin_idx + 1 : end_idx] if end_idx is not None else lines[begin_idx + 1 :]
+    return "\n".join(body)
 
 
 class NodeV8Adapter:
@@ -132,6 +169,10 @@ class NodeV8Adapter:
         cancel_event: threading.Event | None = None,
     ) -> RunResult:
         exe = self._find_exe() or "node"
+        nonce = secrets.token_hex(8)
+        begin_marker = f"===VICE_V8_BEGIN_{nonce}==="
+        end_marker = f"===VICE_V8_END_{nonce}==="
+        harness = _build_harness(begin_marker, end_marker)
         with tempfile.TemporaryDirectory(prefix="vice-v8-") as tmpdir:
             src_name = Path(req.source_path).name if req.source_path else "input.js"
             if not src_name.endswith((".js", ".mjs", ".cjs")):
@@ -141,9 +182,9 @@ class NodeV8Adapter:
             argv_list = list(spec.argv)
             try:
                 e_idx = argv_list.index("-e")
-                extra = tuple(argv_list[4:e_idx])
             except ValueError:
-                extra = req.extra_args
+                e_idx = -1
+            extra = tuple(argv_list[4:e_idx]) if e_idx >= 4 else req.extra_args
             argv = (
                 exe,
                 "--no-lazy",
@@ -151,7 +192,7 @@ class NodeV8Adapter:
                 "--print-bytecode-filter=*",
                 *extra,
                 "-e",
-                _COMPILE_ONLY_HARNESS,
+                harness,
                 str(tmp_file),
             )
             run_spec = CommandSpec(
@@ -159,22 +200,28 @@ class NodeV8Adapter:
                 input_mode="file",
                 output_mode="stdout",
                 cwd=spec.cwd or tmpdir,
+                env={"NODE_OPTIONS": ""},
                 target="v8-ignition",
             )
             res = run_command_spec(
                 run_spec,
                 req.source_text,
                 timeout_ms=req.timeout_ms,
-                max_output_bytes=max(req.max_output_bytes, 16 * 1024 * 1024),
+                max_output_bytes=max(req.max_output_bytes, _BOOTSTRAP_OUTPUT_FLOOR),
                 cancel_event=cancel_event,
             )
-            # Slice user section early so bootstrap noise never flows downstream.
-            if BEGIN_MARKER in res.stdout:
-                tail = res.stdout.rsplit(BEGIN_MARKER, 1)[1]
-                sliced = tail.split(END_MARKER, 1)[0] if END_MARKER in tail else tail
+            # Slice user section on per-run nonce line boundaries so neither Node
+            # bootstrap noise nor user JS literals can collide with markers.
+            sliced = _slice_nonce_section(res.stdout, begin_marker, end_marker)
+            if sliced is not None:
+                clean_lines = [
+                    ln for ln in sliced.splitlines() if ln not in (BEGIN_MARKER, END_MARKER)
+                ]
                 return replace(
                     res,
-                    stdout=f"{BEGIN_MARKER}\n{sliced.strip()}\n{END_MARKER}\n",
+                    stdout=f"{BEGIN_MARKER}\n"
+                    + "\n".join(clean_lines).strip()
+                    + f"\n{END_MARKER}\n",
                 )
             return res
 

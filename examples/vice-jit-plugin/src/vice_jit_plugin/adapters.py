@@ -76,8 +76,16 @@ class DotNetJitAdapter:
         cwd_override: str | None = None,
     ) -> CommandSpec:
         exe = self._exe_override or shutil.which("dotnet") or "dotnet"
+        argv = (
+            exe,
+            "run",
+            "-c",
+            "Release",
+            "--no-restore",
+            *project_args,
+        )
         return CommandSpec(
-            argv=(exe, "run", "-c", "Release", "--no-restore", *project_args),
+            argv=argv,
             input_mode="file",
             output_mode="stdout",
             cwd=cwd_override or req.cwd,
@@ -103,6 +111,26 @@ class DotNetJitAdapter:
                 ),
             )
         exe = self._exe_override or shutil.which("dotnet") or "dotnet"
+        # Forward any validated project/extra flags appended after "--no-restore".
+        argv_list = list(spec.argv)
+        try:
+            nr_idx = argv_list.index("--no-restore")
+            extra = tuple(argv_list[nr_idx + 1 :])
+        except ValueError:
+            extra = req.extra_args
+        # Strip any conflicting --project flag so compilation stays in our temp dir.
+        forwarded: list[str] = []
+        skip_next = False
+        for tok in extra:
+            if skip_next:
+                skip_next = False
+                continue
+            if tok == "--project":
+                skip_next = True
+                continue
+            if tok.startswith("--project="):
+                continue
+            forwarded.append(tok)
         with tempfile.TemporaryDirectory(prefix="vice-dotnet-") as tmpdir:
             root = Path(tmpdir)
             (root / "Program.cs").write_text(req.source_text, encoding="utf-8")
@@ -113,7 +141,16 @@ class DotNetJitAdapter:
                 encoding="utf-8",
             )
             run_spec = CommandSpec(
-                argv=(exe, "run", "-c", "Release", "--no-restore", "--project", str(root)),
+                argv=(
+                    exe,
+                    "run",
+                    "-c",
+                    "Release",
+                    "--no-restore",
+                    *forwarded,
+                    "--project",
+                    str(root),
+                ),
                 input_mode="file",
                 output_mode="stdout",
                 cwd=tmpdir,
@@ -144,7 +181,11 @@ class DotNetJitAdapter:
 
 
 class JuliaNativeAdapter:
-    """Out-of-core Julia ``code_native`` adapter (trust-gated)."""
+    """Out-of-core Julia ``code_native`` adapter (trust-gated).
+
+    Expects the buffer to invoke ``@code_native`` / ``code_native(...)`` directly
+    and print the resulting native assembly to stdout.
+    """
 
     def __init__(self, *, executable_override: str | None = None) -> None:
         self._exe_override = executable_override
@@ -210,11 +251,18 @@ class JuliaNativeAdapter:
                 ),
             )
         exe = self._exe_override or shutil.which("julia") or "julia"
+        argv_list = list(spec.argv)
+        try:
+            hf_idx = argv_list.index("--history-file=no")
+            dd_idx = argv_list.index("--", hf_idx + 1)
+            extra = tuple(argv_list[hf_idx + 1 : dd_idx])
+        except ValueError:
+            extra = req.extra_args
         with tempfile.TemporaryDirectory(prefix="vice-julia-") as tmpdir:
             src = Path(tmpdir) / "snippet.jl"
             src.write_text(req.source_text, encoding="utf-8")
             run_spec = CommandSpec(
-                argv=(exe, "--startup-file=no", "--history-file=no", "--", str(src)),
+                argv=(exe, "--startup-file=no", "--history-file=no", *extra, "--", str(src)),
                 input_mode="file",
                 output_mode="stdout",
                 cwd=tmpdir,
