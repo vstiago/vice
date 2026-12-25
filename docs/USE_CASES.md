@@ -80,10 +80,10 @@ float dot(const float* a, const float* b, int n) {
 Run:
 ```vim
 :ViceOpen clang -O3
-:ViceRemarks loop-vectorize
+:ViceRemarks missed          " or passed / analysis / all / off (<Tab> completes)
 ```
 
-Clang's `-Rpass`, `-Rpass-missed`, and `-Rpass-analysis` remarks appear directly on line 3 as inline diagnostics (e.g., *"loop not vectorized: cannot prove it is safe to reorder floating-point operations"*). Add `-ffast-math` via `:ViceFlags -O3 -ffast-math` and watch the remark flip to *"vectorized loop (vectorization width: 4)"*!
+`vice` asks Clang for a structured optimization record (`-fsave-optimization-record`) and renders each remark as end-of-line virtual text in `ViceRemarkMissed` / `ViceRemarkPassed` / `ViceRemarkAnalysis` (signs + echo-on-cursor on Vim 8.2), e.g. on line 3: *"[missed] loop-vectorize: loop not vectorized"*. The same remarks fill a `'vice remarks'` quickfix list (`:copen`), and `]r` / `[r` jump between remark lines. Add `-ffast-math` via `:ViceFlags -O3 -ffast-math` and watch it flip to *"[passed] loop-vectorize: vectorized loop (vectorization width: 4, …)"* after `:ViceRemarks all`. Narrow to a single pass with `:ViceRemarks loop-vectorize` (pass-name regex). GCC (`-fopt-info`) and rustc (`-C remark=all`) remarks work the same way; `vice compile --remarks missed --format json` exposes them to scripts.
 
 ### Step B: Step Through Every LLVM Optimization Pass (`:VicePasses`)
 
@@ -343,13 +343,13 @@ Configure any MCP-compatible AI agent (Claude Code, Cursor, Antigravity, etc.):
 | `compile_code` | Schema v1 assembly/IR/CUDA/MLIR/bytecode output, exact source↔output mappings, and diagnostics. |
 | `compare_compilers` | Side-by-side comparison of two compiler/flag specs + label-normalized semantic diff. |
 | `compare_implementations` | Before/after diff of two code versions with instruction, branch, call, SIMD, and optional `llvm-mca` RThroughput deltas + Markdown summary. |
-| `analyze_performance` | Combined instruction/branch/SIMD metrics + `llvm-mca` IPC/cycles/RThroughput + Clang `-Rpass`/`-Rpass-missed`/`-Rpass-analysis` remarks in one call. |
+| `analyze_performance` | Combined instruction/branch/SIMD metrics + `llvm-mca` IPC/cycles/RThroughput + structured Schema v1.x optimization remarks (Clang optimization records, GCC `-fopt-info`, rustc `-C remark`; `remarks` = `missed`/`passed`/`analysis`/`all`, optional `remarks_pattern` pass regex) with `remarks_summary` counts in one call. `compile_code` also accepts an opt-in `remarks` mode. |
 | `explain_opcode` | Offline ISA reference across x86-64, ARM64, RISC-V, CUDA PTX, Python, JVM, and WebAssembly (286 instructions). |
 | `list_compilers` | Discovered local compilers, target triples, and availability status. |
 | `inspect_binary` | Workspace-confined symbol listing and single-symbol disassembly of `.o`/`.so`/ELF/Mach-O/PE binaries. |
 
 An agent can autonomously loop:
-1. Call `analyze_performance` on a hot function → see `-Rpass-missed` reason and `Block RThroughput`.
+1. Call `analyze_performance` on a hot function → see the `missed` remark reason (e.g. `loop-vectorize: loop not vectorized`) and `Block RThroughput`.
 2. Propose a refactored version.
 3. Call `compare_implementations(code_a, code_b, include_mca=True, max_regression_pct=0)` → objectively verify fewer instructions, fewer branches, and lower RThroughput before proposing the edit to you.
 

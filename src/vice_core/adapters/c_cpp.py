@@ -5,6 +5,9 @@ Handles:
 - Unnamed buffers and ``.h``/``.hpp`` headers
 - Stdin piping with ``-iquote <source_dir>`` so relative ``#include``s resolve
 - Architecture-aware ``-masm=intel`` gating (x86/x86-64 targets only; never ARM64/RISC-V)
+- Opt-in optimization remarks (``CompileRequest.remarks``): Clang
+  ``-fsave-optimization-record -foptimization-record-file=<tmp>`` and GCC
+  ``-fopt-info-all=<tmp>``, where ``<tmp>`` is always a runner-owned temp file
 """
 
 from __future__ import annotations
@@ -19,8 +22,18 @@ from vice_core.demangle import Demangler
 from vice_core.flag_policy import GNU_CC_POLICY, FlagPolicy
 from vice_core.parsers.diagnostics import parse_diagnostics as parse_stderr_diagnostics
 from vice_core.parsers.gas import ParsedAssembly, parse_gas_assembly
+from vice_core.parsers.opt_remarks import (
+    MAX_REMARKS,
+    RawRemark,
+    parse_clang_rpass,
+    parse_gcc_opt_info,
+    parse_optimization_records,
+)
 from vice_core.process_utils import creation_flags, find_llvm_tool, probe_compiler_cached
 from vice_core.schema import AbiKind, CommandSpec, CompileRequest, CompilerInfo, Diagnostic
+
+#: Placeholder substituted by the runner with a private temp record-file path.
+REMARKS_PLACEHOLDER = "{remarks}"
 
 _C_EXTENSIONS: frozenset[str] = frozenset({".c"})
 _CPP_EXTENSIONS: frozenset[str] = frozenset(
@@ -130,6 +143,8 @@ def _has_debug_flag(args: Sequence[str]) -> bool:
 class _GnuStyleAdapter:
     """Base adapter for GCC and Clang family compilers."""
 
+    supports_remarks = True
+
     def __init__(
         self,
         *,
@@ -197,6 +212,49 @@ class _GnuStyleAdapter:
             source="builtin",
         )
 
+    def _is_clang(self, *, version: str = "", exe: str | None = None) -> bool:
+        if "clang" in self._id:
+            return True
+        if version:
+            return "clang" in version.lower()
+        if self._version_override:
+            return "clang" in self._version_override.lower()
+        if exe is not None:
+            probed_version, _ = self._get_version_and_target(exe)
+            return "clang" in probed_version.lower()
+        return False
+
+    def remark_args(
+        self, req: CompileRequest, *, version: str = "", exe: str | None = None
+    ) -> list[str]:
+        """Return compiler flags that write optimization records to the runner temp file."""
+        if req.remarks == "off":
+            return []
+        if self._is_clang(version=version, exe=exe):
+            return [
+                "-fsave-optimization-record",
+                f"-foptimization-record-file={REMARKS_PLACEHOLDER}",
+            ]
+        return [f"-fopt-info-all={REMARKS_PLACEHOLDER}"]
+
+    def parse_remarks(self, remarks_text: str, stderr: str, req: CompileRequest) -> list[RawRemark]:
+        """Parse the optimization record file (falling back to Clang ``-Rpass*`` stderr)."""
+        is_clang = self._is_clang()
+        if not is_clang and not self._version_override:
+            lang = infer_c_cpp_language(
+                filetype=req.filetype,
+                source_path=req.source_path,
+                default_lang=self._default_lang,
+            )
+            is_clang = self._is_clang(exe=self._resolve_driver(lang))
+        if is_clang:
+            if remarks_text.strip():
+                return parse_optimization_records(
+                    remarks_text, mode=req.remarks, limit=MAX_REMARKS + 1
+                )
+            return parse_clang_rpass(stderr, mode=req.remarks, limit=MAX_REMARKS + 1)
+        return parse_gcc_opt_info(remarks_text, mode=req.remarks, limit=MAX_REMARKS + 1)
+
     def _no_color_flag(self) -> str:
         return "-fno-color-diagnostics" if "clang" in self._id else "-fdiagnostics-color=never"
 
@@ -217,7 +275,7 @@ class _GnuStyleAdapter:
             default_lang=self._default_lang,
         )
         exe = self._resolve_driver(lang)
-        _, default_target = self._get_version_and_target(exe)
+        version, default_target = self._get_version_and_target(exe)
 
         combined_user_args = [*project_args, *req.extra_args]
         explicit_target = extract_explicit_target(combined_user_args)
@@ -245,6 +303,8 @@ class _GnuStyleAdapter:
                 argv.extend(["-iquote", source_dir])
 
         argv.extend(combined_user_args)
+        remark_flags = self.remark_args(req, version=version, exe=exe)
+        argv.extend(remark_flags)
 
         # Ensure `-x <lang>` is set for stdin compilation unless user explicitly overrode `-x`.
         has_x = any(
@@ -263,6 +323,7 @@ class _GnuStyleAdapter:
             cwd=cwd,
             stdin_filename="<stdin>",
             target=effective_target,
+            remarks_placeholder=REMARKS_PLACEHOLDER if remark_flags else "",
         )
 
     def parse_assembly(self, raw_text: str, req: CompileRequest) -> ParsedAssembly:

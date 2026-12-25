@@ -24,6 +24,13 @@ let g:vice_sync_cursor        = get(g:, 'vice_sync_cursor', 1)
 let g:vice_python_cmd         = get(g:, 'vice_python_cmd', '')
 let g:vice_prefer_bundled_core = get(g:, 'vice_prefer_bundled_core', 1)
 let g:vice_diagnostics_loclist = get(g:, 'vice_diagnostics_loclist', 1)
+let g:vice_remarks            = get(g:, 'vice_remarks', 'off')
+let g:vice_remarks_default    = get(g:, 'vice_remarks_default', 'missed')
+let g:vice_remarks_virtual_text = get(g:, 'vice_remarks_virtual_text', 1)
+let g:vice_remarks_list       = get(g:, 'vice_remarks_list', 'quickfix')
+let g:vice_remarks_max_width  = get(g:, 'vice_remarks_max_width', 100)
+let g:vice_remark_mappings    = get(g:, 'vice_remark_mappings', 1)
+let g:vice_context_max_remarks = get(g:, 'vice_context_max_remarks', 10)
 
 function! s:cmd_open(fargs) abort
   if empty(a:fargs)
@@ -98,8 +105,8 @@ command! -nargs=0 ViceClose
       \ call vice#core#close()
 command! -nargs=* -complete=customlist,s:complete_flags ViceFlags
       \ call vice#core#set_flags([<f-args>])
-command! -nargs=? ViceRemarks
-      \ call vice#core#toggle_remarks(<q-args>)
+command! -nargs=? -complete=customlist,vice#core#complete_remarks ViceRemarks
+      \ call vice#core#remarks(<q-args>)
 command! -nargs=? ViceExplain
       \ call vice#view#explain_opcode(<q-args>)
 command! -bang -nargs=? -complete=customlist,s:complete_snapshot ViceSnapshot
@@ -149,6 +156,8 @@ nnoremap <silent> <Plug>(ViceMcaHeatmap)      :<C-u>ViceMcaHeatmap<CR>
 nnoremap <silent> <Plug>(ViceShowInlined)     :<C-u>ViceShowInlined<CR>
 nnoremap <silent> <Plug>(ViceToggleRegHighlight) :<C-u>ViceToggleRegHighlight<CR>
 nnoremap <silent> <Plug>(ViceRemarks)         :<C-u>ViceRemarks<CR>
+nnoremap <silent> <Plug>(ViceRemarkNext)      :<C-u>call vice#view#remark_jump(1, v:count1)<CR>
+nnoremap <silent> <Plug>(ViceRemarkPrev)      :<C-u>call vice#view#remark_jump(-1, v:count1)<CR>
 nnoremap <silent> <Plug>(ViceExplain)         :<C-u>ViceExplain<CR>
 nnoremap <silent> <Plug>(ViceSnapshot)        :<C-u>ViceSnapshot<CR>
 nnoremap <silent> <Plug>(VicePasses)          :<C-u>VicePasses<CR>

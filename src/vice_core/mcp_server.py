@@ -5,7 +5,8 @@ MCP-compatible AI agents:
 - ``compile_code``: compile source code and return Schema v1 assembly/IR + mappings
 - ``compare_compilers``: compile with two compiler/flag specs + label-normalized diff
 - ``compare_implementations``: diff two code implementations with instruction/branch/SIMD/MCA deltas
-- ``analyze_performance``: combine ``llvm-mca`` throughput metrics with Clang ``-Rpass*`` remarks
+- ``analyze_performance``: combine ``llvm-mca`` throughput metrics with structured optimization
+  remarks (Clang/GCC/rustc via ``parsers/opt_remarks.py``)
 - ``explain_opcode``: offline x86-64, ARM64, Python, JVM & WebAssembly opcode reference
 - ``list_compilers``: list available built-in, user ``compilers.toml``, and plugin compilers
 
@@ -14,6 +15,7 @@ Runs strictly on Python 3.11+ stdlib over binary UTF-8 NDJSON stdio.
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import re
 import sys
@@ -32,8 +34,9 @@ from vice_core.config import WorkspaceTrustStore
 from vice_core.diff import semantic_diff
 from vice_core.flag_policy import FlagPolicy, check_args
 from vice_core.opcodes import explain_opcode
+from vice_core.parsers.opt_remarks import summarize_remarks
 from vice_core.registry import CompilerRegistry, compile_source
-from vice_core.schema import CompileRequest, SyntaxFlavor
+from vice_core.schema import VALID_REMARKS_MODES, CompileRequest, RemarksMode, SyntaxFlavor
 
 MCP_PROTOCOL_VERSION = "2024-11-05"
 SUPPORTED_MCP_VERSIONS: frozenset[str] = frozenset({"2024-11-05", "2025-03-26", "2025-06-18"})
@@ -88,6 +91,12 @@ TOOLS_SPEC: tuple[dict[str, Any], ...] = (
                     "default": "intel",
                 },
                 "demangle": {"type": "boolean", "default": True},
+                "remarks": {
+                    "type": "string",
+                    "enum": ["off", "missed", "passed", "analysis", "all"],
+                    "default": "off",
+                    "description": "Opt-in structured optimization remarks (Schema v1.x 'remarks')",
+                },
             },
             "required": ["source_text"],
         },
@@ -167,7 +176,8 @@ TOOLS_SPEC: tuple[dict[str, Any], ...] = (
         "name": "analyze_performance",
         "description": (
             "Analyze compiled codegen performance by combining instruction/branch/SIMD metrics, "
-            "llvm-mca throughput/IPC reports, and Clang optimization remarks (-Rpass/-Rpass-missed/-Rpass-analysis)."
+            "llvm-mca throughput/IPC reports, and structured optimization remarks (Clang optimization "
+            "records, GCC -fopt-info, rustc -C remark) with per-kind counts."
         ),
         "inputSchema": {
             "type": "object",
@@ -182,10 +192,19 @@ TOOLS_SPEC: tuple[dict[str, Any], ...] = (
                     "default": ["-O2"],
                 },
                 "mcpu": {"type": "string", "description": "Optional target CPU for llvm-mca"},
+                "remarks": {
+                    "type": "string",
+                    "enum": ["missed", "passed", "analysis", "all"],
+                    "default": "all",
+                    "description": "Which optimization-remark kinds to collect",
+                },
                 "remarks_pattern": {
                     "type": "string",
-                    "default": ".*",
-                    "description": "Clang -Rpass regex filter (default: '.*')",
+                    "description": (
+                        "Optional case-insensitive '|'-separated literal substring or "
+                        "fnmatch glob filter on remark pass names "
+                        "(e.g. 'loop-*|inline', max 256 chars, max 16 alternatives)"
+                    ),
                 },
                 "syntax": {
                     "type": "string",
@@ -312,12 +331,47 @@ def _as_safe_mcpu(raw: Any) -> str | None:
     return raw
 
 
-def _as_safe_remarks_pattern(raw: Any) -> str:
+_MAX_REMARKS_PATTERN_CHARS = 256
+_MAX_REMARKS_PATTERN_ALTS = 16
+
+
+def _as_safe_remarks_pattern(raw: Any) -> tuple[tuple[str, bool], ...] | None:
+    """Validate optional ``|``-separated literal/glob pass-name filters (no user regex)."""
     if raw is None:
-        return ".*"
-    if not isinstance(raw, str) or not raw or len(raw) > 128 or "\n" in raw or "\x00" in raw:
+        return None
+    if (
+        not isinstance(raw, str)
+        or not raw
+        or len(raw) > _MAX_REMARKS_PATTERN_CHARS
+        or "\n" in raw
+        or "\r" in raw
+        or "\x00" in raw
+    ):
         raise ValueError("Invalid remarks_pattern")
-    return raw
+    parts = [p.strip().lower() for p in raw.split("|")]
+    if len(parts) > _MAX_REMARKS_PATTERN_ALTS or any(not p for p in parts):
+        raise ValueError("Invalid remarks_pattern")
+    return tuple((p, any(ch in p for ch in "*?[")) for p in parts)
+
+
+def _match_remarks_pattern(pass_name: str, compiled: tuple[tuple[str, bool], ...] | None) -> bool:
+    if compiled is None:
+        return True
+    low = pass_name[:128].lower()
+    return any(
+        fnmatch.fnmatchcase(low, pat) if is_glob else (pat in low) for pat, is_glob in compiled
+    )
+
+
+def _as_remarks_mode(raw: Any, *, default: str, allow_off: bool = True) -> RemarksMode:
+    val = default if raw is None else raw
+    if (
+        not isinstance(val, str)
+        or val not in VALID_REMARKS_MODES
+        or (val == "off" and not allow_off)
+    ):
+        raise ValueError(f"Invalid remarks mode: {raw!r}")
+    return cast(RemarksMode, val)
 
 
 class McpServer:
@@ -402,6 +456,7 @@ class McpServer:
                 extra_args=_as_str_tuple(arguments.get("extra_args")),
                 syntax=_as_syntax(arguments.get("syntax")),
                 demangle=_as_bool(arguments.get("demangle"), default=True, field_name="demangle"),
+                remarks=_as_remarks_mode(arguments.get("remarks"), default="off"),
             )
             res = compile_source(
                 req,
@@ -524,30 +579,24 @@ class McpServer:
             base_args = _as_str_tuple(arguments.get("extra_args", ["-O2"]))
             mcpu = _as_safe_mcpu(arguments.get("mcpu"))
             pattern = _as_safe_remarks_pattern(arguments.get("remarks_pattern"))
+            remarks_mode = _as_remarks_mode(
+                arguments.get("remarks"), default="all", allow_off=False
+            )
             syntax = _as_syntax(arguments.get("syntax"))
             demangle = _as_bool(arguments.get("demangle"), default=True, field_name="demangle")
 
-            remark_flags: tuple[str, ...] = ()
-            if compiler_id in ("clang", "clang++", "auto"):
-                cleaned = tuple(a for a in base_args if not a.startswith("-Rpass"))
-                remark_flags = (
-                    *cleaned,
-                    f"-Rpass={pattern}",
-                    f"-Rpass-missed={pattern}",
-                    f"-Rpass-analysis={pattern}",
-                )
-            else:
-                remark_flags = base_args
-
+            # Remarks come from the same opt-in Schema v1.x pipeline as editors
+            # (parsers/opt_remarks.py): no ad-hoc -Rpass flags or note scraping.
             comp_res = compile_source(
                 CompileRequest(
                     source_text=source_text,
                     source_path=src_path,
                     filetype=ft,
                     compiler_id=compiler_id,
-                    extra_args=remark_flags,
+                    extra_args=base_args,
                     syntax=syntax,
                     demangle=demangle,
+                    remarks=remarks_mode,
                 ),
                 registry=self._registry,
                 trust_store=self._trust_store,
@@ -573,13 +622,15 @@ class McpServer:
                 extract_mca_metrics([ln.text for ln in mca_res.lines]) if mca_res.ok else None
             )
             metrics = extract_codegen_metrics(comp_res, mca=mca_metrics) if comp_res.ok else None
-            remarks = [d.to_dict() for d in comp_res.diagnostics if d.severity == "note"]
+            selected = [r for r in comp_res.remarks if _match_remarks_pattern(r.pass_name, pattern)]
             perf_payload: dict[str, Any] = {
                 "ok": comp_res.ok,
                 "compiler": comp_res.compiler.to_dict(),
                 "metrics": metrics.to_dict() if metrics else None,
-                "remarks": remarks,
-                "diagnostics": [d.to_dict() for d in comp_res.diagnostics if d.severity != "note"],
+                "remarks": [r.to_dict() for r in selected],
+                "remarks_summary": summarize_remarks(selected),
+                "files": list(comp_res.files),
+                "diagnostics": [d.to_dict() for d in comp_res.diagnostics],
                 "mca_available": mca_res.ok,
                 "mca_report_preview": [ln.text for ln in mca_res.lines[:40]] if mca_res.ok else [],
                 "error": None if comp_res.ok else (comp_res.error_kind or "compile_error"),

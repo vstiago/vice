@@ -17,6 +17,12 @@ from vice_core.schema import CommandSpec, CompileRequest, CompilerInfo, Diagnost
 class ZigAdapter:
     """Compiles Zig sources via ``zig build-obj -femit-asm={output} -fno-emit-bin``."""
 
+    #: ``zig build-obj`` exposes no optimization-remark flags and rejects ``-mllvm``.
+    supports_remarks = False
+    remarks_unsupported_reason = (
+        "zig build-obj has no optimization-remark flags (-mllvm/-pass-remarks are rejected)"
+    )
+
     def __init__(
         self,
         *,

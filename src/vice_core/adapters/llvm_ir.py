@@ -21,6 +21,10 @@ from vice_core.schema import CommandSpec, CompileRequest
 class LlvmIrAdapter(ClangAdapter):
     """Emits textual LLVM IR via Clang and maps ``!dbg`` locations to source lines."""
 
+    #: Remarks are collected on the assembly pane (``clang``); the IR view stays lean.
+    supports_remarks = False
+    remarks_unsupported_reason = "remarks are collected by the clang assembly view"
+
     def __init__(
         self,
         *,

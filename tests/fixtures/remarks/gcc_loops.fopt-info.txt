@@ -1,0 +1,30 @@
+<stdin>:8:70: note: Considering inline candidate sq/0.
+<stdin>:8:70: optimized:  Inlining sq/0 into use/2.
+Unit growth for small function inlining: 21->21 (0%)
+
+Inlined 1 calls, eliminated 1 functions
+
+BB 3 is always executed in loop 1
+loop 1's coldest_outermost_loop is 1, hotter_than_inner_loop is NULL
+<stdin>:5:26: optimized: loop vectorized using 16 byte vectors
+<stdin>:3:7: note: vectorized 1 loops in function.
+<stdin>:5:26: optimized: loop with 2 iterations completely unrolled (header execution count 64530389)
+<stdin>:6:12: note: ***** Analysis failed with vector mode V4SF
+<stdin>:6:12: note: ***** Skipping vector mode V16QI, which would repeat the analysis for V4SF
+BB 3 is always executed in loop 1
+loop 1's coldest_outermost_loop is 1, hotter_than_inner_loop is NULL
+<stdin>:5:38: note: considering unrolling loop 1 at BB 5
+considering unrolling loop with constant number of iterations
+considering unrolling loop with runtime-computable number of iterations
+BB 3 is always executed in loop 1
+loop 1's coldest_outermost_loop is 1, hotter_than_inner_loop is NULL
+<stdin>:8:55: optimized: loop vectorized using 16 byte vectors
+<stdin>:8:5: note: vectorized 1 loops in function.
+<stdin>:8:55: optimized: loop with 2 iterations completely unrolled (header execution count 64530389)
+<stdin>:8:87: note: ***** Analysis failed with vector mode V4SI
+<stdin>:8:87: note: ***** Skipping vector mode V16QI, which would repeat the analysis for V4SI
+BB 3 is always executed in loop 1
+loop 1's coldest_outermost_loop is 1, hotter_than_inner_loop is NULL
+<stdin>:8:67: note: considering unrolling loop 1 at BB 5
+considering unrolling loop with constant number of iterations
+considering unrolling loop with runtime-computable number of iterations

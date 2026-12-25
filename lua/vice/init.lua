@@ -17,6 +17,13 @@ local OPTION_MAP = {
   python_cmd = "vice_python_cmd",
   prefer_bundled_core = "vice_prefer_bundled_core",
   diagnostics_loclist = "vice_diagnostics_loclist",
+  remarks = "vice_remarks",
+  remarks_default = "vice_remarks_default",
+  remarks_virtual_text = "vice_remarks_virtual_text",
+  remarks_list = "vice_remarks_list",
+  remarks_max_width = "vice_remarks_max_width",
+  remark_mappings = "vice_remark_mappings",
+  context_max_remarks = "vice_context_max_remarks",
 }
 
 local BOOL_KEYS = {
@@ -29,6 +36,8 @@ local BOOL_KEYS = {
   sync_cursor = true,
   prefer_bundled_core = true,
   diagnostics_loclist = true,
+  remarks_virtual_text = true,
+  remark_mappings = true,
 }
 
 --- Configure vice in Neovim (e.g. via lazy.nvim `opts` or `config`).
@@ -74,6 +83,8 @@ function M.setup(opts)
       toggle_inlined = "<Plug>(ViceShowInlined)",
       toggle_reg_highlight = "<Plug>(ViceToggleRegHighlight)",
       remarks = "<Plug>(ViceRemarks)",
+      remark_next = "<Plug>(ViceRemarkNext)",
+      remark_prev = "<Plug>(ViceRemarkPrev)",
       explain = "<Plug>(ViceExplain)",
       snapshot = "<Plug>(ViceSnapshot)",
       passes = "<Plug>(VicePasses)",
@@ -147,8 +158,25 @@ function M.toggle_reg_highlight()
   return vim.fn["vice#view#toggle_reg_highlight"]()
 end
 
+--- Select the optimization-remarks mode: "missed" | "passed" | "analysis" |
+--- "all" | "off" (nil toggles off <-> g:vice_remarks_default). Any other string
+--- is treated as a pass-name regex filter (mode "all").
+---@param mode string|nil
+function M.remarks(mode)
+  return vim.fn["vice#core#remarks"](mode or "")
+end
+
+--- Back-compat alias for M.remarks().
 function M.toggle_remarks(pattern)
-  return vim.fn["vice#core#toggle_remarks"](pattern or "")
+  return M.remarks(pattern)
+end
+
+function M.remark_next(count)
+  return vim.fn["vice#view#remark_jump"](1, count or 1)
+end
+
+function M.remark_prev(count)
+  return vim.fn["vice#view#remark_jump"](-1, count or 1)
 end
 
 function M.explain(query)

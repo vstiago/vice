@@ -8,7 +8,9 @@ const { ViceRpcClient } = require("../dist/rpcClient");
 const {
   mapLanguageIdToFiletype,
   computeInstructionCounts,
+  computeRemarkDecorations,
   findRegisterOrSsaSpans,
+  nextRemarksMode,
 } = require("../dist/protocol");
 
 const FAKE_SERVER_SCRIPT = path.join(__dirname, "fakeServer.js");
@@ -74,3 +76,63 @@ test("protocol helpers map filetypes, count instructions, and highlight register
   const ssaSpans = findRegisterOrSsaSpans(ir, 0, 3);
   assert.equal(ssaSpans.length, 2);
 });
+
+test("remark decorations map mocked `vice serve` compile results onto source lines", async () => {
+  const client = new ViceRpcClient({
+    command: process.execPath,
+    args: [FAKE_SERVER_SCRIPT],
+    requestTimeoutMs: 5000,
+  });
+  try {
+    const params = { pane_id: "p1", source_text: "int x;\n", compiler_id: "clang", buffer_tick: 3 };
+    const missed = await client.request("compile", { ...params, remarks: "missed" });
+    assert.ok(missed.remarks.length > 0);
+    assert.ok(missed.remarks.every((r) => r.kind === "missed"));
+
+    const decs = computeRemarkDecorations([missed], "missed");
+    assert.deepEqual(
+      decs.map((d) => [d.line, d.kind]),
+      [
+        [2, "missed"],
+        [4, "missed"],
+        [7, "missed"],
+      ],
+    );
+    assert.equal(decs[1].label, "[missed] loop-vectorize: loop not vectorized");
+    assert.ok(decs[1].hover[0].endsWith("(in sum)"));
+    assert.equal(decs[2].count, 2);
+    assert.match(decs[2].label, /\(\+1\)$/);
+
+    // "all": missed outranks passed/analysis on the same line; analysis-only lines stay analysis.
+    const all = await client.request("compile", { ...params, remarks: "all" });
+    const allDecs = computeRemarkDecorations([all], "all");
+    const byLine = new Map(allDecs.map((d) => [d.line, d]));
+    assert.equal(byLine.get(4).kind, "missed");
+    assert.equal(byLine.get(5).kind, "analysis");
+    assert.ok(byLine.get(4).count > 1);
+    // Client-side mode filter and "off" produce no foreign kinds.
+    assert.ok(computeRemarkDecorations([all], "passed").every((d) => d.kind === "passed"));
+    assert.deepEqual(computeRemarkDecorations([all], "off"), []);
+    // Remarks without a primary-file location are never anchored.
+    assert.deepEqual(
+      computeRemarkDecorations(
+        [{ ...all, remarks: [{ kind: "missed", pass_name: "x", message: "m", file_id: null, line: null }] }],
+        "all",
+      ),
+      [],
+    );
+    // Long labels are truncated.
+    const narrow = computeRemarkDecorations([missed], "missed", 12);
+    assert.equal(narrow[1].label, "[missed] lo…");
+
+    const off = await client.request("compile", { ...params, remarks: "off" });
+    assert.deepEqual(off.remarks, []);
+  } finally {
+    await client.shutdown();
+  }
+
+  assert.equal(nextRemarksMode("off"), "missed");
+  assert.equal(nextRemarksMode("off", "all"), "all");
+  assert.equal(nextRemarksMode("all"), "off");
+});
+

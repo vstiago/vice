@@ -9,8 +9,12 @@ import { ViceDecorationManager } from "./decorations";
 import {
   CompilationResult,
   DiffResult,
+  RemarksMode,
+  computeRemarkDecorations,
   findRegisterOrSsaSpans,
+  isRemarksMode,
   mapLanguageIdToFiletype,
+  nextRemarksMode,
 } from "./protocol";
 import {
   VICE_SCHEME,
@@ -40,6 +44,30 @@ const panesByAsmUri = new Map<string, PaneState>();
 const panesBySourceUri = new Map<string, PaneState[]>();
 const debounceTimers = new Map<string, NodeJS.Timeout>();
 let paneSeq = 1;
+let remarksMode: RemarksMode = "off";
+
+function configuredRemarksMode(key: "remarks" | "remarksDefault", fallback: RemarksMode): RemarksMode {
+  const raw = vscode.workspace.getConfiguration("vice").get<string>(key, fallback);
+  return isRemarksMode(raw) ? raw : fallback;
+}
+
+/** Re-render remark decorations for a source document from all of its panes. */
+function refreshRemarks(sourceUri: vscode.Uri): void {
+  if (!decorations) {
+    return;
+  }
+  const panes = panesBySourceUri.get(sourceUri.toString()) ?? [];
+  const srcEditor = vscode.window.visibleTextEditors.find(
+    (e) => e.document.uri.toString() === sourceUri.toString(),
+  );
+  decorations.applyRemarks(
+    srcEditor,
+    computeRemarkDecorations(
+      panes.map((p) => p.lastResult),
+      remarksMode,
+    ),
+  );
+}
 
 function createRpcClient(): ViceRpcClient {
   const cfg = vscode.workspace.getConfiguration("vice");
@@ -110,6 +138,7 @@ async function compilePane(pane: PaneState): Promise<void> {
       syntax,
       demangle,
       buffer_tick: doc.version,
+      remarks: remarksMode,
     });
 
     pane.lastResult = result;
@@ -128,6 +157,7 @@ async function compilePane(pane: PaneState): Promise<void> {
         (e) => e.document.uri.toString() === pane.asmUri.toString(),
       );
       decorations.applySyncHighlights(srcEditor, asmEditor, result);
+      refreshRemarks(pane.sourceUri);
       if (statusBar) {
         const compId = result.compiler?.id ?? pane.compilerId;
         const insns = result.lines.filter((l) => l.kind === "instruction").length;
@@ -246,6 +276,7 @@ export function activate(context: vscode.ExtensionContext): void {
   diagCollection = vscode.languages.createDiagnosticCollection("vice");
   statusBar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
 
+  remarksMode = configuredRemarksMode("remarks", "off");
   const showMetrics = vscode.workspace.getConfiguration("vice").get<boolean>("showMetrics", false);
   codeLensProvider.setEnabled(showMetrics);
 
@@ -270,6 +301,29 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.languages.registerHoverProvider({ scheme: VICE_SCHEME }, hoverProvider),
     vscode.languages.registerCodeLensProvider({ scheme: "file" }, codeLensProvider),
     vscode.workspace.onDidChangeTextDocument((e) => scheduleCompile(e.document.uri)),
+    vscode.window.onDidChangeVisibleTextEditors(() => {
+      for (const [key] of panesBySourceUri) {
+        refreshRemarks(vscode.Uri.parse(key));
+      }
+    }),
+    vscode.workspace.onDidChangeConfiguration((e) => {
+      if (e.affectsConfiguration("vice.remarks")) {
+        remarksMode = configuredRemarksMode("remarks", "off");
+        for (const [key, panes] of panesBySourceUri) {
+          if (remarksMode === "off") {
+            for (const pane of panes) {
+              if (pane.lastResult) {
+                pane.lastResult = { ...pane.lastResult, remarks: [] };
+              }
+            }
+            refreshRemarks(vscode.Uri.parse(key));
+          }
+          for (const pane of panes) {
+            void compilePane(pane);
+          }
+        }
+      }
+    }),
     vscode.window.onDidChangeTextEditorSelection((e) => {
       if (!decorations) {
         return;
@@ -379,6 +433,28 @@ export function activate(context: vscode.ExtensionContext): void {
       void vscode.window.showInformationMessage(
         `vice: Instruction count CodeLens ${next ? "enabled" : "disabled"}.`,
       );
+    }),
+    vscode.commands.registerCommand("vice.toggleRemarks", async (mode?: unknown) => {
+      // Optional programmatic argument (e.g. executeCommand("vice.toggleRemarks", "all")).
+      remarksMode = isRemarksMode(mode)
+        ? mode
+        : nextRemarksMode(remarksMode, configuredRemarksMode("remarksDefault", "missed"));
+      void vscode.window.showInformationMessage(
+        `vice: Optimization remarks ${remarksMode === "off" ? "disabled" : remarksMode}.`,
+      );
+      for (const [key, panes] of panesBySourceUri) {
+        if (remarksMode === "off") {
+          for (const pane of panes) {
+            if (pane.lastResult) {
+              pane.lastResult = { ...pane.lastResult, remarks: [] };
+            }
+          }
+          refreshRemarks(vscode.Uri.parse(key));
+        }
+        for (const pane of panes) {
+          await compilePane(pane);
+        }
+      }
     }),
     vscode.commands.registerCommand("vice.close", () => {
       for (const editor of vscode.window.visibleTextEditors) {

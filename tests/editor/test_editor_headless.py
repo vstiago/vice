@@ -1229,3 +1229,229 @@ qa!
     assert res["jumps_on"] == 1 and res["jumps_off"] == 0, res
     assert res["heat_on"] == 1 and res["heat_off"] == 0, res
     assert res["inlined_on"] == 1 and res["inlined_off"] == 0, res
+
+
+REMARKS_SRC = REPO_ROOT / "tests/fixtures/remarks/loops.c"
+REMARKS_COMPILE_FIXTURE = REPO_ROOT / "tests/fixtures/remarks/compile_result_loops.json"
+
+
+@pytest.mark.parametrize("editor", ["nvim", "vim"])
+def test_headless_editor_vice_remarks_virtual_text_quickfix_and_navigation(
+    editor: str, tmp_path: Path
+) -> None:
+    """:ViceRemarks renders fixture remarks (virtual text/signs, quickfix, ]r/[r)."""
+    out_json = tmp_path / f"{editor}_remarks.json"
+    script_path = tmp_path / f"run_{editor}_remarks.vim"
+    script_path.write_text(
+        _FAKE_WORKER_PRELUDE
+        + r"""
+let s:r = {}
+let g:vice_remarks_default = 'missed'
+execute 'edit ' . fnameescape($VICE_TEST_SRC)
+let s:src = bufnr('%')
+
+function! s:virt() abort
+  let l:out = {}
+  if has('nvim')
+    for l:m in nvim_buf_get_extmarks(s:src, nvim_create_namespace('vice_remarks'), 0, -1, {'details': v:true})
+      let l:d = l:m[3]
+      if has_key(l:d, 'virt_text')
+        let l:out[string(l:m[1] + 1)] = {'hl': l:d.virt_text[0][1], 'text': l:d.virt_text[0][0], 'sign': 0}
+      elseif has_key(l:d, 'sign_text')
+        let l:out[string(l:m[1] + 1)] = {'hl': l:d.sign_hl_group, 'text': trim(l:d.sign_text), 'sign': 1}
+      endif
+    endfor
+  else
+    for l:ln in range(1, len(getbufline(s:src, 1, '$')))
+      for l:p in prop_list(l:ln, {'bufnr': s:src})
+        if l:p.type =~# '^ViceRemark' && has_key(l:p, 'text')
+          let l:out[string(l:ln)] = {'hl': substitute(l:p.type, 'Prop$', '', ''), 'text': l:p.text, 'sign': 0}
+        endif
+      endfor
+    endfor
+    for l:s in sign_getplaced(s:src, {'group': 'vice_remarks'})[0].signs
+      let l:out[string(l:s.lnum)] = {'hl': substitute(l:s.name, 'Sign$', '', ''), 'text': '', 'sign': 1}
+    endfor
+  endif
+  return l:out
+endfunction
+
+let s:got = {}
+function! s:Store(name, err, res) abort
+  let s:got[a:name] = a:res
+endfunction
+
+let s:r.complete_all = vice#core#complete_remarks('', 'ViceRemarks ', 12)
+let s:r.complete_a = vice#core#complete_remarks('a', 'ViceRemarks a', 13)
+let s:r.cmd_complete = getcompletion('ViceRemarks m', 'cmdline')
+
+let s:pid = vice#core#open('clang', ['-O2', '-Rpass=legacy'])
+let s:sess = vice#core#get_session(s:src)
+let s:pane = s:sess.mirrors[s:pid]
+call s:wait('type(s:pane.last_result) == v:t_dict', 5000)
+let s:r.initial_items = len(get(s:sess, 'remarks_items', []))
+
+" 1. :ViceRemarks (no arg) from the dst mirror pane toggles on to
+"    g:vice_remarks_default ('missed') and still maps ]r/[r in src.
+call win_gotoid(bufwinid(s:pane.dst_bufnr))
+ViceRemarks
+call s:wait('len(get(s:sess, "remarks_items", [])) > 0', 5000)
+call win_gotoid(bufwinid(s:src))
+let s:r.mode = s:pane.remarks
+let s:r.extra_args = s:pane.extra_args
+let s:r.status = getbufvar(s:pane.dst_bufnr, 'vice_status')
+call vice#rpc#request('last_compile', {}, function('s:Store', ['last']))
+call s:wait('has_key(s:got, "last")', 5000)
+let s:r.sent_remarks = get(s:got.last, 'remarks', '')
+let s:r.items = map(copy(s:sess.remarks_items), {_, x -> [x.line, x.kind, x.pass_name]})
+let s:r.display = s:sess.remarks_display
+let s:r.has_virt = has('nvim') || has('patch-9.0.0121')
+let s:r.virt = s:virt()
+let s:qf = getqflist({'title': 1, 'items': 1})
+let s:r.qf_title = s:qf.title
+let s:r.qf_lnums = map(copy(s:qf.items), 'v:val.lnum')
+let s:r.qf_bufnr_ok = empty(filter(copy(s:qf.items), 'v:val.bufnr != s:src'))
+let s:r.has_map_next = maparg(']r', 'n')
+let s:r.plug_next = !empty(maparg('<Plug>(ViceRemarkNext)', 'n'))
+let s:r.plug_remarks = !empty(maparg('<Plug>(ViceRemarks)', 'n'))
+
+" 2. ]r / [r navigation over remark lines (3, 5, 8).
+call cursor(1, 1)
+normal ]r
+let s:r.jump1 = line('.')
+normal ]r
+let s:r.jump2 = line('.')
+normal [r
+let s:r.jump3 = line('.')
+call cursor(8, 1)
+normal ]r
+let s:r.jump_wrap = line('.')
+
+" 3. Highlight groups with distinct light/dark defaults.
+set background=light
+doautocmd OptionSet background
+let s:r.hl_light = execute('highlight ViceRemarkMissed')
+set background=dark
+doautocmd OptionSet background
+let s:r.hl_dark = execute('highlight ViceRemarkMissed')
+let s:r.hl_exist = hlexists('ViceRemarkMissed') && hlexists('ViceRemarkPassed') && hlexists('ViceRemarkAnalysis')
+
+" 4. Fallback: signs + echo-on-cursor when virtual text is disabled.
+let g:vice_remarks_virtual_text = 0
+call vice#view#render_remarks(s:sess)
+let s:r.fallback_display = s:sess.remarks_display
+let s:r.fallback_virt = s:virt()
+call cursor(5, 1)
+let s:r.fallback_echo = execute('call vice#view#on_cursor_moved(' . s:src . ')')
+let g:vice_remarks_virtual_text = 1
+
+" 5. :ViceRemarks all, legacy pass-name filter, then off.
+ViceRemarks all
+call s:wait('len(filter(copy(get(s:sess, "remarks_items", [])), "v:val.kind ==# ''analysis''")) > 0', 5000)
+let s:r.all_kinds = uniq(sort(map(copy(s:sess.remarks_items), 'v:val.kind')))
+let s:r.all_count = len(s:sess.remarks_items)
+let s:ctx = vice#context#build_dict(s:src, 1, 8)
+let s:r.ctx_remarks = map(copy(s:ctx.mirrors[0].remarks), {_, x -> [x.kind, x.line]})
+let s:r.ctx_summary = s:ctx.mirrors[0].remarks_summary
+let s:r.ctx_md = vice#context#format_markdown(s:ctx)
+let s:r.ctx_json = json_decode(json_encode(vice#context#build_dict(s:src, 5, 5)))
+ViceRemarks loop-vectorize
+call s:wait('s:pane.last_request_id > 0 && !get(s:pane, "compiling", 0)', 5000)
+sleep 100m
+let s:r.filter_mode = [s:pane.remarks, s:pane.remarks_filter]
+let s:r.filter_passes = uniq(sort(map(copy(s:sess.remarks_items), 'v:val.pass_name')))
+ViceRemarks off
+call s:wait('!get(s:pane, "compiling", 0)', 5000)
+sleep 100m
+let s:r.off_items = len(s:sess.remarks_items)
+let s:r.off_virt = s:virt()
+let s:qf = getqflist({'title': 1, 'items': 1})
+let s:r.off_qf = [s:qf.title, len(s:qf.items)]
+ViceClose
+let s:r.closed_map_next = maparg(']r', 'n')
+let s:r.closed_maps_flag = getbufvar(s:src, 'vice_remark_maps', 0)
+
+call writefile([json_encode(s:r)], $VICE_TEST_OUT)
+qa!
+""",
+        encoding="utf-8",
+    )
+    res = _run_editor_script(
+        editor,
+        script_path,
+        out_json,
+        source_file=REMARKS_SRC,
+        extra_env={"VICE_FAKE_COMPILE_FIXTURE": str(REMARKS_COMPILE_FIXTURE)},
+    )
+    assert res["complete_all"] == ["missed", "passed", "analysis", "all", "off"], res
+    assert res["complete_a"] == ["analysis", "all"], res
+    assert res["cmd_complete"] == ["missed"], res
+    assert res["initial_items"] == 0, res
+
+    assert res["mode"] == "missed", res
+    assert res["sent_remarks"] == "missed", res
+    assert res["extra_args"] == ["-O2"], res  # legacy -Rpass flags stripped
+    assert "[remarks:missed]" in str(res["status"]), res
+    items = res["items"]
+    assert isinstance(items, list)
+    assert {tuple(i) for i in items} == {
+        (3, "missed", "regalloc"),
+        (5, "missed", "loop-vectorize"),
+        (8, "missed", "slp-vectorizer"),
+        (8, "missed", "regalloc"),
+    }, res
+    virt = res["virt"]
+    assert isinstance(virt, dict)
+    assert sorted(virt) == ["3", "5", "8"], res
+    if res["has_virt"]:
+        assert res["display"] == "virtual", res
+        assert virt["5"]["hl"] == "ViceRemarkMissed", res
+        assert "loop-vectorize: loop not vectorized" in virt["5"]["text"], res
+        assert "(+1)" in virt["8"]["text"], res
+    else:
+        assert res["display"] == "signs", res
+        assert all(v["sign"] for v in virt.values()), res
+    assert res["qf_title"] == "vice remarks", res
+    assert res["qf_lnums"] == [3, 5, 8, 8], res
+    assert res["qf_bufnr_ok"], res
+    assert "ViceRemarkNext" in str(res["has_map_next"]), res
+    assert res["plug_next"] and res["plug_remarks"], res
+
+    assert (res["jump1"], res["jump2"], res["jump3"], res["jump_wrap"]) == (3, 5, 3, 3), res
+
+    assert res["hl_exist"], res
+    assert res["hl_light"] != res["hl_dark"], res
+    assert "guifg=#b35900" in str(res["hl_light"]), res
+
+    assert res["fallback_display"] == "signs", res
+    fallback = res["fallback_virt"]
+    assert isinstance(fallback, dict)
+    assert sorted(fallback) == ["3", "5", "8"], res
+    assert all(v["sign"] for v in fallback.values()), res
+    assert "loop not vectorized" in str(res["fallback_echo"]), res
+
+    assert res["all_kinds"] == ["analysis", "missed", "passed"], res
+    assert int(str(res["all_count"])) > len(items), res
+    ctx_remarks = res["ctx_remarks"]
+    assert isinstance(ctx_remarks, list) and len(ctx_remarks) == 10, res
+    assert [k for k, _ in ctx_remarks[:4]] == ["missed"] * 4, res
+    assert ctx_remarks[0] == ["missed", 3], res
+    ctx_summary = res["ctx_summary"]
+    assert isinstance(ctx_summary, dict)
+    assert ctx_summary["missed"] == 4 and ctx_summary["passed"] == 3, res
+    assert ctx_summary["omitted"] == ctx_summary["total"] - 10, res
+    assert "Optimization remarks (top 10 of" in str(res["ctx_md"]), res
+    assert "`missed` line 5: loop-vectorize: loop not vectorized (in `sum`)" in str(res["ctx_md"])
+    ctx_json = res["ctx_json"]
+    assert isinstance(ctx_json, dict)
+    line5 = ctx_json["mirrors"][0]
+    assert line5["remarks_summary"]["total"] == 10, res
+    assert {r["line"] for r in line5["remarks"]} == {5}, res
+    assert res["filter_mode"] == ["all", "loop-vectorize"], res
+    assert res["filter_passes"] == ["loop-vectorize"], res
+
+    assert res["off_items"] == 0, res
+    assert res["off_virt"] == {}, res
+    assert res["closed_map_next"] == "", res
+    assert res["closed_maps_flag"] == 0, res
+    assert res["off_qf"] == ["vice remarks", 0], res

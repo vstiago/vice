@@ -1,0 +1,108 @@
+note: <anon>:7:70 inline (missed): _RNvNtCs8uuN1nrGffB_4core9panicking18panic_bounds_check will not be inlined into _RNvCsa3uq60wYZD1_8rust_out3add because its definition is unavailable
+
+note: <anon>:7:70 loop-interchange (missed): Unsupported depth of loop nest, the supported range is [2, 10].
+      
+
+note: <anon>:7:70 loop-vectorize (success): vectorized loop (vectorization width: 4, interleaved count: 2)
+
+note: <anon>:7:62 slp-vectorizer (missed): Cannot SLP vectorize list: vectorization was impossible with available vectorization factors
+
+note: <unknown file>:0:0 size-info (analysis): Canonicalize natural loops: IR instruction count changed from 45 to 47; Delta: 2
+
+note: <unknown file>:0:0 size-info (analysis): Canonicalize natural loops: Function: _RNvCsa3uq60wYZD1_8rust_out3add: IR instruction count changed from 45 to 47; Delta: 2
+
+note: <unknown file>:0:0 size-info (analysis): Loop Strength Reduction: IR instruction count changed from 47 to 48; Delta: 1
+
+note: <unknown file>:0:0 size-info (analysis): Loop Strength Reduction: Function: _RNvCsa3uq60wYZD1_8rust_out3add: IR instruction count changed from 47 to 48; Delta: 1
+
+note: <unknown file>:0:0 size-info (analysis): Loop Strength Reduction: IR instruction count changed from 48 to 56; Delta: 8
+
+note: <unknown file>:0:0 size-info (analysis): Loop Strength Reduction: Function: _RNvCsa3uq60wYZD1_8rust_out3add: IR instruction count changed from 48 to 56; Delta: 8
+
+note: <unknown file>:0:0 size-info (analysis): CodeGen Prepare: IR instruction count changed from 56 to 52; Delta: -4
+
+note: <unknown file>:0:0 size-info (analysis): CodeGen Prepare: Function: _RNvCsa3uq60wYZD1_8rust_out3add: IR instruction count changed from 47 to 52; Delta: 5
+
+note: <anon>:7:0 size-info (analysis): X86 DAG->DAG Instruction Selection: Function: _RNvCsa3uq60wYZD1_8rust_out3add: MI Instruction count changed from 0 to 58; Delta: 58
+
+note: <anon>:7:0 size-info (analysis): Machine code sinking: Function: _RNvCsa3uq60wYZD1_8rust_out3add: MI Instruction count changed from 58 to 57; Delta: -1
+
+note: <anon>:7:0 size-info (analysis): Peephole Optimizations: Function: _RNvCsa3uq60wYZD1_8rust_out3add: MI Instruction count changed from 57 to 56; Delta: -1
+
+note: <anon>:7:0 size-info (analysis): Eliminate PHI nodes for register allocation: Function: _RNvCsa3uq60wYZD1_8rust_out3add: MI Instruction count changed from 56 to 62; Delta: 6
+
+note: <anon>:7:0 size-info (analysis): Two-Address instruction pass: Function: _RNvCsa3uq60wYZD1_8rust_out3add: MI Instruction count changed from 62 to 70; Delta: 8
+
+note: <anon>:7:0 size-info (analysis): Register Coalescer: Function: _RNvCsa3uq60wYZD1_8rust_out3add: MI Instruction count changed from 70 to 51; Delta: -19
+
+note: <anon>:7:1 regalloc (missed): 3 virtual registers copies 3.125381e-01 total copies cost generated in function
+
+note: <anon>:7:0 size-info (analysis): Virtual Register Rewriter: Function: _RNvCsa3uq60wYZD1_8rust_out3add: MI Instruction count changed from 51 to 45; Delta: -6
+
+note: <anon>:7:0 prolog-epilog (analysis): 8 stack bytes in function '_RNvCsa3uq60wYZD1_8rust_out3add'
+
+note: <anon>:7:0 size-info (analysis): Control Flow Optimizer: Function: _RNvCsa3uq60wYZD1_8rust_out3add: MI Instruction count changed from 45 to 41; Delta: -4
+
+note: <anon>:7:0 stack-frame-layout (analysis): 
+      Function: _RNvCsa3uq60wYZD1_8rust_out3add
+
+note: /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core/src/cmp.rs:2215:50 asm-printer (analysis): BasicBlock: 
+      j: 1
+      testq    : 1
+      
+
+note: <anon>:7:70 asm-printer (analysis): BasicBlock: 
+      cmpq    : 2
+      cmov: 1
+      j: 1
+      leaq    : 1
+      
+
+note: <unknown file>:0:0 asm-printer (analysis): BasicBlock: 
+      jmp    : 1
+      xorl    : 1
+      
+
+note: <anon>:7:70 asm-printer (analysis): BasicBlock: 
+      movl    : 2
+      andl    : 1
+      cmov: 1
+      incq    : 1
+      subq    : 1
+      xorl    : 1
+      
+
+note: <anon>:7:70 asm-printer (analysis): BasicBlock: 
+      movdqu    : 6
+      paddd    : 2
+      addq    : 1
+      cmpq    : 1
+      j: 1
+      
+
+note: <anon>:7:70 asm-printer (analysis): BasicBlock: 
+      cmpq    : 1
+      j: 1
+      
+
+note: <anon>:7:70 asm-printer (analysis): BasicBlock: 
+      addl    : 1
+      cmpq    : 1
+      incq    : 1
+      j: 1
+      movl    : 1
+      
+
+note: <anon>:7:79 asm-printer (analysis): BasicBlock: 
+      retq: 1
+      
+
+note: <unknown file>:0:0 asm-printer (analysis): BasicBlock: 
+      movq    : 2
+      callq    *: 1
+      leaq    : 1
+      pushq    : 1
+      
+
+note: <anon>:7:0 asm-printer (analysis): 40 instructions in function
+

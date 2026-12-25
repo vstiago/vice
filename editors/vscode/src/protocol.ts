@@ -40,6 +40,21 @@ export interface CompilerInfo {
   args: string[];
 }
 
+export type RemarkKind = "missed" | "passed" | "analysis";
+export type RemarksMode = RemarkKind | "all" | "off";
+export const REMARKS_MODES: readonly RemarksMode[] = ["missed", "passed", "analysis", "all", "off"];
+
+/** Schema v1.x structured optimization remark (`CompilationResult.remarks`). */
+export interface OptRemark {
+  kind: RemarkKind;
+  pass_name: string;
+  message: string;
+  file_id: number | null;
+  line: number | null;
+  column?: number | null;
+  function?: string | null;
+}
+
 export interface CompilationResult {
   schema_version: string;
   ok: boolean;
@@ -53,6 +68,7 @@ export interface CompilationResult {
   truncated?: boolean;
   buffer_tick?: number | null;
   request_id?: number | string | null;
+  remarks?: OptRemark[];
 }
 
 export interface DiffResult {
@@ -228,4 +244,89 @@ export function findRegisterOrSsaSpans(
     }
   }
   return spans;
+}
+
+const REMARK_RANK: Record<RemarkKind, number> = { missed: 3, passed: 2, analysis: 1 };
+
+/** One after-line decoration per primary-source line (0-based `line`). */
+export interface RemarkDecoration {
+  line: number;
+  kind: RemarkKind;
+  label: string;
+  hover: string[];
+  count: number;
+}
+
+export function isRemarksMode(value: unknown): value is RemarksMode {
+  return typeof value === "string" && (REMARKS_MODES as readonly string[]).includes(value);
+}
+
+/** `Vice: Toggle Remarks` cycle: off -> `onMode` (default "missed") -> off. */
+export function nextRemarksMode(current: RemarksMode, onMode: RemarksMode = "missed"): RemarksMode {
+  if (current !== "off") {
+    return "off";
+  }
+  return onMode === "off" ? "missed" : onMode;
+}
+
+function remarkText(r: OptRemark): string {
+  return `[${r.kind}] ${r.pass_name ? `${r.pass_name}: ` : ""}${r.message}`;
+}
+
+/**
+ * Map remarks from one or more pane results onto primary-file source lines,
+ * mirroring the Vim/Neovim `:ViceRemarks` rendering: the most important kind
+ * (missed > passed > analysis) labels the line and the rest count as "(+N)".
+ */
+export function computeRemarkDecorations(
+  results: readonly (CompilationResult | null | undefined)[],
+  mode: RemarksMode,
+  maxWidth = 100,
+): RemarkDecoration[] {
+  if (mode === "off") {
+    return [];
+  }
+  const byLine = new Map<number, RemarkDecoration>();
+  const seen = new Set<string>();
+  for (const result of results) {
+    for (const r of result?.remarks ?? []) {
+      if (mode !== "all" && r.kind !== mode) {
+        continue;
+      }
+      if (!(r.kind in REMARK_RANK) || r.file_id !== 0 || typeof r.line !== "number" || r.line < 1) {
+        continue;
+      }
+      const text = remarkText(r);
+      const key = `${r.line}|${text}`;
+      if (seen.has(key)) {
+        continue;
+      }
+      seen.add(key);
+      const line0 = r.line - 1;
+      const hover = r.function ? `${text} (in ${r.function})` : text;
+      const existing = byLine.get(line0);
+      if (!existing) {
+        byLine.set(line0, { line: line0, kind: r.kind, label: text, hover: [hover], count: 1 });
+        continue;
+      }
+      existing.count += 1;
+      existing.hover.push(hover);
+      if (REMARK_RANK[r.kind] > REMARK_RANK[existing.kind]) {
+        existing.kind = r.kind;
+        existing.label = text;
+      }
+    }
+  }
+  const out = [...byLine.values()].sort((a, b) => a.line - b.line);
+  for (const dec of out) {
+    let label = dec.label;
+    if (maxWidth > 0 && label.length > maxWidth) {
+      label = `${label.slice(0, maxWidth - 1)}…`;
+    }
+    if (dec.count > 1) {
+      label += ` (+${dec.count - 1})`;
+    }
+    dec.label = label;
+  }
+  return out;
 }

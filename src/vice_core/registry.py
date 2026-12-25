@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import inspect
 import json
+import re
 import subprocess
 import threading
 import tomllib
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -36,8 +38,14 @@ from vice_core.config import (
     load_project_config,
     load_user_compilers,
 )
-from vice_core.demangle import Demangler
+from vice_core.demangle import Demangler, get_default_demangler, is_mangled
 from vice_core.flag_policy import FlagPolicy, adapter_flag_policy
+from vice_core.parsers.opt_remarks import (
+    MAX_REMARKS,
+    filter_remarks,
+    resolve_remarks,
+    strip_rustc_remarks,
+)
 from vice_core.plugins import PluginLoadError, discover_plugin_adapters
 from vice_core.runner import run_command_spec
 from vice_core.schema import (
@@ -46,6 +54,7 @@ from vice_core.schema import (
     CompilerInfo,
     CompileStats,
     Diagnostic,
+    OptRemark,
 )
 
 _AUXILIARY_ANALYSIS_IDS: frozenset[str] = frozenset(
@@ -362,6 +371,116 @@ def _load_project_context(
     return compiler_id, project_args, cwd_override, trusted_root, notices, None
 
 
+_MANGLED_TOKEN_RE = re.compile(r"(?<![\w$.])(?:_Z|__Z|_R)[A-Za-z0-9_$.]+")
+
+
+def _demangle_remarks(
+    remarks: tuple[OptRemark, ...], demangler: Demangler | None
+) -> tuple[OptRemark, ...]:
+    """Demangle remark ``function`` names and mangled tokens in messages (one batch)."""
+    symbols: set[str] = set()
+    for remark in remarks:
+        if remark.function and is_mangled(remark.function):
+            symbols.add(remark.function)
+        symbols.update(t for t in _MANGLED_TOKEN_RE.findall(remark.message) if is_mangled(t))
+    if not symbols:
+        return remarks
+    table = (demangler or get_default_demangler()).demangle_many(sorted(symbols))
+    if all(table.get(sym, sym) == sym for sym in symbols):
+        return remarks
+
+    def _sub(match: re.Match[str]) -> str:
+        return table.get(match.group(0), match.group(0))
+
+    return tuple(
+        replace(
+            remark,
+            function=table.get(remark.function, remark.function) if remark.function else None,
+            message=_MANGLED_TOKEN_RE.sub(_sub, remark.message),
+        )
+        for remark in remarks
+    )
+
+
+def _collect_remarks(
+    adapter: CompilerAdapter,
+    req: CompileRequest,
+    run_res: Any,
+    files: tuple[str, ...],
+) -> tuple[tuple[OptRemark, ...], tuple[str, ...], tuple[Diagnostic, ...]]:
+    """Parse, filter, resolve and demangle opt-in optimization remarks."""
+    if req.remarks == "off":
+        return (), files, ()
+    parse_fn = getattr(adapter, "parse_remarks", None)
+    if not callable(parse_fn) or not getattr(adapter, "supports_remarks", True):
+        reason = getattr(adapter, "remarks_unsupported_reason", "") or (
+            "the adapter does not implement parse_remarks()"
+        )
+        return (
+            (),
+            files,
+            (
+                Diagnostic(
+                    file=str(req.source_path or ""),
+                    line=None,
+                    col=None,
+                    severity="note",
+                    message=f"Optimization remarks are not supported by {adapter.id!r}: {reason}",
+                ),
+            ),
+        )
+    raw = parse_fn(getattr(run_res, "remarks_text", ""), run_res.stderr, req)
+    raw = filter_remarks(raw, req.remarks)
+    remarks, files = resolve_remarks(raw, files, source_path=req.source_path, limit=MAX_REMARKS)
+    cap_hit = len(raw) > MAX_REMARKS and len(remarks) >= MAX_REMARKS
+    if req.demangle and remarks:
+        remarks = _demangle_remarks(remarks, getattr(adapter, "_demangler", None))
+    note_list: list[Diagnostic] = []
+    if getattr(run_res, "remarks_truncated", False):
+        note_list.append(
+            Diagnostic(
+                file=str(req.source_path or ""),
+                line=None,
+                col=None,
+                severity="note",
+                message=(
+                    "Optimization record truncated at max_output_bytes "
+                    f"({req.max_output_bytes} bytes); remarks are incomplete"
+                ),
+            )
+        )
+    if cap_hit:
+        note_list.append(
+            Diagnostic(
+                file=str(req.source_path or ""),
+                line=None,
+                col=None,
+                severity="note",
+                message=(
+                    f"Optimization remarks capped at {MAX_REMARKS} matching {req.remarks!r} "
+                    "entries; refine the mode to see others"
+                ),
+            )
+        )
+    used_stderr_remarks = not getattr(run_res, "remarks_text", "").strip() and (
+        adapter.id == "rustc" or "clang" in adapter.id
+    )
+    if getattr(run_res, "truncated", False) and used_stderr_remarks:
+        note_list.append(
+            Diagnostic(
+                file=str(req.source_path or ""),
+                line=None,
+                col=None,
+                severity="note",
+                message=(
+                    "Compiler output truncated at max_output_bytes "
+                    f"({req.max_output_bytes} bytes); stderr remarks may be incomplete"
+                ),
+            )
+        )
+    return remarks, files, tuple(note_list)
+
+
 def _result_from_run(
     adapter: CompilerAdapter,
     req: CompileRequest,
@@ -422,6 +541,12 @@ def _result_from_run(
         )
 
     parsed_asm = adapter.parse_assembly(run_res.stdout, req)
+    remarks, files, remark_notes = _collect_remarks(adapter, req, run_res, parsed_asm.files)
+    raw_stderr = (
+        strip_rustc_remarks(run_res.stderr)
+        if adapter.id == "rustc" and req.remarks != "off"
+        else run_res.stderr
+    )
     return CompilationResult(
         request_id=req.request_id,
         buffer_tick=req.buffer_tick,
@@ -430,11 +555,12 @@ def _result_from_run(
         exit_code=0 if run_res.truncated else run_res.exit_code,
         truncated=run_res.truncated or parsed_asm.truncated,
         compiler=comp_info,
-        files=parsed_asm.files,
+        files=files,
         lines=parsed_asm.lines,
         mappings=parsed_asm.mappings,
-        diagnostics=all_diags,
-        raw_stderr=run_res.stderr,
+        diagnostics=(*all_diags, *remark_notes),
+        remarks=remarks,
+        raw_stderr=raw_stderr,
         stats=CompileStats(
             compile_ms=run_res.compile_ms,
             instruction_count=parsed_asm.instruction_count,

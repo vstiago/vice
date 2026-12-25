@@ -5,6 +5,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+- **Inline Optimization Remarks (`:ViceRemarks`)** (#257):
+  - **Pure `parsers/opt_remarks.py` & Schema v1.x `remarks`**: Stdlib-only, size/recursion-guarded parsers for Clang/LLVM optimization records (YAML subset), Clang `-Rpass*` stderr, GCC `-fopt-info` and rustc `-C remark` output, plus an additive `OptRemark` / `CompilationResult.remarks` field (older payloads stay valid) (#258).
+  - **Opt-in collection in `c_cpp` & `rust`**: New `CompileRequest.remarks` mode (`off`/`missed`/`passed`/`analysis`/`all`, default `off`) over RPC, `vice compile --remarks` and MCP; the runner writes optimization records into its private temp dir, remark function names are demangled, unsupported adapters (`zig`, `llvm-ir`, `preprocess`) report a `note`, and `FlagPolicy` allows only safe remark flags while denying project-supplied record-file/`-fopt-info` outputs (#259).
+  - **Vim/Neovim `:ViceRemarks [missed|passed|analysis|all|off]`**: Neovim extmark / Vim 9 virtual text (Vim 8.2: signs + echo-on-cursor), `ViceRemarkMissed/Passed/Analysis` light/dark highlights, an in-place `'vice remarks'` quickfix/location list, `]r`/`[r` navigation, `<Plug>(ViceRemarks)`/`(ViceRemarkNext)`/`(ViceRemarkPrev)` and Lua `require('vice').remarks()` (#260).
+  - **VS Code, MCP & `:ViceContext`**: `Vice: Toggle Remarks` after-line decorations, MCP `analyze_performance` returning structured remarks + `remarks_summary` from the shared parser (with `remarks`/`remarks_pattern` arguments; `compile_code` gains `remarks`), and a top-N missed-first remarks section in `:ViceContext` Markdown/JSON (`g:vice_context_max_remarks`) (#261).
+
+### Changed
+- **BREAKING (MCP `analyze_performance`)**: `remarks` now returns Schema v1.x `OptRemark` objects instead of scraped `note` strings, `diagnostics` contains all diagnostics, and `remarks_pattern` uses `|`-separated literals or `fnmatch` globs (no user regex).
+- `:ViceRemarks` no longer injects `-Rpass*` flags into the pane's compiler arguments or shows remarks as `note` diagnostics; a non-mode argument (e.g. `:ViceRemarks loop-vectorize`) is kept as a pass-name filter.
+
 ### Fixed
 - **Windows Trust-Store Concurrency**: `WorkspaceTrustStore` now serializes in-process writers with a per-file `threading.Lock`, polls `msvcrt` `LK_NBLCK` with millisecond backoff instead of `LK_LOCK`'s 1 s retries, retries transient Windows sharing violations on read/replace, and raises (instead of silently wiping `trust.json`) when the store is unreadable during `trust()`/`revoke()` (#255).
 

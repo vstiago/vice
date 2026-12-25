@@ -18,6 +18,7 @@ pip install vice-core
 - **Offline Opcode Hover**: Hover any assembly or bytecode mnemonic in a `vice://` pane to inspect offline ISA documentation (`explain_opcode` RPC across x86-64, ARM64, PTX, RISC-V, Python, JVM, WASM).
 - **Register & SSA Highlighting**: Highlights all occurrences of the register/SSA value under the cursor.
 - **Instruction Count CodeLens (`Vice: Toggle Instruction Count CodeLens`)**: Displays `[N insns]` above mapped source lines.
+- **Optimization Remarks (`Vice: Toggle Remarks`)**: Collects structured Clang/GCC/rustc optimization remarks (`vice.remarks` / `vice.remarksDefault`) and renders them as italic after-line decorations (missed > passed > analysis, `(+N)` for more) with the full list on hover.
 - **Diagnostics & Workspace Trust**: Maps compiler errors/warnings to VS Code Problems and exposes `Vice: Trust Project Config`.
 
 ## Development

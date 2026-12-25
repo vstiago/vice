@@ -16,7 +16,7 @@
    - Static offline opcode tables live in packaged `src/vice_core/data/opcodes.json` (**286 opcodes across 7 ISAs**: x86-64, ARM64, RISC-V, CUDA PTX, Python, JVM, WebAssembly) and load lazily on first `explain_opcode()` call.
    - Includes **18 built-in adapters** (`clang`, `gcc`, `cuda-ptx`, `cuda-sass`, `mlir`, `llvm-ir`, `llvm-mca`, `objdump`, `preprocess`, `wasm`, `rustc`, `msvc`, `zig`, `go`, `python-dis`, `python-ast`, `java`, `sqlite`), CFG jump-arrow layout (`cfg.py`), LLVM/MLIR optimization pass pipeline capture (`parsers/opt_pipeline.py`, `opt_pipeline.py`), Git baseline & binary inspection (`git_source.py`, `binary_inspect.py`), CI codegen regression guard (`codegen_diff.py`), declarative user `compilers.toml`, and `vice.compilers` entry-point plugins.
 2. **Thin Abstract Editor Views (`plugin/`, `autoload/vice/`, `lua/vice/`, `editors/vscode/`)**
-   - Shared portable Vimscript core (`autoload/vice/*.vim`) handles multi-pane sessions, debounced updates, bidirectional cursor sync, label-normalized semantic diff cues, live & Git refactor snapshots (`:ViceSnapshot` / `:ViceSnapshot git [ref]`), Unicode CFG jump arrows (`:ViceToggleJumps`), `llvm-mca` latency heatmaps (`:ViceMcaHeatmap`), inlined callsite annotations & `gD` navigation (`:ViceShowInlined`), compiled binary inspection (`:ViceInspectBin`), register-family & LLVM SSA def-use cursor highlighting (`:ViceToggleRegHighlight`), interactive LLVM/MLIR optimization pass exploration (`:VicePasses`), live macro expansion (`:VicePreprocess`), offline opcode hover (`K`/`:ViceExplain`), jump-to-label (`gd`/`<CR>`), function folding, inline instruction-count metrics, and `:Vice*` commands.
+   - Shared portable Vimscript core (`autoload/vice/*.vim`) handles multi-pane sessions, debounced updates, bidirectional cursor sync, label-normalized semantic diff cues, live & Git refactor snapshots (`:ViceSnapshot` / `:ViceSnapshot git [ref]`), Unicode CFG jump arrows (`:ViceToggleJumps`), `llvm-mca` latency heatmaps (`:ViceMcaHeatmap`), inlined callsite annotations & `gD` navigation (`:ViceShowInlined`), compiled binary inspection (`:ViceInspectBin`), register-family & LLVM SSA def-use cursor highlighting (`:ViceToggleRegHighlight`), interactive LLVM/MLIR optimization pass exploration (`:VicePasses`), live macro expansion (`:VicePreprocess`), offline opcode hover (`K`/`:ViceExplain`), jump-to-label (`gd`/`<CR>`), function folding, inline instruction-count metrics, inline optimization remarks with quickfix & `]r`/`[r` navigation (`:ViceRemarks`), and `:Vice*` commands.
    - Tiny Vim/Neovim compatibility shim abstracts jobs (`job_start` vs `jobstart`), full-line highlights (`sign_place` by `bufnr` vs `nvim_buf_set_extmark`), inline virtual text (`prop_add` vs extmark `virt_text`), hover (`popup_atcursor` vs `nvim_open_win`), and diagnostics (`setloclist` vs `vim.diagnostic`).
    - Thin `lua/vice/` wrapper provides idiomatic `require('vice').setup({...})` and `:checkhealth vice` for Neovim; thin zero-dependency VS Code extension (`editors/vscode/`) talks directly to `vice serve` over NDJSON JSON-RPC 2.0 (no LSP overhead).
 3. **Structured AI & External Consumers**
@@ -90,6 +90,17 @@ Every compiler adapter outputs one editor-agnostic JSON schema:
       "message": "unused variable 'x'"
     }
   ],
+  "remarks": [
+    {
+      "kind": "missed",
+      "pass_name": "loop-vectorize",
+      "message": "loop not vectorized",
+      "file_id": 0,
+      "line": 5,
+      "column": 5,
+      "function": "sum"
+    }
+  ],
   "raw_stderr": "",
   "stats": { "compile_ms": 38, "instruction_count": 2, "raw_bytes": 1240 }
 }
@@ -102,6 +113,7 @@ Key schema invariants:
 - `kind` is one of `"label" | "instruction" | "directive" | "data" | "comment"`.
 - `severity` is one of `"error" | "warning" | "note"` (Clang optimization remarks map to `"note"`).
 - `error_kind` is `null` when `ok: true`, or `"compile_error" | "compiler_not_found" | "timeout" | "internal_error" | "cancelled"` (`"cancelled"` added in Schema v1.x when a run is superseded or explicitly cancelled).
+- `remarks[]` (additive Schema v1.x field, empty unless the request opts in with `"remarks": "missed" | "passed" | "analysis" | "all"`) holds normalized optimization remarks parsed by the pure `parsers/opt_remarks.py` (LLVM `-fsave-optimization-record` YAML subset, GCC `-fopt-info-all`, Clang `-Rpass*`, rustc `-C remark=all`). `kind` is `"passed" | "missed" | "analysis"`; `file_id` indexes `files[]` (`<stdin>`/`<anon>`/runner temp sources normalize to `0`); `file_id`/`line`/`column` are `null` when the compiler reported no location (never `0`).
 
 ### 2.4 Compilation, Cross-Platform Parsing & Batched Demangling
 - **Stdin compilation**: Prefer piping unsaved buffers via `stdin` (`-x <lang> - -o -`) with `-iquote <source_dir>` and `cwd` set to `compile_commands.json`'s `directory` (or `<source_dir>`). This preserves relative `#include "..."` resolution, avoids temp-file leaks and Windows file-locking bugs, and makes primary-file vs header isolation straightforward. When a compiler requires a file path, write inside a `TemporaryDirectory` and close the handle before spawning.
@@ -116,6 +128,7 @@ Key schema invariants:
 - **Hard trust boundary**: Custom compiler definitions (executables and command templates) are **only** loaded from user-owned config (`~/.config/vice/compilers.toml` on Linux, `%APPDATA%\vice\compilers.toml` on Windows)—**never** from project `.vice.toml`.
 - **Workspace trust allow-list (TOCTOU-free)**: Project `.vice.toml` flags, `compile_commands.json`, and any referenced `@file.rsp` response files require explicit user trust (`:ViceTrust`, stored atomically in `trust.json` keyed by canonical path + SHA-256 hash; files are read once and verified in-memory before parsing, `.rsp` paths are constrained to the database directory and the project root it was found in, and symlinked config/DB/`.rsp` files are refused (`lstat` + `O_NOFOLLOW`; on Windows the `lstat` check rejects symlinks, while junctions in parent directories resolve normally)). Trusted Java projects (a trusted `.vice.toml` at or above the Maven/Gradle root) get their class directories on the classpath; `javac` always runs with `-proc:none`.
 - **Execution safety**: Always execute `argv` lists (`shell=False`), never use POSIX `shlex.split(..., posix=True)` on Windows paths, strip build-only flags from `compile_commands.json`, never `exec()`/`eval()` user Python buffers (`compile()`/`ast.parse()` only with recursion/size guards), and enforce line caps & flag allowlists on `vice mcp`.
+- **Optimization records**: opt-in remarks (`CompileRequest.remarks`) make adapters emit a `{remarks}` placeholder that the runner replaces with a file inside its private `TemporaryDirectory`; the record is read back capped at `max_output_bytes` and deleted with the directory. User-supplied record outputs (`-foptimization-record-file=`, `-fsave-optimization-record`, `-fopt-info-*=<file>`, `-Z remark-dir`) are rejected by the MCP `FlagPolicy` allowlists and stripped from `compile_commands.json`.
 
 ### 2.6 Editor View UX
 - Assembly panes use scratch `buftype=nofile` buffers (`vice://...`), never backing temp files.

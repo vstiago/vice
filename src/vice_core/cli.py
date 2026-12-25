@@ -24,7 +24,7 @@ from vice_core.opcodes import explain_opcode
 from vice_core.opt_pipeline import run_opt_pipeline
 from vice_core.registry import CompilerRegistry, compile_source
 from vice_core.rpc import RpcServer
-from vice_core.schema import CompilationResult, CompileRequest, SyntaxFlavor
+from vice_core.schema import CompilationResult, CompileRequest, RemarksMode, SyntaxFlavor
 
 
 def _format_text_result(result: CompilationResult) -> str:
@@ -67,6 +67,7 @@ def _cmd_compile(args: argparse.Namespace) -> int:
         filter_comments=not args.keep_comments,
         filter_unused_labels=not args.keep_unused_labels,
         timeout_ms=args.timeout_ms,
+        remarks=cast(RemarksMode, args.remarks),
     )
 
     result = compile_source(req)
@@ -380,6 +381,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_compile.add_argument("--keep-comments", action="store_true", help="Keep comments")
     p_compile.add_argument("--keep-unused-labels", action="store_true", help="Keep unused labels")
     p_compile.add_argument("--timeout-ms", type=int, default=10_000, help="Compile timeout in ms")
+    p_compile.add_argument(
+        "--remarks",
+        choices=("off", "missed", "passed", "analysis", "all"),
+        default="off",
+        help="Collect optimization remarks of this kind into the JSON 'remarks' field",
+    )
     p_compile.add_argument(
         "--format",
         choices=("text", "json"),

@@ -117,7 +117,8 @@ ignore = ["E501"]
 [tool.ruff.lint.per-file-ignores]
 # Tests: pytest asserts, subprocess calls to the CLI/editors/compilers under
 # test, temp paths in fake fixtures and SQL fixtures fed to the VDBE sandbox.
-"tests/**" = ["S101", "S603", "S607", "S108", "S608"]
+# S105/S106: optimization-remark ``pass_name`` fields are not passwords.
+"tests/**" = ["S101", "S603", "S607", "S108", "S608", "S105", "S106"]
 # Developer scripts (demo GIF generator): asserts are invariant checks.
 "scripts/**" = ["S101", "S603", "S607"]
 
