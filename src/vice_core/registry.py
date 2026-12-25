@@ -431,8 +431,8 @@ def _collect_remarks(
         )
     raw = parse_fn(getattr(run_res, "remarks_text", ""), run_res.stderr, req)
     raw = filter_remarks(raw, req.remarks)
-    cap_hit = len(raw) > MAX_REMARKS
     remarks, files = resolve_remarks(raw, files, source_path=req.source_path, limit=MAX_REMARKS)
+    cap_hit = len(raw) > MAX_REMARKS and len(remarks) >= MAX_REMARKS
     if req.demangle and remarks:
         remarks = _demangle_remarks(remarks, getattr(adapter, "_demangler", None))
     note_list: list[Diagnostic] = []
@@ -463,7 +463,7 @@ def _collect_remarks(
             )
         )
     used_stderr_remarks = not getattr(run_res, "remarks_text", "").strip() and (
-        adapter.id == "rust" or "clang" in adapter.id
+        adapter.id == "rustc" or "clang" in adapter.id
     )
     if getattr(run_res, "truncated", False) and used_stderr_remarks:
         note_list.append(
@@ -544,7 +544,7 @@ def _result_from_run(
     remarks, files, remark_notes = _collect_remarks(adapter, req, run_res, parsed_asm.files)
     raw_stderr = (
         strip_rustc_remarks(run_res.stderr)
-        if adapter.id == "rust" and req.remarks != "off"
+        if adapter.id == "rustc" and req.remarks != "off"
         else run_res.stderr
     )
     return CompilationResult(

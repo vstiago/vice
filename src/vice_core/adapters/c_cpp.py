@@ -212,14 +212,25 @@ class _GnuStyleAdapter:
             source="builtin",
         )
 
-    def _is_clang(self) -> bool:
-        return "clang" in self._id
+    def _is_clang(self, *, version: str = "", exe: str | None = None) -> bool:
+        if "clang" in self._id:
+            return True
+        if version:
+            return "clang" in version.lower()
+        if self._version_override:
+            return "clang" in self._version_override.lower()
+        if exe is not None:
+            probed_version, _ = self._get_version_and_target(exe)
+            return "clang" in probed_version.lower()
+        return False
 
-    def remark_args(self, req: CompileRequest) -> list[str]:
+    def remark_args(
+        self, req: CompileRequest, *, version: str = "", exe: str | None = None
+    ) -> list[str]:
         """Return compiler flags that write optimization records to the runner temp file."""
         if req.remarks == "off":
             return []
-        if self._is_clang():
+        if self._is_clang(version=version, exe=exe):
             return [
                 "-fsave-optimization-record",
                 f"-foptimization-record-file={REMARKS_PLACEHOLDER}",
@@ -228,7 +239,15 @@ class _GnuStyleAdapter:
 
     def parse_remarks(self, remarks_text: str, stderr: str, req: CompileRequest) -> list[RawRemark]:
         """Parse the optimization record file (falling back to Clang ``-Rpass*`` stderr)."""
-        if self._is_clang():
+        is_clang = self._is_clang()
+        if not is_clang and not self._version_override:
+            lang = infer_c_cpp_language(
+                filetype=req.filetype,
+                source_path=req.source_path,
+                default_lang=self._default_lang,
+            )
+            is_clang = self._is_clang(exe=self._resolve_driver(lang))
+        if is_clang:
             if remarks_text.strip():
                 return parse_optimization_records(
                     remarks_text, mode=req.remarks, limit=MAX_REMARKS + 1
@@ -256,7 +275,7 @@ class _GnuStyleAdapter:
             default_lang=self._default_lang,
         )
         exe = self._resolve_driver(lang)
-        _, default_target = self._get_version_and_target(exe)
+        version, default_target = self._get_version_and_target(exe)
 
         combined_user_args = [*project_args, *req.extra_args]
         explicit_target = extract_explicit_target(combined_user_args)
@@ -284,7 +303,7 @@ class _GnuStyleAdapter:
                 argv.extend(["-iquote", source_dir])
 
         argv.extend(combined_user_args)
-        remark_flags = self.remark_args(req)
+        remark_flags = self.remark_args(req, version=version, exe=exe)
         argv.extend(remark_flags)
 
         # Ensure `-x <lang>` is set for stdin compilation unless user explicitly overrode `-x`.

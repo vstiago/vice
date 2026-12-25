@@ -205,8 +205,29 @@ def test_registry_gcc_and_rustc_remarks() -> None:
     located = [r for r in res.remarks if r.line is not None]
     assert all(r.file_id is not None for r in located)
     assert any(r.file_id == 0 and r.line == 7 for r in located)
-    # rustc remark notes never surface as diagnostics.
+    # rustc remark notes never surface as diagnostics or stay duplicated in raw_stderr.
     assert not any("loop-vectorize" in d.message for d in res.diagnostics)
+    assert "loop-vectorize" not in res.raw_stderr
+
+    trunc_res = _result(rustc, req, _run(stderr=rust_err, truncated=True))
+    assert any(d.severity == "note" and "truncated" in d.message for d in trunc_res.diagnostics)
+
+
+def test_gcc_adapter_detects_apple_clang_for_remarks() -> None:
+    from vice_core.adapters.c_cpp import GccAdapter
+
+    apple_gcc = GccAdapter(
+        executable_override="gcc",
+        version_override="Apple clang version 21.0.0 (clang-2100.0.123)",
+        target_override="arm64-apple-darwin25.0.0",
+    )
+    req = CompileRequest(source_text="int f(void){return 0;}\n", filetype="c", remarks="all")
+    args = apple_gcc.remark_args(req)
+    assert "-fsave-optimization-record" in args
+    assert not any(a.startswith("-fopt-info") for a in args)
+    record = (FIXTURES / "clang_loops.opt.yaml").read_text(encoding="utf-8")
+    raw = apple_gcc.parse_remarks(record, "", req)
+    assert any(r.pass_name == "loop-vectorize" for r in raw)
 
 
 def test_registry_remarks_off_and_failures_attach_nothing() -> None:
@@ -395,7 +416,7 @@ def test_live_gcc_attaches_remarks() -> None:
     assert res.ok, res.raw_stderr
     assert res.remarks
     assert all(r.kind == "passed" and r.file_id == 0 for r in res.remarks)
-    assert any(r.pass_name in ("vect", "inline") for r in res.remarks)
+    assert any(r.pass_name in ("vect", "inline", "loop-vectorize") for r in res.remarks)
 
 
 @pytest.mark.requires_tool("rustc")

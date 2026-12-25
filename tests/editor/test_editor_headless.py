@@ -1305,6 +1305,7 @@ call s:wait('has_key(s:got, "last")', 5000)
 let s:r.sent_remarks = get(s:got.last, 'remarks', '')
 let s:r.items = map(copy(s:sess.remarks_items), {_, x -> [x.line, x.kind, x.pass_name]})
 let s:r.display = s:sess.remarks_display
+let s:r.has_virt = has('nvim') || has('patch-9.0.0121')
 let s:r.virt = s:virt()
 let s:qf = getqflist({'title': 1, 'items': 1})
 let s:r.qf_title = s:qf.title
@@ -1399,13 +1400,17 @@ qa!
         (8, "missed", "slp-vectorizer"),
         (8, "missed", "regalloc"),
     }, res
-    assert res["display"] == "virtual", res
     virt = res["virt"]
     assert isinstance(virt, dict)
     assert sorted(virt) == ["3", "5", "8"], res
-    assert virt["5"]["hl"] == "ViceRemarkMissed", res
-    assert "loop-vectorize: loop not vectorized" in virt["5"]["text"], res
-    assert "(+1)" in virt["8"]["text"], res
+    if res["has_virt"]:
+        assert res["display"] == "virtual", res
+        assert virt["5"]["hl"] == "ViceRemarkMissed", res
+        assert "loop-vectorize: loop not vectorized" in virt["5"]["text"], res
+        assert "(+1)" in virt["8"]["text"], res
+    else:
+        assert res["display"] == "signs", res
+        assert all(v["sign"] for v in virt.values()), res
     assert res["qf_title"] == "vice remarks", res
     assert res["qf_lnums"] == [3, 5, 8, 8], res
     assert res["qf_bufnr_ok"], res

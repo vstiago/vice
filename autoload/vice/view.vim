@@ -732,20 +732,8 @@ function! vice#view#install_remark_mappings(src_bufnr) abort
     let l:win = bufwinid(a:src_bufnr)
     if l:win != -1 && exists('*win_execute')
       call win_execute(l:win, 'call vice#view#install_remark_mappings(' . a:src_bufnr . ')')
-    elseif has('nvim') && !getbufvar(a:src_bufnr, 'vice_remark_maps', 0)
-      let l:existing = map(nvim_buf_get_keymap(a:src_bufnr, 'n'), {_, m -> m.lhs})
-      let l:installed = []
-      if index(l:existing, ']r') < 0
-        call nvim_buf_set_keymap(a:src_bufnr, 'n', ']r', '<Plug>(ViceRemarkNext)', {'silent': v:true})
-        call add(l:installed, ']r')
-      endif
-      if index(l:existing, '[r') < 0
-        call nvim_buf_set_keymap(a:src_bufnr, 'n', '[r', '<Plug>(ViceRemarkPrev)', {'silent': v:true})
-        call add(l:installed, '[r')
-      endif
-      call setbufvar(a:src_bufnr, 'vice_remark_installed_maps', l:installed)
-      call setbufvar(a:src_bufnr, 'vice_remark_maps', 1)
     endif
+    " When src_bufnr has no window, BufEnter installs maps lazily (respecting global maps).
     return
   endif
   if get(b:, 'vice_remark_maps', 0)
@@ -764,7 +752,7 @@ function! vice#view#install_remark_mappings(src_bufnr) abort
   let b:vice_remark_maps = 1
 endfunction
 
-" Remove only the ]r / [r buffer-local mappings that vice installed.
+" Remove only the ]r / [r buffer-local mappings that vice installed and still owns.
 function! vice#view#remove_remark_mappings(src_bufnr) abort
   if !bufexists(a:src_bufnr) || !getbufvar(a:src_bufnr, 'vice_remark_maps', 0)
     return
@@ -772,19 +760,26 @@ function! vice#view#remove_remark_mappings(src_bufnr) abort
   let l:installed = getbufvar(a:src_bufnr, 'vice_remark_installed_maps', [])
   if bufnr('%') == a:src_bufnr
     for l:lhs in l:installed
-      silent! execute 'nunmap <buffer> ' . l:lhs
+      let l:plug = l:lhs ==# ']r' ? '<Plug>(ViceRemarkNext)' : '<Plug>(ViceRemarkPrev)'
+      if maparg(l:lhs, 'n') ==# l:plug
+        silent! execute 'nunmap <buffer> ' . l:lhs
+      endif
     endfor
   elseif has('nvim')
+    let l:bmaps = nvim_buf_get_keymap(a:src_bufnr, 'n')
     for l:lhs in l:installed
-      silent! call nvim_buf_del_keymap(a:src_bufnr, 'n', l:lhs)
+      let l:plug = l:lhs ==# ']r' ? '<Plug>(ViceRemarkNext)' : '<Plug>(ViceRemarkPrev)'
+      if !empty(filter(copy(l:bmaps), {_, m -> m.lhs ==# l:lhs && get(m, 'rhs', '') ==# l:plug}))
+        silent! call nvim_buf_del_keymap(a:src_bufnr, 'n', l:lhs)
+      endif
     endfor
   else
     let l:win = bufwinid(a:src_bufnr)
     if l:win != -1 && exists('*win_execute')
-      for l:lhs in l:installed
-        silent! call win_execute(l:win, 'nunmap <buffer> ' . l:lhs)
-      endfor
+      call win_execute(l:win, 'call vice#view#remove_remark_mappings(' . a:src_bufnr . ')')
     endif
+    " Leave b:vice_remark_maps set when hidden in classic Vim so cleanup can retry on BufEnter.
+    return
   endif
   call setbufvar(a:src_bufnr, 'vice_remark_installed_maps', [])
   call setbufvar(a:src_bufnr, 'vice_remark_maps', 0)
