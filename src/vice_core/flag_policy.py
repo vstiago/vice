@@ -868,6 +868,34 @@ OCAML_POLICY = FlagPolicy(
     ),
 )
 
+HASKELL_POLICY = FlagPolicy(
+    name="haskell",
+    style="gnu",
+    exact=frozenset(
+        {
+            "-O",
+            "-O0",
+            "-O1",
+            "-O2",
+            "-g",
+            "-g1",
+            "-g2",
+            "-dsuppress-all",
+            "-dsuppress-uniques",
+            "-dsuppress-idinfo",
+            "-dsuppress-coercions",
+            "-dsuppress-type-applications",
+            "-dsuppress-module-prefixes",
+            "-fllvm",
+            "-fasm",
+            "-fno-full-laziness",
+            "-funbox-strict-fields",
+            "-Wall",
+        }
+    ),
+    patterns=_re(r"-X[A-Z][A-Za-z0-9]{1,48}"),
+)
+
 
 # ---------------------------------------------------------------------------
 # Project-flag denylists

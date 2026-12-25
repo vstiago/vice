@@ -19,6 +19,7 @@ from vice_core.adapters.c_cpp import ClangAdapter, GccAdapter, infer_c_cpp_langu
 from vice_core.adapters.cuda import CudaPtxAdapter, CudaSassAdapter
 from vice_core.adapters.custom import CustomAdapter
 from vice_core.adapters.go import GoAdapter
+from vice_core.adapters.haskell import HaskellAsmAdapter, HaskellCoreAdapter
 from vice_core.adapters.java import JavaAdapter
 from vice_core.adapters.llvm_ir import LlvmIrAdapter
 from vice_core.adapters.llvm_mca import LlvmMcaAdapter
@@ -64,7 +65,16 @@ from vice_core.schema import (
 )
 
 _AUXILIARY_ANALYSIS_IDS: frozenset[str] = frozenset(
-    {"cuda-sass", "llvm-ir", "llvm-mca", "objdump", "preprocess", "python-ast", "wasm"}
+    {
+        "cuda-sass",
+        "haskell-core",
+        "llvm-ir",
+        "llvm-mca",
+        "objdump",
+        "preprocess",
+        "python-ast",
+        "wasm",
+    }
 )
 
 _FILETYPE_TO_LANG: dict[str, str] = {
@@ -90,6 +100,8 @@ _FILETYPE_TO_LANG: dict[str, str] = {
     "zig": "zig",
     "swift": "swift",
     "ocaml": "ocaml",
+    "haskell": "haskell",
+    "hs": "haskell",
     "sql": "sql",
     "javascript": "javascript",
     "js": "javascript",
@@ -124,6 +136,8 @@ _EXT_TO_LANG: dict[str, str] = {
     ".swift": "swift",
     ".ml": "ocaml",
     ".mli": "ocaml",
+    ".hs": "haskell",
+    ".lhs": "haskell",
     ".sql": "sql",
     ".js": "javascript",
     ".mjs": "javascript",
@@ -192,6 +206,8 @@ class CompilerRegistry:
             self.register(SpirvAdapter(adapter_id="spirv"))
             self.register(SwiftAdapter(adapter_id="swift", demangler=demangler))
             self.register(OcamlAdapter(adapter_id="ocaml"))
+            self.register(HaskellAsmAdapter(adapter_id="haskell"))
+            self.register(HaskellCoreAdapter(adapter_id="haskell-core"))
             self._aliases["clang++"] = "clang"
             self._aliases["g++"] = "gcc"
             self._aliases["ir"] = "llvm-ir"
@@ -234,6 +250,10 @@ class CompilerRegistry:
             self._aliases["opencl"] = "spirv"
             self._aliases["swiftc"] = "swift"
             self._aliases["ocamlopt"] = "ocaml"
+            self._aliases["ghc"] = "haskell"
+            self._aliases["hs"] = "haskell"
+            self._aliases["ghc-core"] = "haskell-core"
+            self._aliases["haskell-simpl"] = "haskell-core"
             if load_plugins:
                 plugin_adapters, plugin_errors = discover_plugin_adapters()
                 self._plugin_errors.extend(plugin_errors)

@@ -1,0 +1,7 @@
+==================== Tidy Core ====================
+add :: Int -> Int -> Int
+add = \ (x :: Int) (y :: Int) ->
+  case x of { I# a ->
+  case y of { I# b ->
+  I# (+# a b)
+  } }
