@@ -48,16 +48,17 @@ src/vice_core/
 ├── binary_inspect.py    # Compiled binary symbol listing & DWARF/PDB-mapped disassembly (`:ViceInspectBin`, `vice inspect`)
 ├── profile.py           # Read-only workspace-confined profile mapping & heat attribution (`:ViceProfile`, `vice profile`)
 ├── binary_size.py       # Workspace-confined binary size attribution & CI growth diffing (`:ViceSize`, `vice size`)
-├── flag_policy.py       # Declarative per-adapter MCP/CLI flag allowlist policies (incl. CUDA & MLIR)
+├── flag_policy.py       # Declarative per-adapter MCP/CLI flag allowlist policies (incl. CUDA, MLIR, AMDGPU, SPIR-V, Node/V8, LuaJIT, Swift, OCaml, Haskell, Nim, Odin)
+├── ci_manifest.py       # `.vice-ci.toml` manifest loader & `vice ci-check` runner for composite GitHub Action
 ├── opt_pipeline.py      # Clang `-mllvm -print-after-all` & `mlir-opt --mlir-print-ir-after-all` runner
-├── opcodes.py           # Lazy loader for packaged 286-opcode reference (data/opcodes.json)
-├── data/opcodes.json    # Packaged offline ISA reference (x86-64, ARM64, RISC-V, PTX, Python, JVM, WASM)
+├── opcodes.py           # Lazy loader for packaged 326-opcode reference (data/opcodes.json)
+├── data/opcodes.json    # Packaged offline ISA reference (x86-64, ARM64, RISC-V, PTX, AMDGPU, SPIR-V, Python, JVM, WASM)
 ├── plugins.py           # vice.compilers entry-point discovery with error isolation
 ├── rpc.py               # Persistent async NDJSON JSON-RPC 2.0 stdio server (`vice serve`)
 ├── mcp_server.py        # Zero-dep MCP v3 stdio server (`vice mcp`, 9 tools)
-├── cli.py               # Standalone CLI (`compile`, `diff`, `cost`, `matrix`, `passes`, `inspect`, `profile`, `size`, `explain`, `list-compilers`, `trust`, `serve`, `mcp`)
-├── adapters/            # 18 registered adapter IDs from 16 modules + `custom` (c_cpp, cuda, mlir, llvm_ir, llvm_mca, wasm, objdump, preprocess, rust, msvc, go, zig, python_dis, python_ast, java, sqlite_vdbe, custom)
-└── parsers/             # Pure parsers (gas, ptx, sass, mlir, llvm_ir, llvm_mca, wasm, objdump, masm, plan9, python_dis, python_ast, javap, sqlite_vdbe, opt_pipeline, opt_remarks, debug_lines, profile, binary_size, diagnostics)
+├── cli.py               # Standalone CLI (`compile`, `diff`, `ci-check`, `cost`, `matrix`, `passes`, `inspect`, `profile`, `size`, `explain`, `list-compilers`, `trust`, `serve`, `mcp`)
+├── adapters/            # 28 registered adapter IDs from 23 modules + `custom` (c_cpp, cuda, amdgpu, spirv, mlir, llvm_ir, llvm_mca, wasm, objdump, preprocess, rust, msvc, go, zig, swift, ocaml, haskell, nim_odin, node_v8, luajit, python_dis, python_ast, java, sqlite_vdbe, custom)
+└── parsers/             # Pure parsers (gas, ptx, sass, amdgpu, spirv, mlir, llvm_ir, llvm_mca, wasm, objdump, masm, plan9, ghc, v8_bytecode, luajit, python_dis, python_ast, javap, sqlite_vdbe, opt_pipeline, opt_remarks, debug_lines, profile, binary_size, diagnostics)
 
 plugin/vice.vim          # Commands (:Vice*), <Plug> mappings, global options, highlight & Termdebug autocmds
 autoload/vice/

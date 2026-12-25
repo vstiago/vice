@@ -81,10 +81,10 @@ engine asynchronously over binary NDJSON JSON-RPC 2.0.
         diagnostic instead.
 
 :ViceExplain [mnemonic]                                         *:ViceExplain*
-        Display an offline instruction reference (286 opcodes across 7 ISAs:
-        x86-64, ARM64, RISC-V, CUDA PTX, Python bytecode, JVM bytecode, and
-        WebAssembly) for the opcode on the current line or the given mnemonic.
-        Also mapped buffer-locally to `K` in `vice://` panes.
+        Display an offline instruction reference (326 opcodes across 9 ISAs:
+        x86-64, ARM64, RISC-V, CUDA PTX, AMDGPU, SPIR-V, Python bytecode, JVM
+        bytecode, and WebAssembly) for the opcode on the current line or the
+        given mnemonic. Also mapped buffer-locally to `K` in `vice://` panes.
 
 :ViceSnapshot[!] [label|clear|git [ref]]                       *:ViceSnapshot*
         Pin the current compiled output of the active mirror(s) as a refactor

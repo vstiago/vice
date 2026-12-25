@@ -50,9 +50,10 @@ Every adapter implements the structural protocol in `vice_core.adapters.base.Com
 2. **Gate code execution explicitly.** Compilers like Triton, `torch.compile`, or `jax.jit` execute user Python to trace kernels. Always run them in an isolated subprocess (`python -I`), require an explicit user opt-in (such as an environment variable or trust flag), and enforce timeouts.
 3. **Keep parsers pure.** Reuse `vice_core.parsers.ptx.parse_ptx_assembly`, `vice_core.parsers.mlir.parse_mlir`, or `vice_core.parsers._common.finalize_parsed_assembly` so unit tests run offline on every OS.
 
-## 4. Reference Example
+## 4. Reference Examples
 
-See [`examples/vice-ml-plugin/`](../examples/vice-ml-plugin/) for a complete, trust-gated out-of-core plugin scaffold covering **Triton** (TTIR/PTX), **TorchInductor**, and **JAX StableHLO/HLO**.
+- [`examples/vice-ml-plugin/`](../examples/vice-ml-plugin/): trust-gated ML compiler scaffold (**Triton** TTIR/PTX, **TorchInductor**, and **JAX StableHLO/HLO**, gated by `VICE_ML_TRUST_EXEC=1`).
+- [`examples/vice-jit-plugin/`](../examples/vice-jit-plugin/): trust-gated runtime-JIT scaffold (**.NET RyuJIT** `DOTNET_JitDisasm` gated by `VICE_DOTNET_TRUST_EXEC=1`, and **Julia** `code_native` gated by `VICE_JULIA_TRUST_EXEC=1`).
 
 ## 5. Testing Your Plugin
 

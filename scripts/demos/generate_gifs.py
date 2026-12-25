@@ -1618,6 +1618,195 @@ def generate_inspect_mapped_gif() -> None:
     write_gif(ASSETS_DIR / "demo-inspect-mapped.gif", c_probe.width, c_probe.height, frames)
 
 
+def generate_action_comment_gif() -> None:
+    """Render composite GitHub Action PR sticky comment output (offline, stdlib-only)."""
+    ci_toml = [
+        "# .vice-ci.toml",
+        "[[diff]]",
+        'name = "hot-loop"',
+        'compiler = "clang"',
+        'file = "src/dot.cpp"',
+        'flags = ["-O3", "-march=x86-64-v3"]',
+        "fail_on_regression_pct = 5.0",
+    ]
+    report = [
+        ("<!-- vice-ci-report -->", "comment", None),
+        ("## vice Codegen Report", "label", None),
+        ("  hot-loop: 14 -> 11 insns (-21.4%) PASS", "instruction", 3),
+        ("  branches:  2 ->  1  (-1)", "instruction", 5),
+        ("  SIMD ops:  4 ->  6  (+2 vfmadd)", "instruction", 6),
+        ("  Status: no regressions above 5.0%", "comment", 7),
+    ]
+    left = PaneSpec(
+        title=".vice-ci.toml",
+        lines=[(ln, i + 1) for i, ln in enumerate(ci_toml)],
+        kind_by_row=["src"] * len(ci_toml),
+        is_source=True,
+        active_row=7,
+    )
+    right = PaneSpec(
+        title="GitHub PR #42 — sticky bot comment",
+        lines=[(txt, ln) for txt, _, ln in report],
+        kind_by_row=[k for _, k, _ in report],
+        active_row=3,
+    )
+    cols, rows = 104, 15
+    frames: list[tuple[bytes, int]] = [
+        (
+            render_editor_frame(
+                cols,
+                rows,
+                "gh-action: vstiago/vice@v0.8.0 (vice ci-check)",
+                [left, right],
+                active_src_line=7,
+                cmdline=":!vice ci-check --manifest .vice-ci.toml --base origin/main",
+            ),
+            45,
+        ),
+        (
+            render_editor_frame(
+                cols,
+                rows,
+                "PR #42 — vice Codegen Check (PASS)",
+                [left, right],
+                active_src_line=3,
+                status_hint=" action.yml  |  sticky bot comment updated  |  exit 0",
+            ),
+            165,
+        ),
+    ]
+    c_probe = Canvas(cols, rows)
+    write_gif(ASSETS_DIR / "demo-action-comment.gif", c_probe.width, c_probe.height, frames)
+
+
+def generate_gpu_spirv_gif() -> None:
+    """Render AMDGPU GCN/RDNA + SPIR-V side-by-side pane (offline, stdlib-only)."""
+    hip_src = [
+        "__global__ void saxpy(float a, const float* x,",
+        "                      float* y, int i) {",
+        "  y[i] = a * x[i] + y[i];",
+        "}",
+    ]
+    spv_lines = [
+        ("; SPIR-V (spirv-dis) — OpLine mapped", "comment", None),
+        ("%main:", "label", None),
+        ("  %10 = OpLoad %float %x_ptr", "instruction", 3),
+        ("  %11 = OpFMul %float %a %10", "instruction", 3),
+        ("  %12 = OpFAdd %float %11 %y_val", "instruction", 3),
+        ("  OpStore %y_ptr %12", "instruction", 3),
+    ]
+    amd_lines = [
+        ("; AMDGPU gfx1100 (clang -x hip --cuda-device-only)", "comment", None),
+        ("saxpy(float, float const*, float*, int):", "label", None),
+        ("  global_load_b32 v1, v[2:3], off", "instruction", 3),
+        ("  s_waitcnt vmcnt(0)", "instruction", 3),
+        ("  v_fma_f32 v1, s1, v1, v4", "instruction", 3),
+        ("  s_endpgm", "instruction", 4),
+    ]
+    p_src = PaneSpec(
+        title="saxpy.hip",
+        lines=[(ln, i + 1) for i, ln in enumerate(hip_src)],
+        kind_by_row=["src"] * len(hip_src),
+        is_source=True,
+        active_row=3,
+    )
+    p_spv = PaneSpec(
+        title="vice://spirv (OpLine)",
+        lines=[(txt, ln) for txt, _, ln in spv_lines],
+        kind_by_row=[k for _, k, _ in spv_lines],
+        active_row=4,
+    )
+    p_amd = PaneSpec(
+        title="vice://amdgpu (gfx1100)",
+        lines=[(txt, ln) for txt, _, ln in amd_lines],
+        kind_by_row=[k for _, k, _ in amd_lines],
+        active_row=5,
+    )
+    cols, rows = 112, 15
+    frames: list[tuple[bytes, int]] = [
+        (
+            render_editor_frame(
+                cols,
+                rows,
+                "nvim saxpy.hip — :ViceCompare spirv vs amdgpu",
+                [p_src, p_spv, p_amd],
+                active_src_line=3,
+                cmdline=":ViceExplain v_fma_f32",
+            ),
+            50,
+        ),
+        (
+            render_editor_frame(
+                cols,
+                rows,
+                "nvim saxpy.hip — GPU ISA & SPIR-V (326 opcodes / 9 ISAs)",
+                [p_src, p_spv, p_amd],
+                active_src_line=3,
+                status_hint=" v_fma_f32 [amdgpu/vector-alu]: vdst[i] <- fma(src0, src1, src2)",
+            ),
+            165,
+        ),
+    ]
+    c_probe = Canvas(cols, rows)
+    write_gif(ASSETS_DIR / "demo-gpu-spirv.gif", c_probe.width, c_probe.height, frames)
+
+
+def generate_emacs_gif() -> None:
+    """Render thin Emacs vice.el client side-by-side sync overlays (offline, stdlib-only)."""
+    src = [
+        "int add3(int a, int b, int c) {",
+        "  int t = a + b;",
+        "  return t + c;",
+        "}",
+    ]
+    asm = [
+        ("add3(int, int, int):", "label", None),
+        ("  lea eax, [rdi + rsi]", "instruction", 2),
+        ("  add eax, edx", "instruction", 3),
+        ("  ret", "instruction", 4),
+    ]
+    p_src = PaneSpec(
+        title="add3.c (C-mode)",
+        lines=[(ln, i + 1) for i, ln in enumerate(src)],
+        kind_by_row=["src"] * len(src),
+        is_source=True,
+        active_row=2,
+    )
+    p_asm = PaneSpec(
+        title="*vice: add3.c* (vice-asm-mode)",
+        lines=[(txt, ln) for txt, _, ln in asm],
+        kind_by_row=[k for _, k, _ in asm],
+        active_row=2,
+    )
+    cols, rows = 104, 14
+    frames: list[tuple[bytes, int]] = [
+        (
+            render_editor_frame(
+                cols,
+                rows,
+                "GNU Emacs 29.3 — vice.el (NDJSON JSON-RPC 2.0)",
+                [p_src, p_asm],
+                active_src_line=2,
+                cmdline="M-x vice-open RET clang RET",
+            ),
+            45,
+        ),
+        (
+            render_editor_frame(
+                cols,
+                rows,
+                "GNU Emacs 29.3 — vice.el (16-color sync overlays)",
+                [p_src, p_asm],
+                active_src_line=3,
+                status_hint=" vice-serve  |  idle-debounced  |  M-x vice-explain-opcode",
+            ),
+            165,
+        ),
+    ]
+    c_probe = Canvas(cols, rows)
+    write_gif(ASSETS_DIR / "demo-emacs.gif", c_probe.width, c_probe.height, frames)
+
+
 def main() -> None:
     reg = CompilerRegistry()
     generate_live_sync_gif(reg)
@@ -1632,6 +1821,9 @@ def main() -> None:
     generate_profile_gif()
     generate_size_gif()
     generate_inspect_mapped_gif()
+    generate_action_comment_gif()
+    generate_gpu_spirv_gif()
+    generate_emacs_gif()
     for name in (
         "demo-live-sync.gif",
         "demo-compare.gif",
@@ -1645,6 +1837,9 @@ def main() -> None:
         "demo-profile.gif",
         "demo-size.gif",
         "demo-inspect-mapped.gif",
+        "demo-action-comment.gif",
+        "demo-gpu-spirv.gif",
+        "demo-emacs.gif",
     ):
         p = ASSETS_DIR / name
         print(f"Generated {p.relative_to(REPO_ROOT)} ({p.stat().st_size / 1024:.1f} KB)")
