@@ -915,6 +915,7 @@ endfunction
 function! s:apply_inspect_bin_highlights(src_bufnr, dst_bufnr, res) abort
   let b:vice_inspect_src_bufnr = a:src_bufnr
   let l:mappings = get(a:res, 'mappings', {})
+  let b:vice_inspect_mappings = type(l:mappings) == v:t_dict ? l:mappings : {}
   let l:s2a = type(l:mappings) == v:t_dict ? get(l:mappings, 'source_to_asm', {}) : {}
   if empty(l:s2a) || !bufexists(a:src_bufnr) || !bufexists(a:dst_bufnr)
     return

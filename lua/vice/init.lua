@@ -25,6 +25,7 @@ local OPTION_MAP = {
   remarks_max_width = "vice_remarks_max_width",
   remark_mappings = "vice_remark_mappings",
   context_max_remarks = "vice_context_max_remarks",
+  dap_highlight = "vice_dap_highlight",
 }
 
 local BOOL_KEYS = {
@@ -40,6 +41,7 @@ local BOOL_KEYS = {
   diagnostics_loclist = true,
   remarks_virtual_text = true,
   remark_mappings = true,
+  dap_highlight = true,
 }
 
 --- Configure vice in Neovim (e.g. via lazy.nvim `opts` or `config`).
@@ -68,6 +70,21 @@ function M.setup(opts)
 
   if opts.python_cmd ~= nil or opts.prefer_bundled_core ~= nil then
     vim.fn["vice#bootstrap#reset_cache"]()
+  end
+
+  local ok_dap, vice_dap = pcall(require, "vice.dap")
+  if ok_dap then
+    if
+      opts.dap_highlight == false
+      or (opts.dap_highlight == nil and vim.g.vice_dap_highlight == 0)
+    then
+      vice_dap.detach()
+    elseif
+      opts.dap_highlight == true
+      or (opts.dap_highlight == nil and vim.g.vice_dap_highlight ~= 0)
+    then
+      vice_dap.attach()
+    end
   end
 
   if opts.keymaps and type(opts.keymaps) == "table" then

@@ -32,6 +32,7 @@ let g:vice_remarks_list       = get(g:, 'vice_remarks_list', 'quickfix')
 let g:vice_remarks_max_width  = get(g:, 'vice_remarks_max_width', 100)
 let g:vice_remark_mappings    = get(g:, 'vice_remark_mappings', 1)
 let g:vice_context_max_remarks = get(g:, 'vice_context_max_remarks', 10)
+let g:vice_termdebug_highlight = get(g:, 'vice_termdebug_highlight', 1)
 
 function! s:cmd_open(fargs) abort
   if empty(a:fargs)
@@ -188,5 +189,13 @@ augroup ViceHighlights
   autocmd ColorScheme * call vice#compat#define_default_highlights(0)
   autocmd OptionSet background call vice#compat#define_default_highlights(1)
 augroup END
+
+if !has('nvim')
+  augroup ViceTermdebugPC
+    autocmd!
+    autocmd User TermdebugStopPost call vice#debug#sync_termdebug_pc()
+    autocmd CursorMoved * call vice#debug#sync_termdebug_pc()
+  augroup END
+endif
 
 call vice#compat#define_default_highlights()

@@ -1871,3 +1871,256 @@ qa!
     assert res["opened_sym"] == "_ZN3app3runEv", res
     assert "inspect-bin:" in res["inspect_status"], res
     assert res["wiped_empty"] == 1, res
+
+
+def test_headless_nvim_dap_pc_highlight(tmp_path: Path) -> None:
+    """Optional lua/vice/dap.lua handles PC highlight, addr matching, setup persistence & cleanup."""
+    out_json = tmp_path / "nvim_dap_pc.json"
+    script_path = tmp_path / "run_nvim_dap_pc.vim"
+    script_path.write_text(
+        _FAKE_WORKER_PRELUDE
+        + r"""
+let s:res = {}
+execute 'edit ' . fnameescape($VICE_TEST_SRC)
+let s:src_buf = bufnr('%')
+let g:_t_src = s:src_buf
+ViceOpen
+call s:wait('!empty(vice#core#get_session(s:src_buf)) && type(values(vice#core#get_session(s:src_buf).mirrors)[0].last_result) == v:t_dict', 5000)
+let s:pane = values(vice#core#get_session(s:src_buf).mirrors)[0]
+let s:dst_buf = s:pane.dst_bufnr
+let g:_t_dst = s:dst_buf
+let s:s2a = s:pane.last_result.mappings.source_to_asm
+let s:mapped_src = str2nr(sort(keys(s:s2a), {a, b -> str2nr(a) - str2nr(b)})[0])
+let g:_t_line = s:mapped_src
+let s:mapped_asm = s:s2a[string(s:mapped_src)]
+let s:res.expected_asm = s:mapped_asm
+
+" Create a stripped :ViceInspectBin disassembly buffer (empty mappings, address lines only).
+rightbelow vnew
+setlocal buftype=nofile bufhidden=wipe filetype=asm
+call setline(1, ['  401000: mov eax, edi', '  401002: ret'])
+let b:vice_inspect_src_bufnr = s:src_buf
+let b:vice_inspect_mappings = {}
+let s:insp_buf = bufnr('%')
+let g:_t_insp = s:insp_buf
+
+lua << EOF
+local hl_ns = vim.api.nvim_create_namespace("vice_highlights")
+local pc_ns = vim.api.nvim_create_namespace("vice_debug_pc")
+_G._vice_dap_stub = { listeners = { after = {} } }
+package.loaded["dap"] = _G._vice_dap_stub
+
+-- setup({ dap_highlight = false }) persists across unrelated setup() calls.
+local vice = require("vice")
+local vice_dap = require("vice.dap")
+vice.setup({ dap_highlight = false })
+vim.g._t_after_disable = vice_dap.is_attached() and 1 or 0
+vice.setup({ syntax = "att" })
+vim.g._t_after_other_opt = vice_dap.is_attached() and 1 or 0
+vice.setup({ dap_highlight = true })
+vim.g._t_attached = vice_dap.is_attached() and 1 or 0
+
+vim.g._t_hl_before = #vim.api.nvim_buf_get_extmarks(vim.g._t_dst, hl_ns, 0, -1, {})
+local src_path = vim.fn.fnamemodify(vim.fn.bufname(vim.g._t_src), ":p")
+_G._vice_dap_stub.listeners.after.stackTrace["vice_debug_pc"](nil, {
+  stackFrames = {
+    { source = { path = src_path }, line = vim.g._t_line }
+  }
+})
+EOF
+call s:wait('!empty(vice#debug#get_state())', 3000)
+let s:res.after_disable = g:_t_after_disable
+let s:res.after_other_opt = g:_t_after_other_opt
+let s:res.attached = g:_t_attached
+let s:res.hl_before = g:_t_hl_before
+let s:res.pc_marks = luaeval('#vim.api.nvim_buf_get_extmarks(vim.g._t_dst, vim.api.nvim_create_namespace("vice_debug_pc"), 0, -1, {})')
+let s:res.hl_after = luaeval('#vim.api.nvim_buf_get_extmarks(vim.g._t_dst, vim.api.nvim_create_namespace("vice_highlights"), 0, -1, {})')
+let s:res.pc_lines = get(get(vice#debug#get_state(), string(s:dst_buf), {}), 'lines', [])
+
+" Malformed payloads must not error or clobber active PC state.
+lua << EOF
+local st = _G._vice_dap_stub.listeners.after.stackTrace["vice_debug_pc"]
+st(nil, nil)
+st(nil, {})
+st(nil, { stackFrames = {} })
+st(nil, { stackFrames = { { line = 0 / 0 } } })
+st(nil, { stackFrames = { { line = math.huge } } })
+EOF
+sleep 50m
+let s:res.pc_marks_after_bad = luaeval('#vim.api.nvim_buf_get_extmarks(vim.g._t_dst, vim.api.nvim_create_namespace("vice_debug_pc"), 0, -1, {})')
+
+" instructionPointerReference highlights stripped :ViceInspectBin disassembly buffer.
+lua << EOF
+local src_path = vim.fn.fnamemodify(vim.fn.bufname(vim.g._t_src), ":p")
+_G._vice_dap_stub.listeners.after.stackTrace["vice_debug_pc"](nil, {
+  stackFrames = {
+    { source = { path = src_path }, line = 0, instructionPointerReference = "0x401002" }
+  }
+})
+EOF
+call s:wait('has_key(vice#debug#get_state(), string(s:insp_buf))', 3000)
+let s:res.insp_pc_lines = get(get(vice#debug#get_state(), string(s:insp_buf), {}), 'lines', [])
+
+" event_terminated and event_exited clear active PC highlights.
+lua << EOF
+_G._vice_dap_stub.listeners.after.event_terminated["vice_debug_pc"]()
+EOF
+call s:wait('empty(vice#debug#get_state())', 3000)
+let s:res.state_after_terminated = empty(vice#debug#get_state())
+
+lua << EOF
+local src_path = vim.fn.fnamemodify(vim.fn.bufname(vim.g._t_src), ":p")
+_G._vice_dap_stub.listeners.after.stackTrace["vice_debug_pc"](nil, {
+  stackFrames = {
+    { source = { path = src_path }, line = vim.g._t_line }
+  }
+})
+EOF
+call s:wait('!empty(vice#debug#get_state())', 3000)
+lua << EOF
+_G._vice_dap_stub.listeners.after.event_exited["vice_debug_pc"]()
+EOF
+call s:wait('empty(vice#debug#get_state())', 3000)
+let s:res.state_after_exited = empty(vice#debug#get_state())
+
+" detach() immediately clears active PC extmarks and ignores queued callbacks.
+lua << EOF
+local src_path = vim.fn.fnamemodify(vim.fn.bufname(vim.g._t_src), ":p")
+_G._vice_dap_stub.listeners.after.stackTrace["vice_debug_pc"](nil, {
+  stackFrames = {
+    { source = { path = src_path }, line = vim.g._t_line }
+  }
+})
+EOF
+call s:wait('!empty(vice#debug#get_state())', 3000)
+lua << EOF
+local src_path = vim.fn.fnamemodify(vim.fn.bufname(vim.g._t_src), ":p")
+_G._vice_dap_stub.listeners.after.stackTrace["vice_debug_pc"](nil, {
+  stackFrames = {
+    { source = { path = src_path }, line = 0, instructionPointerReference = "0x401000" }
+  }
+})
+require("vice.dap").detach()
+EOF
+sleep 50m
+let s:res.detached = !luaeval('require("vice.dap").is_attached()')
+let s:res.pc_after_detach = luaeval('#vim.api.nvim_buf_get_extmarks(vim.g._t_dst, vim.api.nvim_create_namespace("vice_debug_pc"), 0, -1, {})')
+let s:res.insp_after_detach = luaeval('#vim.api.nvim_buf_get_extmarks(vim.g._t_insp, vim.api.nvim_create_namespace("vice_debug_pc"), 0, -1, {})')
+
+" BufWipeout on stripped inspect buffer cleans up vice#debug#get_state().
+call vice#debug#set_pc(s:src_buf, 0, '0x401000')
+let s:res.has_insp_before_wipe = has_key(vice#debug#get_state(), string(s:insp_buf))
+execute 'bwipeout! ' . s:insp_buf
+let s:res.has_insp_after_wipe = has_key(vice#debug#get_state(), string(s:insp_buf))
+
+call writefile([json_encode(s:res)], $VICE_TEST_OUT)
+qa!
+""",
+        encoding="utf-8",
+    )
+    res = _run_editor_script(
+        "nvim",
+        script_path,
+        out_json,
+        source_file=REMARKS_SRC,
+        extra_env={"VICE_FAKE_COMPILE_FIXTURE": str(REMARKS_COMPILE_FIXTURE)},
+    )
+    assert res["after_disable"] == 0 and res["after_other_opt"] == 0, res
+    assert res["attached"] == 1 and res["detached"] == 1, res
+    assert res["pc_marks"] == len(res["expected_asm"]) and res["pc_marks"] > 0, res
+    assert res["pc_marks_after_bad"] == res["pc_marks"], res
+    assert res["pc_lines"] == res["expected_asm"], res
+    assert res["hl_after"] == res["hl_before"], res
+    assert res["insp_pc_lines"] == [2], res
+    assert res["state_after_terminated"] == 1 and res["state_after_exited"] == 1, res
+    assert res["pc_after_detach"] == 0 and res["insp_after_detach"] == 0, res
+    assert res["has_insp_before_wipe"] == 1 and res["has_insp_after_wipe"] == 0, res
+
+
+def test_headless_vim_termdebug_pc_highlight(tmp_path: Path) -> None:
+    """Classic Vim :Termdebug debugPC sign syncs, moves, disables, and cleans up on wipe."""
+    out_json = tmp_path / "vim_termdebug_pc.json"
+    script_path = tmp_path / "run_vim_termdebug_pc.vim"
+    script_path.write_text(
+        _FAKE_WORKER_PRELUDE
+        + r"""
+let s:res = {}
+execute 'edit ' . fnameescape($VICE_TEST_SRC)
+let s:src_buf = bufnr('%')
+ViceOpen
+call s:wait('!empty(vice#core#get_session(s:src_buf)) && type(values(vice#core#get_session(s:src_buf).mirrors)[0].last_result) == v:t_dict', 5000)
+let s:pane = values(vice#core#get_session(s:src_buf).mirrors)[0]
+let s:dst_buf = s:pane.dst_bufnr
+let s:s2a = s:pane.last_result.mappings.source_to_asm
+let s:sorted_keys = sort(keys(s:s2a), {a, b -> str2nr(a) - str2nr(b)})
+let s:mapped_src = str2nr(s:sorted_keys[0])
+let s:mapped_asm = s:s2a[string(s:mapped_src)]
+let s:res.expected_asm = s:mapped_asm
+let s:mapped_src2 = len(s:sorted_keys) > 1 ? str2nr(s:sorted_keys[1]) : s:mapped_src
+let s:res.expected_asm2 = s:s2a[string(s:mapped_src2)]
+
+" Fast path no-op before debugPC is defined.
+let s:res.noop_rc = vice#debug#sync_termdebug_pc()
+
+" Stub :Termdebug debugPC sign on mapped source line and trigger TermdebugStopPost.
+call sign_define('debugPC', {'text': '>>', 'linehl': 'Search'})
+call sign_place(901, 'TermDebug', 'debugPC', s:src_buf, {'lnum': s:mapped_src, 'priority': 110})
+doautocmd User TermdebugStopPost
+let s:placed = sign_getplaced(s:dst_buf, {'group': 'vice_debug_pc'})
+let s:signs_on = !empty(s:placed) ? get(s:placed[0], 'signs', []) : []
+let s:res.sign_count = len(s:signs_on)
+let s:res.sign_names = map(copy(s:signs_on), {_, s -> s.name})
+let s:res.sign_lnums = sort(map(copy(s:signs_on), {_, s -> s.lnum}), {a, b -> a - b})
+
+" Moving debugPC to a second mapped line updates the mirror sign (Termdebug unplaces first).
+call sign_unplace('TermDebug', {'buffer': s:src_buf, 'id': 901})
+call sign_place(901, 'TermDebug', 'debugPC', s:src_buf, {'lnum': s:mapped_src2, 'priority': 110})
+doautocmd User TermdebugStopPost
+let s:placed2 = sign_getplaced(s:dst_buf, {'group': 'vice_debug_pc'})
+let s:signs2 = !empty(s:placed2) ? get(s:placed2[0], 'signs', []) : []
+let s:res.sign_lnums2 = sort(map(copy(s:signs2), {_, s -> s.lnum}), {a, b -> a - b})
+
+" Disabling g:vice_termdebug_highlight clears active mirror highlight immediately.
+let g:vice_termdebug_highlight = 0
+call vice#debug#sync_termdebug_pc()
+let s:placed_dis = sign_getplaced(s:dst_buf, {'group': 'vice_debug_pc'})
+let s:res.sign_count_disabled = !empty(s:placed_dis) ? len(get(s:placed_dis[0], 'signs', [])) : 0
+let g:vice_termdebug_highlight = 1
+
+" Removing debugPC clears mirror highlight on next stop event.
+call sign_unplace('TermDebug', {'buffer': s:src_buf})
+call sign_place(901, 'TermDebug', 'debugPC', s:src_buf, {'lnum': s:mapped_src, 'priority': 110})
+doautocmd User TermdebugStopPost
+call sign_unplace('TermDebug', {'buffer': s:src_buf})
+doautocmd User TermdebugStopPost
+let s:placed_after = sign_getplaced(s:dst_buf, {'group': 'vice_debug_pc'})
+let s:res.sign_count_after = !empty(s:placed_after) ? len(get(s:placed_after[0], 'signs', [])) : 0
+let s:res.state_after_empty = empty(vice#debug#get_state())
+
+" BufWipeout on dst_buf cleans up vice#debug#get_state().
+call sign_place(901, 'TermDebug', 'debugPC', s:src_buf, {'lnum': s:mapped_src, 'priority': 110})
+doautocmd User TermdebugStopPost
+let s:res.has_dst_before_wipe = has_key(vice#debug#get_state(), string(s:dst_buf))
+execute 'bwipeout! ' . s:dst_buf
+let s:res.has_dst_after_wipe = has_key(vice#debug#get_state(), string(s:dst_buf))
+
+call writefile([json_encode(s:res)], $VICE_TEST_OUT)
+qa!
+""",
+        encoding="utf-8",
+    )
+    res = _run_editor_script(
+        "vim",
+        script_path,
+        out_json,
+        source_file=REMARKS_SRC,
+        extra_env={"VICE_FAKE_COMPILE_FIXTURE": str(REMARKS_COMPILE_FIXTURE)},
+    )
+    assert res["noop_rc"] == 0, res
+    assert res["sign_count"] == len(res["expected_asm"]) and res["sign_count"] > 0, res
+    assert all(n == "ViceDebugPCSign" for n in res["sign_names"]), res
+    assert res["sign_lnums"] == sorted(res["expected_asm"]), res
+    assert res["sign_lnums2"] == sorted(res["expected_asm2"]), res
+    assert res["sign_count_disabled"] == 0, res
+    assert res["sign_count_after"] == 0 and res["state_after_empty"] == 1, res
+    assert res["has_dst_before_wipe"] == 1 and res["has_dst_after_wipe"] == 0, res

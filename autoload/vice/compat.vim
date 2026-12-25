@@ -13,6 +13,7 @@ let s:nvim_heatmap_ns = has('nvim') ? nvim_create_namespace('vice_heatmap') : 0
 let s:nvim_inlined_ns = has('nvim') ? nvim_create_namespace('vice_inlined') : 0
 let s:nvim_remarks_ns = has('nvim') ? nvim_create_namespace('vice_remarks') : 0
 let s:nvim_source_heat_ns = has('nvim') ? nvim_create_namespace('vice_source_heat') : 0
+let s:nvim_debug_pc_ns = has('nvim') ? nvim_create_namespace('vice_debug_pc') : 0
 let s:vim_reg_matches = {}
 let s:signs_defined = 0
 let s:metric_prop_defined = 0
@@ -44,6 +45,7 @@ function! vice#compat#ensure_signs_defined() abort
   call sign_define('ViceHeatCoolSign', {'linehl': 'ViceHeatCool'})
   call sign_define('ViceHeatWarmSign', {'linehl': 'ViceHeatWarm'})
   call sign_define('ViceHeatHotSign', {'linehl': 'ViceHeatHot'})
+  call sign_define('ViceDebugPCSign', {'text': '=>', 'texthl': 'ViceDebugPC', 'linehl': 'ViceDebugPC'})
   for [l:kind, l:hl] in items(s:remark_hl)
     call sign_define(l:hl . 'Sign', {'text': s:remark_sign_text[l:kind], 'texthl': l:hl})
   endfor
@@ -76,6 +78,7 @@ function! vice#compat#define_default_highlights(...) abort
     execute l:hi . ' ViceHeatCool ctermbg=194 guibg=#e8f5e9'
     execute l:hi . ' ViceHeatWarm ctermbg=230 guibg=#fff3cd'
     execute l:hi . ' ViceHeatHot  ctermbg=224 guibg=#fde2e2'
+    execute l:hi . ' ViceDebugPC  ctermbg=153 guibg=#d0e8ff cterm=bold gui=bold'
     execute l:hi . ' ViceRemarkMissed   ctermfg=166 guifg=#b35900 cterm=italic gui=italic'
     execute l:hi . ' ViceRemarkPassed   ctermfg=28  guifg=#2e7d32 cterm=italic gui=italic'
     execute l:hi . ' ViceRemarkAnalysis ctermfg=244 guifg=#7a7a7a cterm=italic gui=italic'
@@ -107,6 +110,7 @@ function! vice#compat#define_default_highlights(...) abort
     execute l:hi . ' ViceHeatCool ctermbg=22  guibg=#172b1f'
     execute l:hi . ' ViceHeatWarm ctermbg=58  guibg=#362c14'
     execute l:hi . ' ViceHeatHot  ctermbg=52  guibg=#3d1a1f'
+    execute l:hi . ' ViceDebugPC  ctermbg=24  guibg=#1f3a52 cterm=bold gui=bold'
     execute l:hi . ' ViceRemarkMissed   ctermfg=215 guifg=#e5a050 cterm=italic gui=italic'
     execute l:hi . ' ViceRemarkPassed   ctermfg=114 guifg=#8fbf7f cterm=italic gui=italic'
     execute l:hi . ' ViceRemarkAnalysis ctermfg=245 guifg=#8b949e cterm=italic gui=italic'
@@ -992,4 +996,57 @@ function! vice#compat#set_remarks(bufnr, by_line) abort
     call sign_placelist(l:signs)
   endif
   return 'signs'
+endfunction
+
+function! vice#compat#clear_debug_pc(bufnr) abort
+  if !bufexists(a:bufnr)
+    return
+  endif
+  if has('nvim')
+    call nvim_buf_clear_namespace(a:bufnr, s:nvim_debug_pc_ns, 0, -1)
+    return
+  endif
+  call sign_unplace('vice_debug_pc', {'buffer': a:bufnr})
+endfunction
+
+function! vice#compat#set_debug_pc(bufnr, asm_lines) abort
+  if !bufexists(a:bufnr)
+    return
+  endif
+  call vice#compat#clear_debug_pc(a:bufnr)
+  if empty(a:asm_lines)
+    return
+  endif
+  if has('nvim')
+    let l:max_ln = nvim_buf_line_count(a:bufnr)
+    for l:ln in a:asm_lines
+      if l:ln < 1 || l:ln > l:max_ln
+        continue
+      endif
+      call nvim_buf_set_extmark(a:bufnr, s:nvim_debug_pc_ns, l:ln - 1, 0, {
+            \ 'line_hl_group': 'ViceDebugPC',
+            \ 'priority': 200,
+            \ })
+    endfor
+    return
+  endif
+  call vice#compat#ensure_signs_defined()
+  let l:max_ln = len(getbufline(a:bufnr, 1, '$'))
+  let l:signs = []
+  for l:ln in a:asm_lines
+    if l:ln < 1 || l:ln > l:max_ln
+      continue
+    endif
+    call add(l:signs, {
+          \ 'id': 0,
+          \ 'group': 'vice_debug_pc',
+          \ 'name': 'ViceDebugPCSign',
+          \ 'buffer': a:bufnr,
+          \ 'lnum': l:ln,
+          \ 'priority': 30,
+          \ })
+  endfor
+  if !empty(l:signs)
+    call sign_placelist(l:signs)
+  endif
 endfunction
