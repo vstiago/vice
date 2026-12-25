@@ -1225,6 +1225,215 @@ def generate_passes_gif(_reg: CompilerRegistry) -> None:
     write_gif(ASSETS_DIR / "demo-passes.gif", c_probe.width, c_probe.height, frames)
 
 
+def generate_remarks_gif() -> None:
+    """Demo :ViceRemarks inline optimization remarks using offline fixtures."""
+    import json
+
+    fx_dir = REPO_ROOT / "tests" / "fixtures" / "remarks"
+    src_text = (fx_dir / "loops.c").read_text(encoding="utf-8")
+    result = CompilationResult.from_dict(
+        json.loads((fx_dir / "compile_result_loops.json").read_text(encoding="utf-8"))
+    )
+    cols, rows = 104, 18
+    max_rows = rows - 2
+    color_map = {"missed": RED, "passed": GREEN, "analysis": YELLOW}
+    badges: dict[int, tuple[str, int]] = {}
+    for rem in result.remarks:
+        if rem.line is not None and rem.line <= max_rows and rem.line not in badges:
+            msg = rem.message if len(rem.message) <= 32 else rem.message[:29] + "..."
+            badges[rem.line] = (f"[{rem.kind}] {rem.pass_name}: {msg}", color_map[rem.kind])
+
+    src_lines = src_text.splitlines()
+    src_pane = PaneSpec(
+        title="loops.c (:ViceRemarks all)",
+        lines=[(ln.replace("\t", " "), i + 1) for i, ln in enumerate(src_lines[:max_rows])],
+        kind_by_row=["code"] * min(len(src_lines), max_rows),
+        is_source=True,
+        badges=badges,
+    )
+    asm_pane = PaneSpec(
+        title="vice://clang -O2",
+        lines=[(ln.text.replace("\t", " "), ln.source_line) for ln in result.lines[:max_rows]],
+        kind_by_row=[ln.kind for ln in result.lines[:max_rows]],
+    )
+    frames: list[tuple[bytes, int]] = [
+        (
+            render_editor_frame(
+                cols,
+                rows,
+                "nvim loops.c",
+                [_source_pane("loops.c", src_text), asm_pane],
+                active_src_line=5,
+                cmdline=":ViceRemarks all",
+            ),
+            40,
+        ),
+        (
+            render_editor_frame(
+                cols,
+                rows,
+                "nvim loops.c — :ViceRemarks (missed/passed/analysis)",
+                [src_pane, asm_pane],
+                active_src_line=5,
+                status_hint=" ]r / [r jump remarks  |  :copen quickfix  |  :ViceRemarks off",
+            ),
+            160,
+        ),
+    ]
+    c_probe = Canvas(cols, rows)
+    write_gif(ASSETS_DIR / "demo-remarks.gif", c_probe.width, c_probe.height, frames)
+
+
+def generate_source_heat_gif() -> None:
+    """Demo :ViceSourceHeat source-side cost heatmap using offline fixtures."""
+    import json
+
+    from vice_core.source_cost import compute_source_cost
+
+    fx_dir = REPO_ROOT / "tests" / "fixtures" / "remarks"
+    src_text = (fx_dir / "loops.c").read_text(encoding="utf-8")
+    result = CompilationResult.from_dict(
+        json.loads((fx_dir / "compile_result_loops.json").read_text(encoding="utf-8"))
+    )
+    report = compute_source_cost(result)
+    heat_colors = {"cool": CYAN, "warm": YELLOW, "hot": RED}
+    prefixes: dict[int, tuple[str, int]] = {}
+    badges: dict[int, tuple[str, int]] = {}
+    for entry in report.lines:
+        color = heat_colors.get(entry.heat, DIM)
+        prefixes[entry.line] = ("| ", color)
+        unit = "insn" if entry.instruction_count == 1 else "insns"
+        badges[entry.line] = (f"[{entry.instruction_count} {unit}]", color)
+
+    cols, rows = 104, 18
+    max_rows = rows - 2
+    src_lines = src_text.splitlines()
+    src_pane = PaneSpec(
+        title="loops.c (:ViceSourceHeat)",
+        lines=[(ln.replace("\t", " "), i + 1) for i, ln in enumerate(src_lines[:max_rows])],
+        kind_by_row=["code"] * min(len(src_lines), max_rows),
+        is_source=True,
+        prefixes=prefixes,
+        badges=badges,
+    )
+    asm_pane = PaneSpec(
+        title=f"vice://clang -O2 [cost: {report.total_instructions} insns]",
+        lines=[(ln.text.replace("\t", " "), ln.source_line) for ln in result.lines[:max_rows]],
+        kind_by_row=[ln.kind for ln in result.lines[:max_rows]],
+    )
+    frames: list[tuple[bytes, int]] = [
+        (
+            render_editor_frame(
+                cols,
+                rows,
+                "nvim loops.c",
+                [_source_pane("loops.c", src_text), asm_pane],
+                active_src_line=5,
+                cmdline=":ViceSourceHeat",
+            ),
+            40,
+        ),
+        (
+            render_editor_frame(
+                cols,
+                rows,
+                "nvim loops.c — :ViceSourceHeat (per-line cost)",
+                [src_pane, asm_pane],
+                active_src_line=5,
+                status_hint=f" [cost: {report.total_instructions} insns]  |  :ViceSourceHeat off",
+            ),
+            160,
+        ),
+    ]
+    c_probe = Canvas(cols, rows)
+    write_gif(ASSETS_DIR / "demo-source-heat.gif", c_probe.width, c_probe.height, frames)
+
+
+def generate_matrix_gif() -> None:
+    """Demo :ViceMatrix parallel compiler comparison summary pane."""
+    from vice_core.codegen_diff import CodegenMetrics
+    from vice_core.matrix import (
+        MatrixEntryResult,
+        MatrixReport,
+        format_matrix_text,
+    )
+
+    report = MatrixReport(
+        ok=True,
+        entries=(
+            MatrixEntryResult(
+                label="gcc-13 -O2",
+                compiler_id="gcc-13",
+                extra_args=("-O2",),
+                ok=True,
+                compile_ms=34,
+                metrics=CodegenMetrics(
+                    instruction_count=18,
+                    branch_count=2,
+                    call_count=0,
+                    simd_count=1,
+                    memory_op_count=4,
+                    label_count=2,
+                ),
+            ),
+            MatrixEntryResult(
+                label="clang-18 -O3",
+                compiler_id="clang-18",
+                extra_args=("-O3",),
+                ok=True,
+                compile_ms=41,
+                metrics=CodegenMetrics(
+                    instruction_count=10,
+                    branch_count=0,
+                    call_count=0,
+                    simd_count=4,
+                    memory_op_count=2,
+                    label_count=1,
+                ),
+            ),
+        ),
+        best_index=1,
+        worst_index=0,
+        elapsed_ms=42,
+    )
+    table_lines = format_matrix_text(report).splitlines()
+    table_lines.extend(["", "; Press <CR> on a compiler row to open its mirror pane, q to close."])
+    cols, rows = 104, 16
+    pane = PaneSpec(
+        title="vice://matrix/1 (:ViceMatrix gcc-13 clang-18 -O2/-O3)",
+        lines=[(ln, None) for ln in table_lines],
+        kind_by_row=["comment" if ln.startswith(";") else "instruction" for ln in table_lines],
+        diff_cues={3: "-", 4: "+"},
+        active_row=4,
+    )
+    frames: list[tuple[bytes, int]] = [
+        (
+            render_editor_frame(
+                cols,
+                rows,
+                "nvim dot.cpp",
+                [pane],
+                active_src_line=None,
+                cmdline=":ViceMatrix gcc-13 clang-18 -O3",
+            ),
+            40,
+        ),
+        (
+            render_editor_frame(
+                cols,
+                rows,
+                "nvim dot.cpp — :ViceMatrix summary",
+                [pane],
+                active_src_line=None,
+                status_hint=" * best: clang-18 -O3 (10 insns)  |  <CR> open mirror  |  q close",
+            ),
+            160,
+        ),
+    ]
+    c_probe = Canvas(cols, rows)
+    write_gif(ASSETS_DIR / "demo-matrix.gif", c_probe.width, c_probe.height, frames)
+
+
 def main() -> None:
     reg = CompilerRegistry()
     generate_live_sync_gif(reg)
@@ -1233,6 +1442,9 @@ def main() -> None:
     generate_cfg_heatmap_gif(reg)
     generate_cuda_ptx_gif(reg)
     generate_passes_gif(reg)
+    generate_remarks_gif()
+    generate_source_heat_gif()
+    generate_matrix_gif()
     for name in (
         "demo-live-sync.gif",
         "demo-compare.gif",
@@ -1240,6 +1452,9 @@ def main() -> None:
         "demo-cfg-heatmap.gif",
         "demo-cuda-ptx.gif",
         "demo-passes.gif",
+        "demo-remarks.gif",
+        "demo-source-heat.gif",
+        "demo-matrix.gif",
     ):
         p = ASSETS_DIR / name
         print(f"Generated {p.relative_to(REPO_ROOT)} ({p.stat().st_size / 1024:.1f} KB)")

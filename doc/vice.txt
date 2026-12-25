@@ -366,6 +366,7 @@ Neovim users can configure and invoke `vice` from Lua: >lua
       diff_cues = true,
       folding = true,
       show_metrics = false,
+      show_source_heat = false,
       reg_highlight = true,
       sync_cursor = true,
       python_cmd = "",

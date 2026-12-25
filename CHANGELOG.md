@@ -5,6 +5,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+---
+
+## [0.6.0] - 2026-12-25 — M14 Release
+
 ### Added
 - **Inline Optimization Remarks (`:ViceRemarks`)** (#257):
   - **Pure `parsers/opt_remarks.py` & Schema v1.x `remarks`**: Stdlib-only, size/recursion-guarded parsers for Clang/LLVM optimization records (YAML subset), Clang `-Rpass*` stderr, GCC `-fopt-info` and rustc `-C remark` output, plus an additive `OptRemark` / `CompilationResult.remarks` field (older payloads stay valid) (#258).

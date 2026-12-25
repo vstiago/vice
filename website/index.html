@@ -39,10 +39,10 @@
     "description": "Fast, local-first live Compiler Explorer for Vim (8.2+/9+), Neovim (0.10+), and VS Code with 18 built-in compiler and bytecode adapters (including CUDA PTX/SASS & MLIR), 286 offline opcodes across 7 ISAs, CFG jump arrows, MCA heatmaps, CI codegen regression guard, and zero-dependency MCP v3 server.",
     "applicationCategory": "DeveloperApplication",
     "operatingSystem": "Linux, Windows, macOS",
-    "softwareVersion": "0.5.0",
+    "softwareVersion": "0.6.0",
     "url": "https://vstiago.github.io/vice/",
     "codeRepository": "https://github.com/vstiago/vice",
-    "downloadUrl": "https://github.com/vstiago/vice/releases/tag/v0.5.0",
+    "downloadUrl": "https://github.com/vstiago/vice/releases/tag/v0.6.0",
     "license": "https://opensource.org/licenses/MIT",
     "image": "https://vstiago.github.io/vice/assets/og-card.png",
     "author": {
@@ -502,7 +502,7 @@
       <a class="brand" href="#">
         <span class="brand-mark">v</span>
         <span>vice</span>
-        <span class="version-pill">v0.5.0</span>
+        <span class="version-pill">v0.6.0</span>
       </a>
       <nav class="links" aria-label="Primary">
         <a href="#demos">Demos</a>
@@ -849,8 +849,16 @@ vice mcp --workspace-root .</code></pre>
                 <td>Live C/C++ macro &amp; <code>#include</code> expansion (<code>-E</code>) with system-header collapsing.</td>
               </tr>
               <tr>
-                <td><code>:ViceRemarks [pattern]</code></td>
-                <td>Toggle Clang <code>-Rpass*</code> optimization remarks as inline source diagnostics.</td>
+                <td><code>:ViceRemarks [missed|passed|analysis|all|off]</code></td>
+                <td>Inline Clang/GCC/rustc optimization remarks (virtual text, quickfix list, <code>]r</code>/<code>[r</code>).</td>
+              </tr>
+              <tr>
+                <td><code>:ViceSourceHeat</code></td>
+                <td>Source-side cost heatmap (<code>[N insns &middot; Bc &middot; Kc]</code> EOL badges &amp; gutter heat).</td>
+              </tr>
+              <tr>
+                <td><code>:ViceMatrix [compilers/flags...]</code></td>
+                <td>Parallel multi-compiler/version matrix with best/worst highlights &amp; <code>&lt;CR&gt;</code> jump-to-mirror.</td>
               </tr>
               <tr>
                 <td><code>:[range]ViceContext[!] [markdown|json]</code></td>
