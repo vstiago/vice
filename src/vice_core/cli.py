@@ -317,6 +317,8 @@ def _cmd_inspect(args: argparse.Namespace) -> int:
                 demangle=not args.no_demangle,
                 max_lines=args.max_lines,
                 timeout_ms=args.timeout_ms,
+                workspace_root=args.workspace_root,
+                debug_lines=not args.no_debug_lines,
             )
         else:
             res = list_binary_symbols(
@@ -685,6 +687,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="Assembly syntax flavor on x86/x86-64 (default: intel)",
     )
     p_inspect.add_argument("--no-demangle", action="store_true", help="Disable symbol demangling")
+    p_inspect.add_argument(
+        "--workspace-root",
+        default=None,
+        help="Prefer primary source files located inside this directory",
+    )
+    p_inspect.add_argument(
+        "--no-debug-lines",
+        action="store_true",
+        help="Skip DWARF/PDB debug line-table enrichment",
+    )
     p_inspect.add_argument(
         "--max-lines", type=int, default=10_000, help="Maximum disassembly lines (default: 10000)"
     )

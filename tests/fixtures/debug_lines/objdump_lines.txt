@@ -1,0 +1,15 @@
+app.elf:	file format elf64-x86-64
+
+Disassembly of section .text:
+
+0000000000001000 <compute>:
+; /src/app/math.cpp:10
+    1000: 55                           	push	rbp
+    1001: 48 89 e5                     	mov	rbp, rsp
+; /src/app/math.cpp:11
+    1004: 0f af c7                     	imul	eax, edi
+; /src/app/helper.h:4 (discriminator 1)
+    1007: 83 c0 01                     	add	eax, 1
+; /src/app/math.cpp:12
+    100a: 5d                           	pop	rbp
+    100b: c3                           	ret

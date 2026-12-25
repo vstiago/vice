@@ -52,6 +52,7 @@ def test_discover_linux_macos_and_dedup(tmp_path: Path) -> None:
         path_env=str(bin_dir) + os.pathsep + str(tmp_path / "missing"),
         llvm_roots=[llvm_root],
         homebrew_prefixes=[brew_root],
+        vswhere_path=tmp_path / "missing_vswhere.exe",
         probe_fn=fake_probe,
     )
     ids = [t.id for t in found]

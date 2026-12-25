@@ -693,6 +693,8 @@ class McpServer:
                         syntax=syntax,
                         demangle=demangle,
                         max_lines=capped_lines,
+                        workspace_root=self._workspace_root,
+                        confine_root=self._workspace_root,
                     )
             except BinaryInspectError as exc:
                 raise ValueError(str(exc)) from exc

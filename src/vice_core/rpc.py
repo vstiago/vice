@@ -926,10 +926,40 @@ class RpcServer:
             return True
         sym_raw = params.get("symbol")
         symbol = sym_raw.strip() if isinstance(sym_raw, str) and sym_raw.strip() else None
-        syntax = str(params.get("syntax", "intel"))
-        demangle = bool(params.get("demangle", True))
+        raw_syntax = params.get("syntax", "intel")
+        if raw_syntax not in ("intel", "att", "auto"):
+            self._send_error(
+                out,
+                req_id,
+                ERR_INVALID_PARAMS,
+                "inspect_binary 'syntax' must be 'intel', 'att', or 'auto'",
+            )
+            return True
+        syntax = str(raw_syntax)
+        try:
+            demangle = _param_bool(params, "demangle", True)
+            debug_lines = _param_bool(params, "debug_lines", True)
+        except _ParamsError as exc:
+            self._send_error(out, req_id, ERR_INVALID_PARAMS, str(exc))
+            return True
         max_lines_raw = params.get("max_lines", 10_000)
-        max_lines = int(max_lines_raw) if isinstance(max_lines_raw, int) else 10_000
+        max_lines = (
+            int(max_lines_raw)
+            if isinstance(max_lines_raw, int) and not isinstance(max_lines_raw, bool)
+            else 10_000
+        )
+        src_path_raw = params.get("source_path")
+        if src_path_raw is not None and not isinstance(src_path_raw, str):
+            self._send_error(
+                out, req_id, ERR_INVALID_PARAMS, "inspect_binary 'source_path' must be a string"
+            )
+            return True
+        ws_root_raw = params.get("workspace_root")
+        if ws_root_raw is not None and not isinstance(ws_root_raw, str):
+            self._send_error(
+                out, req_id, ERR_INVALID_PARAMS, "inspect_binary 'workspace_root' must be a string"
+            )
+            return True
 
         try:
             if symbol is None:
@@ -941,6 +971,9 @@ class RpcServer:
                     syntax=syntax,
                     demangle=demangle,
                     max_lines=max(100, min(max_lines, 50_000)),
+                    source_path=src_path_raw.strip() if src_path_raw else None,
+                    workspace_root=ws_root_raw.strip() if ws_root_raw else None,
+                    debug_lines=debug_lines,
                 )
         except BinaryInspectError as exc:
             self._send_error(out, req_id, ERR_INVALID_PARAMS, str(exc))
