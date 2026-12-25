@@ -1084,6 +1084,46 @@ class RpcServer:
         self._send_result(out, req_id, report.to_dict())
         return True
 
+    def _handle_size_report(
+        self, out: BinaryIO, req_id: int | str | None, params: Mapping[str, Any]
+    ) -> bool:
+        from vice_core.binary_size import BinarySizeError, analyze_binary_size
+
+        raw_path = params.get("path")
+        if not isinstance(raw_path, str) or not raw_path.strip():
+            self._send_error(
+                out, req_id, ERR_INVALID_PARAMS, "size_report requires a non-empty 'path'"
+            )
+            return True
+        raw_ws = params.get("workspace_root")
+        if raw_ws is not None and (not isinstance(raw_ws, str) or not raw_ws.strip()):
+            self._send_error(
+                out,
+                req_id,
+                ERR_INVALID_PARAMS,
+                "size_report 'workspace_root' must be non-empty str",
+            )
+            return True
+        ws_root = raw_ws.strip() if isinstance(raw_ws, str) else str(Path.cwd())
+        try:
+            demangle = _param_bool(params, "demangle", True)
+            alloc_only = _param_bool(params, "alloc_only", False)
+        except _ParamsError as exc:
+            self._send_error(out, req_id, ERR_INVALID_PARAMS, str(exc))
+            return True
+        try:
+            report = analyze_binary_size(
+                raw_path.strip(),
+                workspace_root=ws_root,
+                demangle=demangle,
+                alloc_only=alloc_only,
+            )
+        except BinarySizeError as exc:
+            self._send_error(out, req_id, ERR_INVALID_PARAMS, str(exc))
+            return True
+        self._send_result(out, req_id, report.to_dict())
+        return True
+
     def _handle_shutdown(
         self, out: BinaryIO, req_id: int | str | None, _params: Mapping[str, Any]
     ) -> bool:
@@ -1117,6 +1157,7 @@ class RpcServer:
             "git_snapshot": self._handle_git_snapshot,
             "inspect_binary": self._handle_inspect_binary,
             "profile_overlay": self._handle_profile_overlay,
+            "size_report": self._handle_size_report,
             "shutdown": self._handle_shutdown,
         }
         handler = handlers.get(method)
