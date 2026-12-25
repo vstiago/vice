@@ -1778,3 +1778,60 @@ qa!
     assert res["qf_nr2"] == res["qf_nr1"], res
     assert res["err_count"] == 0 and res["err_qf"] == 0, res
     assert res["off_count"] == 0 and res["qf_after"] == 0, res
+
+
+@pytest.mark.parametrize("editor", ["nvim", "vim"])
+def test_headless_editor_vice_size(editor: str, tmp_path: Path) -> None:
+    """:ViceSize renders foldable Section -> Namespace -> Symbol tree and <CR> inspects."""
+    out_json = tmp_path / f"{editor}_size.json"
+    script_path = tmp_path / f"run_{editor}_size.vim"
+    script_path.write_text(
+        _FAKE_WORKER_PRELUDE
+        + r"""
+let s:res = {}
+execute 'edit ' . fnameescape($VICE_TEST_SRC)
+let s:res.cmd_ok = exists(':ViceSize') == 2
+let s:res.plug_ok = !empty(maparg('<Plug>(ViceSize)', 'n'))
+
+ViceSize app.elf
+let s:sbuf = bufnr('%')
+call s:wait('type(get(vice#size#get_state(s:sbuf), "last_result", v:null)) == v:t_dict', 5000)
+let s:res.lines = getbufline(s:sbuf, 1, '$')
+let s:res.foldmethod = getbufvar(s:sbuf, '&foldmethod')
+let s:res.fold_sec = vice#size#foldexpr(4)
+
+" Find app::run() symbol row and press open_current() (<CR>).
+let s:sym_row = 0
+for s:i in range(1, len(s:res.lines))
+  if s:res.lines[s:i - 1] =~# 'app::run()'
+    let s:sym_row = s:i
+    break
+  endif
+endfor
+call cursor(s:sym_row, 1)
+let s:res.opened_sym = vice#size#open_current()
+call s:wait('get(b:, "vice_status", "") =~# "^inspect-bin:"', 5000)
+let s:res.inspect_status = get(b:, 'vice_status', '')
+
+execute 'bwipeout! ' . s:sbuf
+let s:res.wiped_empty = empty(vice#size#get_state(s:sbuf))
+
+call writefile([json_encode(s:res)], $VICE_TEST_OUT)
+qa!
+""",
+        encoding="utf-8",
+    )
+    res = _run_editor_script(
+        editor,
+        script_path,
+        out_json,
+        source_file=REMARKS_SRC,
+        extra_env={"VICE_FAKE_COMPILE_FIXTURE": str(REMARKS_COMPILE_FIXTURE)},
+    )
+    assert res["cmd_ok"] and res["plug_ok"], res
+    assert res["foldmethod"] == "expr" and res["fold_sec"] == ">1", res
+    assert any("== Sections" in line for line in res["lines"]), res
+    assert any("app::run()" in line for line in res["lines"]), res
+    assert res["opened_sym"] == "_ZN3app3runEv", res
+    assert "inspect-bin:" in res["inspect_status"], res
+    assert res["wiped_empty"] == 1, res

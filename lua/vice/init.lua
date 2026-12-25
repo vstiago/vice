@@ -95,6 +95,7 @@ function M.setup(opts)
       matrix = "<Plug>(ViceMatrix)",
       inspect_bin = "<Plug>(ViceInspectBin)",
       profile = "<Plug>(ViceProfile)",
+      size = "<Plug>(ViceSize)",
       compilers = "<Plug>(ViceCompilers)",
       trust = "<Plug>(ViceTrust)",
       check_health = "<Plug>(ViceCheckHealth)",
@@ -228,6 +229,10 @@ function M.profile(path, symbol)
     end
   end
   return vim.fn["vice#profile#open"](args)
+end
+
+function M.size(path)
+  return vim.fn["vice#size#open"](path and { path } or {})
 end
 
 function M.trust(path)
