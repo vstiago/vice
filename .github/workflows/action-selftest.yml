@@ -6,12 +6,18 @@ on:
     paths:
       - "action.yml"
       - "src/vice_core/ci_manifest.py"
+      - "src/vice_core/cli.py"
+      - "src/vice_core/codegen_diff.py"
+      - "src/vice_core/binary_size.py"
       - "tests/fixtures/ci/**"
       - ".github/workflows/action-selftest.yml"
   pull_request:
     paths:
       - "action.yml"
       - "src/vice_core/ci_manifest.py"
+      - "src/vice_core/cli.py"
+      - "src/vice_core/codegen_diff.py"
+      - "src/vice_core/binary_size.py"
       - "tests/fixtures/ci/**"
       - ".github/workflows/action-selftest.yml"
 

@@ -51,7 +51,7 @@ runs:
   using: "composite"
   steps:
     - name: Set up Python
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@v7
       with:
         python-version: ${{ inputs.python-version }}
 
@@ -63,6 +63,10 @@ runs:
       run: |
         set -euo pipefail
         target="${VICE_REF:-$ACTION_PATH}"
+        if [[ "$target" == -* ]]; then
+          echo "::error::vice-ref must not start with '-'."
+          exit 2
+        fi
         python -m pip install --quiet --no-deps "$target"
 
     - name: Run vice ci-check
@@ -110,8 +114,13 @@ runs:
             core.warning("vice ci-check report file not found; skipping PR comment.");
             return;
           }
+          const issue_number = context.payload.pull_request && context.payload.pull_request.number;
+          if (!issue_number) {
+            core.warning("Missing pull_request.number in context; skipping PR comment.");
+            return;
+          }
           let body = fs.readFileSync(reportPath, "utf8");
-          if (!body.includes(marker)) {
+          if (!body.trimStart().startsWith(marker)) {
             body = marker + "\n" + body;
           }
           const maxLen = 64000;
@@ -119,14 +128,19 @@ runs:
             body = body.slice(0, maxLen) + "\n\n_(Report truncated to fit GitHub comment limit.)_\n";
           }
           const { owner, repo } = context.repo;
-          const issue_number = context.payload.pull_request.number;
           const comments = await github.paginate(github.rest.issues.listComments, {
             owner,
             repo,
             issue_number,
             per_page: 100,
           });
-          const existing = comments.find((c) => typeof c.body === "string" && c.body.includes(marker));
+          const existing = comments.find(
+            (c) =>
+              c.user &&
+              c.user.type === "Bot" &&
+              typeof c.body === "string" &&
+              c.body.trimStart().startsWith(marker)
+          );
           if (existing) {
             await github.rest.issues.updateComment({
               owner,
@@ -150,11 +164,21 @@ runs:
         FAIL_ON_REG: ${{ inputs.fail-on-regression }}
       run: |
         set -euo pipefail
-        if [[ "$EXIT_CODE" -eq 2 ]]; then
-          echo "::error::vice ci-check failed with configuration or execution error (exit 2)."
-          exit 2
-        fi
-        if [[ "$EXIT_CODE" -eq 1 && "$FAIL_ON_REG" == "true" ]]; then
-          echo "::error::vice ci-check detected a codegen or binary-size regression."
-          exit 1
-        fi
+        case "$EXIT_CODE" in
+          0)
+            ;;
+          1)
+            if [[ "$FAIL_ON_REG" == "true" ]]; then
+              echo "::error::vice ci-check detected a codegen or binary-size regression."
+              exit 1
+            fi
+            ;;
+          2)
+            echo "::error::vice ci-check failed with configuration or execution error (exit 2)."
+            exit 2
+            ;;
+          *)
+            echo "::error::vice ci-check exited unexpectedly (exit ${EXIT_CODE:-<empty>})."
+            exit 2
+            ;;
+        esac

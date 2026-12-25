@@ -16,6 +16,11 @@ def test_action_yml_structure_and_injection_safety() -> None:
     assert 'using: "composite"' in text
     assert STICKY_MARKER in text
     assert "actions/github-script@v7" in text
+    assert "actions/setup-python@v7" in text
+    assert 'c.user.type === "Bot"' in text
+    assert "c.body.trimStart().startsWith(marker)" in text
+    assert 'case "$EXIT_CODE" in' in text
+    assert 'if [[ "$target" == -* ]]; then' in text
     assert "pull_request" in text
     assert "GITHUB_STEP_SUMMARY" in text
     assert "maxLen = 64000" in text

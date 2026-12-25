@@ -169,3 +169,79 @@ def test_ci_check_cli_size_markdown_and_json(
     payload = json.loads(out_json.read_text(encoding="utf-8"))
     assert payload["ok"] is True and payload["regressed"] is True
     assert payload["size_results"][0]["result"]["delta_bytes"] == 200
+
+
+def test_manifest_rejects_function_malformed_oversized_and_unknown_keys(tmp_path: Path) -> None:
+    src = tmp_path / "ok.cpp"
+    src.write_text("int x;\n", encoding="utf-8")
+    m = tmp_path / ".vice-ci.toml"
+
+    # Explicit rejection of unsupported [[diff]].function.
+    m.write_text(
+        '[[diff]]\nfile = "ok.cpp"\ncompiler = "clang"\nfunction = "foo"\n', encoding="utf-8"
+    )
+    with pytest.raises(ci_manifest.CiManifestError, match="not supported"):
+        ci_manifest.load_ci_manifest(m, workspace_root=tmp_path)
+
+    # Unknown top-level key.
+    m.write_text("mystery = true\n", encoding="utf-8")
+    with pytest.raises(ci_manifest.CiManifestError, match="Unknown top-level key"):
+        ci_manifest.load_ci_manifest(m, workspace_root=tmp_path)
+
+    # Malformed TOML.
+    m.write_text("[broken", encoding="utf-8")
+    with pytest.raises(ci_manifest.CiManifestError, match="Failed to parse"):
+        ci_manifest.load_ci_manifest(m, workspace_root=tmp_path)
+
+    # Oversized manifest (> 1 MiB).
+    m.write_text("# " + ("a" * (1024 * 1024 + 32)), encoding="utf-8")
+    with pytest.raises(ci_manifest.CiManifestError, match="byte limit"):
+        ci_manifest.load_ci_manifest(m, workspace_root=tmp_path)
+
+    # CLI returns exit code 2 on manifest errors.
+    rc = cli.main(["ci-check", "--manifest", str(m), "--workspace-root", str(tmp_path)])
+    assert rc == 2
+
+
+def test_run_ci_manifest_diff_isolation_and_markdown_escape(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    src = tmp_path / "mod.py"
+    src.write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
+    m = tmp_path / ".vice-ci.toml"
+    m.write_text(
+        'base_ref = "origin/main"\n[[diff]]\nfile = "mod.py"\ncompiler = "python-dis"\n',
+        encoding="utf-8",
+    )
+
+    captured: dict[str, Any] = {}
+    orig_compare = ci_manifest.compare_code_versions
+
+    def spy_compare(**kwargs: Any) -> Any:
+        captured.update(kwargs)
+        return orig_compare(**kwargs)
+
+    monkeypatch.setattr(
+        ci_manifest,
+        "read_file_at_git_ref",
+        lambda path, ref: ("def add(a, b):\n    return a + b\n", f"git:{ref}"),
+    )
+    monkeypatch.setattr(ci_manifest, "compare_code_versions", spy_compare)
+
+    res = ci_manifest.run_ci_manifest(m, workspace_root=tmp_path, base_ref_override="HEAD")
+    assert res.ok is True and res.base_ref == "HEAD" and res.exit_code == 0
+    assert captured["trust_store"] is not None
+    assert str(captured["trust_store"].path) == os.devnull
+    assert callable(captured["validate_extra_args"])
+
+    # Markdown escaping neutralizes backticks, newlines, and HTML comments.
+    err_res = ci_manifest.CiCheckResult(
+        ok=False,
+        regressed=False,
+        base_ref="HEAD",
+        errors=("bad`name\n<!-- fake --><script>alert(1)</script>",),
+    )
+    md = ci_manifest.format_ci_markdown(err_res)
+    assert "## vice CI Guard — ERROR" in md
+    assert "<!-- fake -->" not in md
+    assert "-->" not in md.replace(ci_manifest.STICKY_MARKER, "")
