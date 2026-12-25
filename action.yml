@@ -101,7 +101,7 @@ runs:
 
     - name: Post or update sticky PR comment
       if: ${{ inputs.comment == 'true' && github.event_name == 'pull_request' }}
-      uses: actions/github-script@v7
+      uses: actions/github-script@v9
       env:
         REPORT_PATH: ${{ steps.check.outputs.report-path }}
       with:
