@@ -414,6 +414,81 @@ def _cmd_cost(args: argparse.Namespace) -> int:
     return 0 if report.ok else 1
 
 
+def _cmd_matrix(args: argparse.Namespace) -> int:
+    from vice_core.config import load_user_matrix_presets
+    from vice_core.matrix import (
+        MatrixEntrySpec,
+        discover_versioned_toolchains,
+        format_matrix_markdown,
+        format_matrix_text,
+        register_discovered_toolchains,
+        run_compiler_matrix,
+    )
+
+    source_path: str | None = None
+    if args.file is None or args.file == "-":
+        source_text = sys.stdin.read()
+    else:
+        path = Path(args.file)
+        if not path.is_file():
+            print(f"vice matrix: source file not found: {path}", file=sys.stderr)
+            return 2
+        source_text = path.read_text(encoding="utf-8")
+        source_path = str(path)
+
+    extra_args: list[str] = []
+    for raw_arg_group in args.args or []:
+        extra_args.extend(split_command_line(raw_arg_group))
+
+    reg = CompilerRegistry()
+    if args.discover:
+        register_discovered_toolchains(reg, discover_versioned_toolchains())
+
+    compiler_ids: list[str] = []
+    if args.preset:
+        presets = {p.name: p for p in load_user_matrix_presets()}
+        preset = presets.get(args.preset)
+        if preset is None:
+            print(f"vice matrix: unknown preset {args.preset!r}", file=sys.stderr)
+            return 2
+        compiler_ids = list(preset.compilers)
+        if not extra_args:
+            extra_args = list(preset.extra_args)
+    elif args.compilers:
+        compiler_ids = [c.strip() for c in args.compilers.split(",") if c.strip()]
+    else:
+        compiler_ids = [
+            c.id
+            for c in reg.list_compilers()
+            if c.available and c.id in ("gcc", "clang", "msvc", "rustc", "zig", "go")
+        ]
+        if not compiler_ids:
+            compiler_ids = ["auto"]
+
+    entries = [
+        MatrixEntrySpec(compiler_id=cid, extra_args=tuple(extra_args)) for cid in compiler_ids
+    ]
+    report = run_compiler_matrix(
+        source_text,
+        entries,
+        source_path=source_path,
+        filetype=args.lang,
+        syntax=cast(SyntaxFlavor, args.syntax),
+        demangle=not args.no_demangle,
+        include_mca=args.mca,
+        timeout_ms=args.timeout_ms,
+        registry=reg,
+    )
+    if args.format == "json":
+        indent = 2 if args.pretty else None
+        sys.stdout.write(json.dumps(report.to_dict(), ensure_ascii=False, indent=indent) + "\n")
+    elif args.format == "markdown":
+        sys.stdout.write(format_matrix_markdown(report) + "\n")
+    else:
+        sys.stdout.write(format_matrix_text(report) + "\n")
+    return 0 if report.ok else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="vice",
@@ -638,6 +713,32 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_cost.add_argument("--pretty", action="store_true", help="Pretty-print JSON output")
     p_cost.set_defaults(handler=_cmd_cost)
+
+    p_matrix = sub.add_parser(
+        "matrix",
+        help="Compile a source file across multiple compilers/versions in parallel",
+    )
+    p_matrix.add_argument("file", nargs="?", help="Source file path (or '-' for stdin)")
+    p_matrix.add_argument(
+        "--compilers", default=None, help="Comma-separated compiler IDs (e.g. gcc,clang)"
+    )
+    p_matrix.add_argument(
+        "--preset", default=None, help="Named [[matrix]] preset from user compilers.toml"
+    )
+    p_matrix.add_argument(
+        "--discover", action="store_true", help="Scan PATH/LLVM/Homebrew/vswhere for versions"
+    )
+    p_matrix.add_argument("--lang", default=None, help="Explicit source filetype override")
+    p_matrix.add_argument(
+        "--args", action="append", help="Extra compiler flags (repeatable, e.g. --args '-O3')"
+    )
+    p_matrix.add_argument("--syntax", choices=("intel", "att", "auto"), default="intel")
+    p_matrix.add_argument("--no-demangle", action="store_true")
+    p_matrix.add_argument("--mca", action="store_true", help="Include llvm-mca RThroughput")
+    p_matrix.add_argument("--timeout-ms", type=int, default=15_000)
+    p_matrix.add_argument("--format", choices=("text", "json", "markdown"), default="text")
+    p_matrix.add_argument("--pretty", action="store_true")
+    p_matrix.set_defaults(handler=_cmd_matrix)
 
     return parser
 

@@ -7,12 +7,20 @@ import os
 import re
 import subprocess
 import sys
+import threading
+import time
 from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
+from vice_core.codegen_diff import CodegenMetrics, extract_codegen_metrics, extract_mca_metrics
+from vice_core.config import WorkspaceTrustStore
 from vice_core.process_utils import creation_flags, probe_compiler_cached
+from vice_core.proctree import ProcessTree
+from vice_core.registry import CompilerRegistry, compile_source
+from vice_core.schema import CompilationResult, CompileRequest, SyntaxFlavor
 
 ToolchainFamily = Literal["gcc", "clang", "msvc"]
 
@@ -297,3 +305,338 @@ def register_discovered_toolchains(
             )
         added.append(tc.id)
     return added
+
+
+# ---------------------------------------------------------------------------
+# Parallel matrix runner & report formatting (#269)
+# ---------------------------------------------------------------------------
+
+_MAX_MATRIX_WORKERS = 8
+
+
+@dataclass(frozen=True)
+class MatrixEntrySpec:
+    """One compiler/flag entry in a matrix run."""
+
+    compiler_id: str
+    extra_args: tuple[str, ...] = ()
+    label: str = ""
+
+    @property
+    def display_label(self) -> str:
+        if self.label:
+            return self.label
+        if self.extra_args:
+            return f"{self.compiler_id} {' '.join(self.extra_args)}"
+        return self.compiler_id
+
+
+@dataclass(frozen=True)
+class MatrixEntryResult:
+    """Compiled metrics and status for one matrix entry."""
+
+    label: str
+    compiler_id: str
+    extra_args: tuple[str, ...]
+    ok: bool
+    version: str = ""
+    target: str = ""
+    compile_ms: int = 0
+    metrics: CodegenMetrics | None = None
+    error: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "label": self.label,
+            "compiler_id": self.compiler_id,
+            "extra_args": list(self.extra_args),
+            "ok": self.ok,
+            "version": self.version,
+            "target": self.target,
+            "compile_ms": self.compile_ms,
+            "metrics": self.metrics.to_dict() if self.metrics is not None else None,
+            "error": self.error,
+        }
+
+
+@dataclass(frozen=True)
+class MatrixReport:
+    """Full comparison report across multiple compilers/flag sets."""
+
+    ok: bool
+    entries: tuple[MatrixEntryResult, ...]
+    best_index: int | None = None
+    worst_index: int | None = None
+    elapsed_ms: int = 0
+    cancelled: bool = False
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "ok": self.ok,
+            "entries": [e.to_dict() for e in self.entries],
+            "best_index": self.best_index,
+            "worst_index": self.worst_index,
+            "elapsed_ms": self.elapsed_ms,
+            "cancelled": self.cancelled,
+        }
+
+
+def _pick_best_worst(entries: Sequence[MatrixEntryResult]) -> tuple[int | None, int | None]:
+    scored = [
+        (idx, e.metrics.instruction_count)
+        for idx, e in enumerate(entries)
+        if e.ok and e.metrics is not None
+    ]
+    if len(scored) < 2:
+        return None, None
+    lo_idx, lo_val = min(scored, key=lambda pair: (pair[1], pair[0]))
+    hi_idx, hi_val = max(scored, key=lambda pair: (pair[1], -pair[0]))
+    if lo_val == hi_val:
+        return None, None
+    return lo_idx, hi_idx
+
+
+def _run_one_entry(
+    spec: MatrixEntrySpec,
+    source_text: str,
+    *,
+    source_path: str | None,
+    filetype: str | None,
+    syntax: SyntaxFlavor,
+    demangle: bool,
+    include_mca: bool,
+    timeout_ms: int,
+    registry: CompilerRegistry,
+    trust_store: WorkspaceTrustStore | None,
+    cancel_event: threading.Event | None,
+    on_process_start: Callable[[subprocess.Popen[bytes]], None] | None,
+    compile_fn: Callable[..., CompilationResult],
+) -> MatrixEntryResult:
+    if cancel_event is not None and cancel_event.is_set():
+        return MatrixEntryResult(
+            label=spec.display_label,
+            compiler_id=spec.compiler_id,
+            extra_args=spec.extra_args,
+            ok=False,
+            error="cancelled",
+        )
+    req = CompileRequest(
+        source_text=source_text,
+        source_path=source_path,
+        filetype=filetype,
+        compiler_id=spec.compiler_id,
+        extra_args=spec.extra_args,
+        syntax=syntax,
+        demangle=demangle,
+        timeout_ms=timeout_ms,
+    )
+    res = compile_fn(
+        req,
+        registry=registry,
+        trust_store=trust_store,
+        cancel_event=cancel_event,
+        on_process_start=on_process_start,
+    )
+    if not res.ok:
+        return MatrixEntryResult(
+            label=spec.display_label,
+            compiler_id=spec.compiler_id,
+            extra_args=spec.extra_args,
+            ok=False,
+            version=res.compiler.version,
+            target=res.compiler.target,
+            compile_ms=res.stats.compile_ms,
+            error=res.error_kind or "compile_error",
+        )
+
+    mca_metrics = None
+    if include_mca and (cancel_event is None or not cancel_event.is_set()):
+        mca_req = CompileRequest(
+            source_text=source_text,
+            source_path=source_path,
+            filetype=filetype,
+            compiler_id="llvm-mca",
+            extra_args=spec.extra_args,
+            syntax=syntax,
+            demangle=demangle,
+            timeout_ms=timeout_ms,
+        )
+        mca_res = compile_fn(
+            mca_req,
+            registry=registry,
+            trust_store=trust_store,
+            cancel_event=cancel_event,
+            on_process_start=on_process_start,
+        )
+        if mca_res.ok:
+            mca_metrics = extract_mca_metrics([ln.text for ln in mca_res.lines])
+
+    metrics = extract_codegen_metrics(res, mca=mca_metrics)
+    return MatrixEntryResult(
+        label=spec.display_label,
+        compiler_id=res.compiler.id or spec.compiler_id,
+        extra_args=spec.extra_args,
+        ok=True,
+        version=res.compiler.version,
+        target=res.compiler.target,
+        compile_ms=res.stats.compile_ms,
+        metrics=metrics,
+    )
+
+
+def run_compiler_matrix(
+    source_text: str,
+    entries: Sequence[MatrixEntrySpec],
+    *,
+    source_path: str | None = None,
+    filetype: str | None = None,
+    syntax: SyntaxFlavor = "intel",
+    demangle: bool = True,
+    include_mca: bool = False,
+    timeout_ms: int = 10_000,
+    max_workers: int | None = None,
+    registry: CompilerRegistry | None = None,
+    trust_store: WorkspaceTrustStore | None = None,
+    cancel_event: threading.Event | None = None,
+    on_process_start: Callable[[subprocess.Popen[bytes]], None] | None = None,
+    compile_fn: Callable[..., CompilationResult] | None = None,
+) -> MatrixReport:
+    """Compile ``source_text`` across ``entries`` in parallel with cancellation support."""
+    if not entries:
+        return MatrixReport(ok=False, entries=())
+
+    reg = registry or CompilerRegistry()
+    runner = compile_fn or compile_source
+    t0 = time.monotonic()
+
+    procs_lock = threading.Lock()
+    active_procs: list[subprocess.Popen[bytes]] = []
+
+    def _track_proc(proc: subprocess.Popen[bytes]) -> None:
+        with procs_lock:
+            active_procs.append(proc)
+        if on_process_start is not None:
+            on_process_start(proc)
+        if cancel_event is not None and cancel_event.is_set() and proc.poll() is None:
+            tree = ProcessTree(proc)
+            try:
+                tree.kill(grace_s=0.1)
+            finally:
+                tree.close()
+
+    workers = max(1, min(max_workers or _MAX_MATRIX_WORKERS, _MAX_MATRIX_WORKERS, len(entries)))
+    results: list[MatrixEntryResult | None] = [None] * len(entries)
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        future_map = {
+            pool.submit(
+                _run_one_entry,
+                spec,
+                source_text,
+                source_path=source_path,
+                filetype=filetype,
+                syntax=syntax,
+                demangle=demangle,
+                include_mca=include_mca,
+                timeout_ms=timeout_ms,
+                registry=reg,
+                trust_store=trust_store,
+                cancel_event=cancel_event,
+                on_process_start=_track_proc,
+                compile_fn=runner,
+            ): idx
+            for idx, spec in enumerate(entries)
+        }
+        for fut in as_completed(future_map):
+            idx = future_map[fut]
+            results[idx] = fut.result()
+
+    final_entries = tuple(r for r in results if r is not None)
+    cancelled = bool(cancel_event is not None and cancel_event.is_set())
+    best_idx, worst_idx = _pick_best_worst(final_entries)
+    any_ok = any(e.ok for e in final_entries)
+    elapsed_ms = int((time.monotonic() - t0) * 1000)
+    return MatrixReport(
+        ok=any_ok and not cancelled,
+        entries=final_entries,
+        best_index=best_idx,
+        worst_index=worst_idx,
+        elapsed_ms=elapsed_ms,
+        cancelled=cancelled,
+    )
+
+
+def format_matrix_text(report: MatrixReport) -> str:
+    """Format a :class:`MatrixReport` as a compact aligned plain-text table."""
+    if not report.entries:
+        return "error: no compilers in matrix"
+    has_mca = any(e.metrics is not None and e.metrics.mca is not None for e in report.entries)
+    hdr = (
+        f"{'':2s}{'Compiler':<24s} {'Insns':>6s} {'Br':>4s} {'Calls':>5s} {'SIMD':>5s} {'Mem':>5s}"
+    )
+    if has_mca:
+        hdr += f" {'RThr':>6s}"
+    hdr += f" {'ms':>5s}  Status"
+    rows = [hdr, "-" * len(hdr)]
+    for idx, entry in enumerate(report.entries):
+        mark = "*" if idx == report.best_index else ("!" if idx == report.worst_index else " ")
+        if entry.ok and entry.metrics is not None:
+            m = entry.metrics
+            row = (
+                f"{mark} {entry.label:<24s} {m.instruction_count:6d} {m.branch_count:4d} "
+                f"{m.call_count:5d} {m.simd_count:5d} {m.memory_op_count:5d}"
+            )
+            if has_mca:
+                rthr = (
+                    f"{m.mca.block_rthroughput:.2f}"
+                    if m.mca is not None and m.mca.block_rthroughput is not None
+                    else "-"
+                )
+                row += f" {rthr:>6s}"
+            row += f" {entry.compile_ms:5d}  ok"
+        else:
+            row = f"  {entry.label:<24s} {'-':>6s} {'-':>4s} {'-':>5s} {'-':>5s} {'-':>5s}"
+            if has_mca:
+                row += f" {'-':>6s}"
+            row += f" {entry.compile_ms:5d}  {entry.error or 'error'}"
+        rows.append(row)
+    return "\n".join(rows)
+
+
+def format_matrix_markdown(report: MatrixReport) -> str:
+    """Format a :class:`MatrixReport` as a GitHub-flavored Markdown table."""
+    has_mca = any(e.metrics is not None and e.metrics.mca is not None for e in report.entries)
+    cols = ["Compiler", "Insns", "Branches", "Calls", "SIMD", "Mem"]
+    if has_mca:
+        cols.append("RThroughput")
+    cols.extend(["ms", "Status"])
+    lines = [f"| {' | '.join(cols)} |", f"| {' | '.join(['---'] * len(cols))} |"]
+    for idx, entry in enumerate(report.entries):
+        tag = (
+            " (best)"
+            if idx == report.best_index
+            else (" (worst)" if idx == report.worst_index else "")
+        )
+        if entry.ok and entry.metrics is not None:
+            m = entry.metrics
+            row = [
+                f"`{entry.label}`{tag}",
+                str(m.instruction_count),
+                str(m.branch_count),
+                str(m.call_count),
+                str(m.simd_count),
+                str(m.memory_op_count),
+            ]
+            if has_mca:
+                row.append(
+                    f"{m.mca.block_rthroughput:.2f}"
+                    if m.mca is not None and m.mca.block_rthroughput is not None
+                    else "-"
+                )
+            row.extend([str(entry.compile_ms), "ok"])
+        else:
+            row = [f"`{entry.label}`", "-", "-", "-", "-", "-"]
+            if has_mca:
+                row.append("-")
+            row.extend([str(entry.compile_ms), entry.error or "error"])
+        lines.append(f"| {' | '.join(row)} |")
+    return "\n".join(lines)
