@@ -335,6 +335,12 @@ function! vice#view#update_pane_status(pane, ...) abort
     let l:rfilter = get(a:pane, 'remarks_filter', '')
     let l:status .= ' [remarks:' . l:rmode . (empty(l:rfilter) ? '' : ('/' . l:rfilter . '/')) . ']'
   endif
+  if get(g:, 'vice_show_source_heat', 0)
+    let l:sc_badge = getbufvar(a:pane.src_bufnr, 'vice_source_cost_status', '')
+    if !empty(l:sc_badge)
+      let l:status .= ' ' . l:sc_badge
+    endif
+  endif
   if bufexists(a:pane.dst_bufnr)
     call setbufvar(a:pane.dst_bufnr, 'vice_status', l:status)
   endif
@@ -919,6 +925,7 @@ function! vice#view#on_compile_response(src_bufnr, pane_id, sent_tick, err, res)
     call vice#view#render_heatmap(l:pane)
     call vice#view#render_inlined(l:pane)
     call vice#view#render_remarks(l:sess)
+    call vice#view#render_source_heat(l:sess)
     call vice#view#refresh_semantic_diff(l:sess)
   elseif get(a:res, 'error_kind', '') ==# 'cancelled'
     " Schema v1.x: a cancelled run was superseded by a newer request; leave the
@@ -1384,6 +1391,100 @@ function! vice#view#toggle_heatmap() abort
   endfor
   call vice#compat#notify('MCA latency heatmap ' . (g:vice_show_heatmap ? 'enabled' : 'disabled'), 'info')
   return g:vice_show_heatmap
+endfunction
+
+function! s:source_cost_badge_summary(res) abort
+  if type(a:res) != v:t_dict || !get(a:res, 'ok', 0)
+    return ''
+  endif
+  let l:insns = get(a:res, 'total_instructions', 0)
+  let l:txt = string(l:insns) . (l:insns == 1 ? ' insn' : ' insns')
+  if get(a:res, 'has_bytes', 0)
+    let l:txt .= ' · ' . string(get(a:res, 'total_bytes', 0)) . 'B'
+  endif
+  if get(a:res, 'has_mca', 0)
+    let l:txt .= ' · ' . string(get(a:res, 'total_mca_latency', 0)) . 'c'
+  endif
+  return '[cost: ' . l:txt . ']'
+endfunction
+
+function! s:on_source_cost_response(src_bufnr, pane_id, err, res) abort
+  if !bufexists(a:src_bufnr)
+    return
+  endif
+  let l:sess = vice#core#get_session(a:src_bufnr)
+  if empty(l:sess)
+    return
+  endif
+  if !get(g:, 'vice_show_source_heat', 0)
+    call vice#compat#clear_source_heat(a:src_bufnr)
+    return
+  endif
+  if a:err isnot# v:null || type(a:res) != v:t_dict || !get(a:res, 'ok', 0)
+    call vice#compat#clear_source_heat(a:src_bufnr)
+    let l:sess.source_cost = {}
+    let l:sess.source_heat_display = 'none'
+    return
+  endif
+  let l:sess.source_cost = a:res
+  let l:sess.source_heat_display = vice#compat#set_source_heat(a:src_bufnr, get(a:res, 'lines', []))
+  let l:badge = s:source_cost_badge_summary(a:res)
+  call setbufvar(a:src_bufnr, 'vice_source_cost_status', l:badge)
+  if has_key(l:sess.mirrors, a:pane_id)
+    call vice#view#update_pane_status(l:sess.mirrors[a:pane_id])
+  endif
+endfunction
+
+function! vice#view#render_source_heat(sess) abort
+  if empty(a:sess) || !bufexists(a:sess.src_bufnr)
+    return 0
+  endif
+  if !get(g:, 'vice_show_source_heat', 0)
+    call vice#compat#clear_source_heat(a:sess.src_bufnr)
+    let a:sess.source_cost = {}
+    let a:sess.source_heat_display = 'none'
+    call setbufvar(a:sess.src_bufnr, 'vice_source_cost_status', '')
+    for l:p in values(a:sess.mirrors)
+      call vice#view#update_pane_status(l:p)
+    endfor
+    return 0
+  endif
+  if !vice#rpc#is_running()
+    return 0
+  endif
+  let l:pane = {}
+  let l:cur_pane = vice#core#get_pane_for_buf(bufnr('%'))
+  if !empty(l:cur_pane) && l:cur_pane.src_bufnr == a:sess.src_bufnr && type(l:cur_pane.last_result) == v:t_dict && get(l:cur_pane.last_result, 'ok', 0)
+    let l:pane = l:cur_pane
+  else
+    for l:p in values(a:sess.mirrors)
+      if type(l:p.last_result) == v:t_dict && get(l:p.last_result, 'ok', 0)
+        let l:pane = l:p
+        break
+      endif
+    endfor
+  endif
+  if empty(l:pane)
+    call vice#compat#clear_source_heat(a:sess.src_bufnr)
+    return 0
+  endif
+  let l:src = a:sess.src_bufnr
+  let l:pid = l:pane.pane_id
+  let l:params = {'pane_id': l:pid, 'file_id': 0}
+  return vice#rpc#request(
+        \ 'source_cost',
+        \ l:params,
+        \ {err, res -> s:on_source_cost_response(l:src, l:pid, err, res)}
+        \ )
+endfunction
+
+function! vice#view#toggle_source_heat() abort
+  let g:vice_show_source_heat = get(g:, 'vice_show_source_heat', 0) ? 0 : 1
+  for l:sess in values(vice#core#all_sessions())
+    call vice#view#render_source_heat(l:sess)
+  endfor
+  call vice#compat#notify('Source cost heatmap ' . (g:vice_show_source_heat ? 'enabled' : 'disabled'), 'info')
+  return g:vice_show_source_heat
 endfunction
 
 function! vice#view#render_inlined(pane) abort

@@ -146,6 +146,12 @@ engine asynchronously over binary NDJSON JSON-RPC 2.0.
         (`[3c · 1.0 RT]`) and 3-tier heat highlights (`ViceHeatCool`,
         `ViceHeatWarm`, `ViceHeatHot`).
 
+:ViceSourceHeat                                              *:ViceSourceHeat*
+        Toggle source-side cost heatmap on the source buffer, reusing
+        `ViceHeatCool`/`ViceHeatWarm`/`ViceHeatHot` gutter/line highlights and
+        showing `[N insns · Bc · Kc]` end-of-line badges (Vim 8.2: signs
+        fallback) plus buffer totals in `b:vice_status`.
+
 :ViceShowInlined                                            *:ViceShowInlined*
         Toggle `// inlined from <file>:<line>` virtual-text annotations on
         assembly lines mapped to header/inlined files (`source_file_id > 0`).
@@ -370,6 +376,7 @@ Neovim users can configure and invoke `vice` from Lua: >lua
         flags = "<leader>vf",
         toggle_jumps = "<leader>vj",
         mca_heatmap = "<leader>vm",
+        source_heat = "<leader>vh",
         toggle_inlined = "<leader>vi",
         inspect_bin = "<leader>vb",
         trust = "<leader>vt",
@@ -385,8 +392,8 @@ Neovim users can configure and invoke `vice` from Lua: >lua
 Unknown option or keymap keys emit a warning via `vim.notify`.
 Available Lua functions: `open()`, `compare()`, `close()`, `set_flags()`,
 `toggle_highlights()`, `toggle_syntax()`, `toggle_demangle()`,
-`toggle_metrics()`, `toggle_jumps()`, `mca_heatmap()`, `toggle_inlined()`,
-`toggle_reg_highlight()`, `remarks()` (alias `toggle_remarks()`),
+`toggle_metrics()`, `toggle_jumps()`, `mca_heatmap()`, `source_heat()`,
+`toggle_inlined()`, `toggle_reg_highlight()`, `remarks()` (alias `toggle_remarks()`),
 `remark_next()`, `remark_prev()`, `explain()`, `snapshot()`,
 `passes()`, `preprocess()`, `inspect_bin()`, `trust()`, `list_compilers()`,
 `check_health()`, and `context()`.

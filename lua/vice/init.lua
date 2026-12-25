@@ -80,6 +80,7 @@ function M.setup(opts)
       toggle_metrics = "<Plug>(ViceToggleMetrics)",
       toggle_jumps = "<Plug>(ViceToggleJumps)",
       mca_heatmap = "<Plug>(ViceMcaHeatmap)",
+      source_heat = "<Plug>(ViceSourceHeat)",
       toggle_inlined = "<Plug>(ViceShowInlined)",
       toggle_reg_highlight = "<Plug>(ViceToggleRegHighlight)",
       remarks = "<Plug>(ViceRemarks)",
@@ -148,6 +149,10 @@ end
 
 function M.mca_heatmap()
   return vim.fn["vice#view#toggle_heatmap"]()
+end
+
+function M.source_heat()
+  return vim.fn["vice#view#toggle_source_heat"]()
 end
 
 function M.toggle_inlined()
