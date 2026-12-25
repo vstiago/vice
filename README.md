@@ -208,6 +208,24 @@ Exposes 9 tools: `compile_code`, `compare_compilers`, `compare_implementations`,
 
 MCP compiler flags pass through a per-compiler **allowlist** (unknown flags are rejected), `source_path`, `inspect_binary`, `profile_hotspots`, and `binary_size` paths must stay inside `--workspace-root` (default: the current directory; symlinks are refused for profile, size, and sibling `.pdb` files), and custom `compilers.toml` compilers accept MCP flags only when they declare `mcp_allowed_args = ["-O2", "-march=*"]`. See [SECURITY.md](SECURITY.md).
 
+### GitHub Action (`.vice-ci.toml` PR Guard)
+Gate codegen and binary-size regressions directly on pull requests with a sticky Markdown comment:
+```yaml
+permissions:
+  contents: read
+  pull-requests: write
+
+steps:
+  - uses: actions/checkout@v7
+    with: { fetch-depth: 0 }
+  - uses: vstiago/vice@v0.8.0
+    with:
+      manifest: .vice-ci.toml
+      comment: "true"
+      fail-on-regression: "true"
+```
+`.vice-ci.toml` accepts only built-in adapter IDs, enforces per-adapter `FlagPolicy` allowlists, and rejects symlinks, workspace escapes, and custom compiler keys — see [docs/USE_CASES.md](docs/USE_CASES.md).
+
 ---
 
 ## VS Code Extension & Plugin Ecosystem

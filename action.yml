@@ -1,0 +1,184 @@
+name: "vice Codegen & Size Guard"
+description: "Run vice diff --git and vice size --diff from .vice-ci.toml, post a sticky PR comment, and fail on regression."
+author: "vstiago"
+
+branding:
+  icon: "cpu"
+  color: "blue"
+
+inputs:
+  manifest:
+    description: "Path to .vice-ci.toml target manifest relative to workspace root."
+    required: false
+    default: ".vice-ci.toml"
+  base-ref:
+    description: "Override base Git ref from .vice-ci.toml (defaults to PR base SHA or manifest base_ref)."
+    required: false
+    default: ""
+  python-version:
+    description: "Python version to set up (3.11+)."
+    required: false
+    default: "3.12"
+  vice-ref:
+    description: "Optional local path or package spec to install vice-core from (defaults to action path)."
+    required: false
+    default: ""
+  comment:
+    description: "Post or update a sticky PR comment with the Markdown report."
+    required: false
+    default: "true"
+  fail-on-regression:
+    description: "Fail the workflow step when any target exceeds its regression/growth threshold."
+    required: false
+    default: "true"
+  github-token:
+    description: "GitHub token with pull-requests: write permission for posting sticky PR comments."
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  regressed:
+    description: "Whether any target regressed ('true' or 'false')."
+    value: ${{ steps.check.outputs.regressed }}
+  exit-code:
+    description: "Raw exit code from vice ci-check (0=pass, 1=regression, 2=error)."
+    value: ${{ steps.check.outputs.exit-code }}
+  report-path:
+    description: "Path to the generated Markdown report file."
+    value: ${{ steps.check.outputs.report-path }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@v7
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Install vice-core (zero runtime dependencies)
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        VICE_REF: ${{ inputs.vice-ref }}
+      run: |
+        set -euo pipefail
+        target="${VICE_REF:-$ACTION_PATH}"
+        if [[ "$target" == -* ]]; then
+          echo "::error::vice-ref must not start with '-'."
+          exit 2
+        fi
+        python -m pip install --quiet --no-deps "$target"
+
+    - name: Run vice ci-check
+      id: check
+      shell: bash
+      env:
+        VICE_MANIFEST: ${{ inputs.manifest }}
+        VICE_BASE_REF: ${{ inputs.base-ref }}
+        PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      run: |
+        set -euo pipefail
+        report="${RUNNER_TEMP}/vice-ci-report.md"
+        args=("ci-check" "--manifest" "$VICE_MANIFEST" "--workspace-root" "$PWD" "--format" "markdown" "--output" "$report")
+        effective_base="${VICE_BASE_REF:-$PR_BASE_SHA}"
+        if [[ -n "$effective_base" ]]; then
+          args+=("--base-ref" "$effective_base")
+        fi
+        set +e
+        vice "${args[@]}"
+        rc=$?
+        set -e
+        echo "exit-code=${rc}" >> "$GITHUB_OUTPUT"
+        echo "report-path=${report}" >> "$GITHUB_OUTPUT"
+        if [[ "$rc" -eq 1 ]]; then
+          echo "regressed=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "regressed=false" >> "$GITHUB_OUTPUT"
+        fi
+        if [[ -f "$report" ]]; then
+          cat "$report" >> "$GITHUB_STEP_SUMMARY" || true
+        fi
+
+    - name: Post or update sticky PR comment
+      if: ${{ inputs.comment == 'true' && github.event_name == 'pull_request' }}
+      uses: actions/github-script@v7
+      env:
+        REPORT_PATH: ${{ steps.check.outputs.report-path }}
+      with:
+        github-token: ${{ inputs.github-token }}
+        script: |
+          const fs = require("fs");
+          const marker = "<!-- vice-ci-guard -->";
+          const reportPath = process.env.REPORT_PATH;
+          if (!reportPath || !fs.existsSync(reportPath)) {
+            core.warning("vice ci-check report file not found; skipping PR comment.");
+            return;
+          }
+          const issue_number = context.payload.pull_request && context.payload.pull_request.number;
+          if (!issue_number) {
+            core.warning("Missing pull_request.number in context; skipping PR comment.");
+            return;
+          }
+          let body = fs.readFileSync(reportPath, "utf8");
+          if (!body.trimStart().startsWith(marker)) {
+            body = marker + "\n" + body;
+          }
+          const maxLen = 64000;
+          if (body.length > maxLen) {
+            body = body.slice(0, maxLen) + "\n\n_(Report truncated to fit GitHub comment limit.)_\n";
+          }
+          const { owner, repo } = context.repo;
+          const comments = await github.paginate(github.rest.issues.listComments, {
+            owner,
+            repo,
+            issue_number,
+            per_page: 100,
+          });
+          const existing = comments.find(
+            (c) =>
+              c.user &&
+              c.user.type === "Bot" &&
+              typeof c.body === "string" &&
+              c.body.trimStart().startsWith(marker)
+          );
+          if (existing) {
+            await github.rest.issues.updateComment({
+              owner,
+              repo,
+              comment_id: existing.id,
+              body,
+            });
+          } else {
+            await github.rest.issues.createComment({
+              owner,
+              repo,
+              issue_number,
+              body,
+            });
+          }
+
+    - name: Enforce exit status
+      shell: bash
+      env:
+        EXIT_CODE: ${{ steps.check.outputs.exit-code }}
+        FAIL_ON_REG: ${{ inputs.fail-on-regression }}
+      run: |
+        set -euo pipefail
+        case "$EXIT_CODE" in
+          0)
+            ;;
+          1)
+            if [[ "$FAIL_ON_REG" == "true" ]]; then
+              echo "::error::vice ci-check detected a codegen or binary-size regression."
+              exit 1
+            fi
+            ;;
+          2)
+            echo "::error::vice ci-check failed with configuration or execution error (exit 2)."
+            exit 2
+            ;;
+          *)
+            echo "::error::vice ci-check exited unexpectedly (exit ${EXIT_CODE:-<empty>})."
+            exit 2
+            ;;
+        esac

@@ -463,3 +463,29 @@ vice size build/base.elf --diff build/head.elf --fail-on-growth 5 --format markd
 ### Debugger PC Highlight in Mirror Panes
 - **Neovim (`nvim-dap`)**: Enabled automatically when `nvim-dap` is installed (`require("vice").setup({ dap_highlight = true })`; zero hard dependency). Stops highlight the mapped mirror/disassembly line (including stripped `:ViceInspectBin` panes via `instructionPointerReference`).
 - **Classic Vim (`:Termdebug`)**: Hooks `User TermdebugStopPost` and `CursorMoved` to mirror `debugPC` signs automatically (`let g:vice_termdebug_highlight = 1`).
+
+---
+
+## 12. GitHub Action & `.vice-ci.toml` PR Guard (v0.8.0+)
+
+Create `.vice-ci.toml` in your repository root:
+```toml
+base_ref = "origin/main"
+
+[[diff]]
+file = "src/hot_loop.cpp"
+compiler = "clang"
+args = ["-O2"]
+mca = true
+fail_on_regression_pct = 5
+
+[[size]]
+base = "build/base.elf"
+candidate = "build/head.elf"
+alloc_only = true
+fail_on_growth_pct = 3
+```
+Run it locally with `vice ci-check --manifest .vice-ci.toml --format markdown`, or wire up `vstiago/vice@v0.8.0` with least-privilege permissions (`contents: read`, `pull-requests: write`).
+
+**Trust model:** The CI runner owns the workflow and compiler toolchain; `.vice-ci.toml` cannot define custom compiler executables, every target's `args` passes through the strict per-adapter `FlagPolicy` allowlist, symlinks and paths outside the workspace root are rejected, and all `${{ inputs.* }}` values are passed via `env:` instead of inline shell interpolation.
+

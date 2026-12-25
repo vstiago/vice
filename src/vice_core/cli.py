@@ -466,6 +466,41 @@ def _cmd_size(args: argparse.Namespace) -> int:
     return 0 if base.ok else 1
 
 
+def _cmd_ci_check(args: argparse.Namespace) -> int:
+    from vice_core.ci_manifest import (
+        CiManifestError,
+        format_ci_markdown,
+        run_ci_manifest,
+    )
+    from vice_core.config import SecurityBoundaryError
+    from vice_core.git_source import GitSourceError
+
+    ws_root = Path(args.workspace_root).resolve()
+    try:
+        res = run_ci_manifest(
+            args.manifest,
+            workspace_root=ws_root,
+            base_ref_override=args.base_ref,
+        )
+    except (CiManifestError, SecurityBoundaryError, GitSourceError) as exc:
+        print(f"vice ci-check: {exc}", file=sys.stderr)
+        return 2
+
+    if args.format == "json":
+        indent = 2 if args.pretty else None
+        rendered = json.dumps(res.to_dict(), ensure_ascii=False, indent=indent) + "\n"
+    else:
+        rendered = format_ci_markdown(res)
+
+    if args.output:
+        out_path = Path(args.output)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(rendered, encoding="utf-8")
+    else:
+        sys.stdout.write(rendered)
+    return res.exit_code
+
+
 def _cmd_cost(args: argparse.Namespace) -> int:
     from vice_core.parsers.llvm_mca import McaInstructionMetric, parse_llvm_mca_metrics
     from vice_core.source_cost import (
@@ -914,6 +949,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_size.add_argument("--format", choices=("text", "json", "markdown"), default="text")
     p_size.add_argument("--pretty", action="store_true")
     p_size.set_defaults(handler=_cmd_size)
+
+    p_ci = sub.add_parser(
+        "ci-check",
+        help="Validate and run .vice-ci.toml codegen diff & binary size guards for CI/PRs",
+    )
+    p_ci.add_argument("--manifest", default=".vice-ci.toml", help="Path to .vice-ci.toml manifest")
+    p_ci.add_argument("--base-ref", default=None, help="Override base Git ref from manifest")
+    p_ci.add_argument("--workspace-root", default=".", help="Workspace confinement root")
+    p_ci.add_argument("--format", choices=("markdown", "json"), default="markdown")
+    p_ci.add_argument("--output", default=None, help="Optional file path to write formatted report")
+    p_ci.add_argument("--pretty", action="store_true")
+    p_ci.set_defaults(handler=_cmd_ci_check)
 
     return parser
 

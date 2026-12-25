@@ -1,0 +1,6 @@
+base_ref = "HEAD"
+
+[[diff]]
+file = "tests/fixtures/ci/sample.py"
+compiler = "python-dis"
+fail_on_regression_pct = 0
