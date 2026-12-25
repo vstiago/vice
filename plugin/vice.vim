@@ -120,6 +120,8 @@ command! -nargs=* -complete=customlist,s:complete_open ViceMatrix
       \ call vice#matrix#open([<f-args>])
 command! -nargs=+ -complete=file ViceInspectBin
       \ call vice#core#inspect_bin([<f-args>])
+command! -nargs=* -complete=file ViceProfile
+      \ call vice#profile#open([<f-args>])
 command! -nargs=0 ViceToggleHighlight
       \ call vice#view#toggle_highlights()
 command! -nargs=0 ViceToggleSyntax
@@ -170,6 +172,7 @@ nnoremap <silent> <Plug>(VicePasses)          :<C-u>VicePasses<CR>
 nnoremap <silent> <Plug>(VicePreprocess)      :<C-u>VicePreprocess<CR>
 nnoremap <silent> <Plug>(ViceMatrix)          :<C-u>ViceMatrix<CR>
 nnoremap          <Plug>(ViceInspectBin)      :ViceInspectBin<Space>
+nnoremap          <Plug>(ViceProfile)         :ViceProfile<Space>
 nnoremap <silent> <Plug>(ViceCompilers)       :<C-u>ViceCompilers<CR>
 nnoremap <silent> <Plug>(ViceTrust)           :<C-u>ViceTrust<CR>
 nnoremap <silent> <Plug>(ViceCheckHealth)     :<C-u>ViceCheckHealth<CR>

@@ -275,6 +275,65 @@ def main() -> int:
                     },
                 )
             )
+        elif method == "profile_overlay":
+            _write(
+                _result(
+                    req_id,
+                    {
+                        "ok": True,
+                        "format": "csv",
+                        "total_samples": 1000.0,
+                        "asm_lines": [
+                            {
+                                "target_kind": "asm",
+                                "line": 2,
+                                "file": "",
+                                "samples": 750.0,
+                                "pct": 75.0,
+                                "heat": "hot",
+                                "badge": "[75.0%]",
+                            }
+                        ],
+                        "source_lines": [
+                            {
+                                "target_kind": "source",
+                                "line": 3,
+                                "file": "",
+                                "samples": 250.0,
+                                "pct": 25.0,
+                                "heat": "warm",
+                                "badge": "[25.0%]",
+                            },
+                            {
+                                "target_kind": "source",
+                                "line": 5,
+                                "file": "",
+                                "samples": 750.0,
+                                "pct": 75.0,
+                                "heat": "hot",
+                                "badge": "[75.0%]",
+                            },
+                        ],
+                        "hotspots": [
+                            {
+                                "symbol": "sum_loop",
+                                "file": "",
+                                "line": 5,
+                                "asm_line": 2,
+                                "address": "0x1004",
+                                "samples": 750.0,
+                                "pct": 75.0,
+                                "cumulative_pct": 75.0,
+                                "heat": "hot",
+                                "badge": "[75.0%]",
+                            }
+                        ],
+                        "files": [],
+                        "truncated": False,
+                        "error": None,
+                    },
+                )
+            )
         elif method == "shutdown":
             _write(_result(req_id, {"ok": True}))
             return 0

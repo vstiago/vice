@@ -1712,3 +1712,55 @@ qa!
     assert res["src_hl_after"] == 0, res
     assert res["src_hl_mismatch"] == 0 and res["dst3_hl"] == 0, res
     assert any("xor eax, eax" in line for line in res["dst_lines"]), res
+
+
+@pytest.mark.parametrize("editor", ["nvim", "vim"])
+def test_headless_editor_vice_profile(editor: str, tmp_path: Path) -> None:
+    """:ViceProfile renders heat overlay badges/signs, quickfix hotspots, and clears cleanly."""
+    out_json = tmp_path / f"{editor}_profile.json"
+    script_path = tmp_path / f"run_{editor}_profile.vim"
+    script_path.write_text(
+        _FAKE_WORKER_PRELUDE
+        + r"""
+let s:res = {}
+execute 'edit ' . fnameescape($VICE_TEST_SRC)
+let s:src = bufnr('%')
+let s:res.cmd_ok = exists(':ViceProfile') == 2
+let s:res.plug_ok = !empty(maparg('<Plug>(ViceProfile)', 'n'))
+
+function! s:prof_count(bufnr) abort
+  if has('nvim')
+    return len(nvim_buf_get_extmarks(a:bufnr, nvim_create_namespace('vice_profile'), 0, -1, {}))
+  elseif has('patch-9.0.0121')
+    return len(prop_list(1, {'bufnr': a:bufnr, 'end_lnum': len(getbufline(a:bufnr, 1, '$'))}))
+  endif
+  return len(sign_getplaced(a:bufnr, {'group': 'vice_profile'})[0].signs)
+endfunction
+
+ViceProfile samples.csv sum_loop
+call s:wait('type(get(vice#profile#get_state(s:src), "last_result", v:null)) == v:t_dict', 5000)
+let s:res.on_count = s:prof_count(s:src)
+let s:qf = getqflist({'title': 1, 'items': 1})
+let s:res.qf_title = s:qf.title
+let s:res.qf_len = len(s:qf.items)
+
+ViceProfile off
+let s:res.off_count = s:prof_count(s:src)
+let s:res.qf_after = len(getqflist({'items': 1}).items)
+
+call writefile([json_encode(s:res)], $VICE_TEST_OUT)
+qa!
+""",
+        encoding="utf-8",
+    )
+    res = _run_editor_script(
+        editor,
+        script_path,
+        out_json,
+        source_file=REMARKS_SRC,
+        extra_env={"VICE_FAKE_COMPILE_FIXTURE": str(REMARKS_COMPILE_FIXTURE)},
+    )
+    assert res["cmd_ok"] and res["plug_ok"], res
+    assert res["on_count"] == 2, res
+    assert res["qf_title"] == "vice profile" and res["qf_len"] == 1, res
+    assert res["off_count"] == 0 and res["qf_after"] == 0, res
