@@ -330,3 +330,71 @@ export function computeRemarkDecorations(
   }
   return out;
 }
+
+export type HeatLevel = "cool" | "warm" | "hot";
+
+export interface SourceLineCost {
+  file_id: number;
+  line: number; // 1-based
+  instruction_count: number;
+  byte_count?: number;
+  mca_latency?: number;
+  mca_rthroughput?: number;
+  inlined_instruction_count?: number;
+  heat: HeatLevel;
+  badge: string;
+}
+
+export interface SourceCostReport {
+  ok: boolean;
+  lines: SourceLineCost[];
+  total_instructions: number;
+  total_bytes?: number;
+  total_mca_latency?: number;
+  has_bytes?: boolean;
+  has_mca?: boolean;
+  files?: string[];
+  error?: string | null;
+}
+
+export interface SourceHeatDecoration {
+  line: number; // 0-based
+  heat: HeatLevel;
+  badge: string;
+  hover: string;
+}
+
+/** Map a `source_cost` RPC payload onto primary-file (file_id 0) decorations. */
+export function computeSourceHeatDecorations(
+  report: SourceCostReport | null | undefined,
+): SourceHeatDecoration[] {
+  if (!report || !report.ok || !Array.isArray(report.lines)) {
+    return [];
+  }
+  const out: SourceHeatDecoration[] = [];
+  for (const item of report.lines) {
+    if (item.file_id !== 0 || typeof item.line !== "number" || item.line < 1) {
+      continue;
+    }
+    const heat: HeatLevel = item.heat === "hot" || item.heat === "warm" ? item.heat : "cool";
+    const unit = item.instruction_count === 1 ? "insn" : "insns";
+    const parts = [`${item.instruction_count} ${unit}`];
+    if (item.byte_count) {
+      parts.push(`${item.byte_count} bytes`);
+    }
+    if (item.mca_latency) {
+      parts.push(`${item.mca_latency} cycles`);
+    }
+    if (item.inlined_instruction_count) {
+      parts.push(`${item.inlined_instruction_count} inlined`);
+    }
+    out.push({
+      line: item.line - 1,
+      heat,
+      badge: item.badge || `[${item.instruction_count} insns]`,
+      hover: `vice source cost (${heat}): ${parts.join(", ")}`,
+    });
+  }
+  return out.sort((a, b) => a.line - b.line);
+}
+

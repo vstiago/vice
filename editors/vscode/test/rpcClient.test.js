@@ -136,3 +136,28 @@ test("remark decorations map mocked `vice serve` compile results onto source lin
   assert.equal(nextRemarksMode("all"), "off");
 });
 
+test("source heat decorations map mocked `vice serve` source_cost results onto primary lines", async () => {
+  const { computeSourceHeatDecorations } = require("../dist/protocol");
+  const client = new ViceRpcClient({
+    command: process.execPath,
+    args: [FAKE_SERVER_SCRIPT],
+    requestTimeoutMs: 5000,
+  });
+  try {
+    const report = await client.request("source_cost", { pane_id: "p1", file_id: 0 });
+    const decs = computeSourceHeatDecorations(report);
+    assert.deepEqual(
+      decs.map((d) => [d.line, d.heat, d.badge]),
+      [
+        [2, "cool", "[1 insn · 4B · 1c]"],
+        [4, "hot", "[6 insns · 16B · 9c · +2 inl]"],
+      ],
+    );
+    assert.match(decs[1].hover, /2 inlined/);
+    assert.deepEqual(computeSourceHeatDecorations(null), []);
+    assert.deepEqual(computeSourceHeatDecorations({ ok: false, lines: [], total_instructions: 0 }), []);
+  } finally {
+    await client.shutdown();
+  }
+});
+

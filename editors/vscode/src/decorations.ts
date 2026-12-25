@@ -7,8 +7,10 @@ import * as vscode from "vscode";
 import {
   CompilationResult,
   DiffResult,
+  HeatLevel,
   RemarkDecoration,
   RemarkKind,
+  SourceHeatDecoration,
   TextSpan,
 } from "./protocol";
 
@@ -17,6 +19,13 @@ const REMARK_COLORS: Record<RemarkKind, { dark: string; light: string }> = {
   missed: { dark: "#e5a050", light: "#b35900" },
   passed: { dark: "#8fbf7f", light: "#2e7d32" },
   analysis: { dark: "#8b949e", light: "#7a7a7a" },
+};
+
+/** 3-tier source heat colours matching ViceHeatCool/Warm/Hot. */
+const HEAT_COLORS: Record<HeatLevel, { darkBg: string; lightBg: string; ruler: string }> = {
+  cool: { darkBg: "rgba(23, 43, 31, 0.55)", lightBg: "rgba(232, 245, 233, 0.70)", ruler: "rgba(63, 185, 80, 0.55)" },
+  warm: { darkBg: "rgba(54, 44, 20, 0.60)", lightBg: "rgba(255, 243, 205, 0.75)", ruler: "rgba(210, 153, 34, 0.70)" },
+  hot: { darkBg: "rgba(61, 26, 31, 0.65)", lightBg: "rgba(253, 226, 226, 0.80)", ruler: "rgba(248, 81, 73, 0.80)" },
 };
 
 const DARK_PALETTE = [
@@ -64,6 +73,7 @@ export class ViceDecorationManager implements vscode.Disposable {
   private readonly diffChanged: vscode.TextEditorDecorationType;
   private readonly regHighlight: vscode.TextEditorDecorationType;
   private readonly remarkTypes: Record<RemarkKind, vscode.TextEditorDecorationType>;
+  private readonly heatTypes: Record<HeatLevel, vscode.TextEditorDecorationType>;
 
   constructor() {
     this.lineTypes = DARK_PALETTE.map((darkBg, idx) =>
@@ -117,6 +127,53 @@ export class ViceDecorationManager implements vscode.Disposable {
       passed: remarkType("passed"),
       analysis: remarkType("analysis"),
     };
+
+    const heatType = (level: HeatLevel): vscode.TextEditorDecorationType =>
+      vscode.window.createTextEditorDecorationType({
+        isWholeLine: true,
+        overviewRulerColor: HEAT_COLORS[level].ruler,
+        overviewRulerLane: vscode.OverviewRulerLane.Left,
+        borderWidth: "0 0 0 3px",
+        borderStyle: "solid",
+        borderColor: HEAT_COLORS[level].ruler,
+        after: { margin: "0 0 0 2em" },
+        dark: { backgroundColor: HEAT_COLORS[level].darkBg, after: { color: "#8b949e" } },
+        light: { backgroundColor: HEAT_COLORS[level].lightBg, after: { color: "#57606a" } },
+      });
+    this.heatTypes = {
+      cool: heatType("cool"),
+      warm: heatType("warm"),
+      hot: heatType("hot"),
+    };
+  }
+
+  /** Render per-source-line cost heat and badges on the source editor. */
+  public applySourceHeat(
+    editor: vscode.TextEditor | undefined,
+    items: readonly SourceHeatDecoration[],
+  ): void {
+    if (!editor) {
+      return;
+    }
+    const buckets: Record<HeatLevel, vscode.DecorationOptions[]> = {
+      cool: [],
+      warm: [],
+      hot: [],
+    };
+    for (const item of items) {
+      if (item.line < 0 || item.line >= editor.document.lineCount) {
+        continue;
+      }
+      const lineRange = editor.document.lineAt(item.line).range;
+      buckets[item.heat].push({
+        range: lineRange,
+        hoverMessage: new vscode.MarkdownString().appendText(item.hover),
+        renderOptions: { after: { contentText: item.badge } },
+      });
+    }
+    for (const level of Object.keys(buckets) as HeatLevel[]) {
+      editor.setDecorations(this.heatTypes[level], buckets[level]);
+    }
   }
 
   /** Render optimization remarks as after-line decorations on the source editor. */
@@ -235,6 +292,9 @@ export class ViceDecorationManager implements vscode.Disposable {
     for (const dt of Object.values(this.remarkTypes)) {
       editor.setDecorations(dt, []);
     }
+    for (const dt of Object.values(this.heatTypes)) {
+      editor.setDecorations(dt, []);
+    }
   }
 
   public dispose(): void {
@@ -246,6 +306,9 @@ export class ViceDecorationManager implements vscode.Disposable {
     this.diffChanged.dispose();
     this.regHighlight.dispose();
     for (const dt of Object.values(this.remarkTypes)) {
+      dt.dispose();
+    }
+    for (const dt of Object.values(this.heatTypes)) {
       dt.dispose();
     }
   }

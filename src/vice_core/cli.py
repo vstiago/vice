@@ -347,6 +347,73 @@ def _cmd_inspect(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_cost(args: argparse.Namespace) -> int:
+    from vice_core.parsers.llvm_mca import McaInstructionMetric, parse_llvm_mca_metrics
+    from vice_core.source_cost import (
+        compute_source_cost,
+        format_source_cost_markdown,
+        format_source_cost_text,
+    )
+
+    source_path: str | None = None
+    if args.file is None or args.file == "-":
+        source_text = sys.stdin.read()
+    else:
+        path = Path(args.file)
+        if not path.is_file():
+            print(f"vice cost: source file not found: {path}", file=sys.stderr)
+            return 2
+        source_text = path.read_text(encoding="utf-8")
+        source_path = str(path)
+
+    extra_args: list[str] = []
+    for raw_arg_group in args.args or []:
+        extra_args.extend(split_command_line(raw_arg_group))
+
+    req = CompileRequest(
+        source_text=source_text,
+        source_path=source_path,
+        filetype=args.lang,
+        compiler_id=args.compiler,
+        extra_args=tuple(extra_args),
+        syntax=cast(SyntaxFlavor, args.syntax),
+        demangle=not args.no_demangle,
+        timeout_ms=args.timeout_ms,
+    )
+    res = compile_source(req)
+    mca_metrics: tuple[McaInstructionMetric, ...] = ()
+    if args.mca and res.ok:
+        mca_req = CompileRequest(
+            source_text=source_text,
+            source_path=source_path,
+            filetype=args.lang,
+            compiler_id="llvm-mca",
+            extra_args=tuple(extra_args),
+            syntax=cast(SyntaxFlavor, args.syntax),
+            demangle=not args.no_demangle,
+            timeout_ms=args.timeout_ms,
+        )
+        mca_res = compile_source(mca_req)
+        if mca_res.ok:
+            mca_metrics = parse_llvm_mca_metrics("\n".join(ln.text for ln in mca_res.lines))
+        else:
+            print(
+                f"vice cost: llvm-mca unavailable ({mca_res.error_kind or 'error'}), "
+                "continuing without cycle counts",
+                file=sys.stderr,
+            )
+
+    report = compute_source_cost(res, mca_metrics=mca_metrics, file_id=args.file_id)
+    if args.format == "json":
+        indent = 2 if args.pretty else None
+        sys.stdout.write(json.dumps(report.to_dict(), ensure_ascii=False, indent=indent) + "\n")
+    elif args.format == "markdown":
+        sys.stdout.write(format_source_cost_markdown(report) + "\n")
+    else:
+        sys.stdout.write(format_source_cost_text(report) + "\n")
+    return 0 if report.ok else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="vice",
@@ -544,6 +611,33 @@ def build_parser() -> argparse.ArgumentParser:
     p_inspect.add_argument("--format", choices=("text", "json"), default="text")
     p_inspect.add_argument("--pretty", action="store_true")
     p_inspect.set_defaults(handler=_cmd_inspect)
+
+    p_cost = sub.add_parser(
+        "cost",
+        help="Aggregate instruction count, bytes, and optional llvm-mca cycles per source line",
+    )
+    p_cost.add_argument("file", nargs="?", help="Source file path (or '-' for stdin)")
+    p_cost.add_argument("-c", "--compiler", default="auto", help="Compiler ID (default: auto)")
+    p_cost.add_argument("--lang", default=None, help="Explicit source filetype override")
+    p_cost.add_argument(
+        "--args",
+        action="append",
+        help="Extra compiler flags (repeatable, e.g. --args '-O2 -march=native')",
+    )
+    p_cost.add_argument(
+        "--syntax", choices=("intel", "att", "auto"), default="intel", help="x86 syntax flavor"
+    )
+    p_cost.add_argument("--no-demangle", action="store_true", help="Disable symbol demangling")
+    p_cost.add_argument("--mca", action="store_true", help="Join llvm-mca per-instruction cycles")
+    p_cost.add_argument(
+        "--file-id", type=int, default=None, help="Filter output to a single file_id (0 = primary)"
+    )
+    p_cost.add_argument("--timeout-ms", type=int, default=15_000, help="Timeout in ms")
+    p_cost.add_argument(
+        "--format", choices=("text", "json", "markdown"), default="text", help="Output format"
+    )
+    p_cost.add_argument("--pretty", action="store_true", help="Pretty-print JSON output")
+    p_cost.set_defaults(handler=_cmd_cost)
 
     return parser
 

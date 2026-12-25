@@ -37,6 +37,27 @@ rl.on("line", (line) => {
     process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: req.id, result: req.params }) + "\n");
   } else if (req.method === "compile") {
     process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: req.id, result: fakeCompile(req) }) + "\n");
+  } else if (req.method === "source_cost") {
+    process.stdout.write(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: req.id,
+        result: {
+          ok: true,
+          total_instructions: 7,
+          total_bytes: 20,
+          total_mca_latency: 10,
+          has_bytes: true,
+          has_mca: true,
+          files: ["loops.c", "helper.h"],
+          lines: [
+            { file_id: 0, line: 3, instruction_count: 1, byte_count: 4, mca_latency: 1, heat: "cool", badge: "[1 insn · 4B · 1c]" },
+            { file_id: 0, line: 5, instruction_count: 6, byte_count: 16, mca_latency: 9, inlined_instruction_count: 2, heat: "hot", badge: "[6 insns · 16B · 9c · +2 inl]" },
+            { file_id: 1, line: 12, instruction_count: 2, byte_count: 4, mca_latency: 3, heat: "warm", badge: "[2 insns · 4B · 3c]" },
+          ],
+        },
+      }) + "\n",
+    );
   } else if (req.method === "shutdown") {
     process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { ok: true } }) + "\n");
     process.exit(0);

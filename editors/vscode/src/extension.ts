@@ -10,7 +10,9 @@ import {
   CompilationResult,
   DiffResult,
   RemarksMode,
+  SourceCostReport,
   computeRemarkDecorations,
+  computeSourceHeatDecorations,
   findRegisterOrSsaSpans,
   isRemarksMode,
   mapLanguageIdToFiletype,
@@ -42,9 +44,12 @@ let statusBar: vscode.StatusBarItem | null = null;
 
 const panesByAsmUri = new Map<string, PaneState>();
 const panesBySourceUri = new Map<string, PaneState[]>();
+const lastSourceCostByUri = new Map<string, SourceCostReport>();
+const sourceCostSeqByUri = new Map<string, number>();
 const debounceTimers = new Map<string, NodeJS.Timeout>();
 let paneSeq = 1;
 let remarksMode: RemarksMode = "off";
+let showSourceHeat = false;
 
 function configuredRemarksMode(key: "remarks" | "remarksDefault", fallback: RemarksMode): RemarksMode {
   const raw = vscode.workspace.getConfiguration("vice").get<string>(key, fallback);
@@ -67,6 +72,58 @@ function refreshRemarks(sourceUri: vscode.Uri): void {
       remarksMode,
     ),
   );
+}
+
+/** Fetch and render source-side cost heatmap decorations for a source document. */
+async function refreshSourceHeat(sourceUri: vscode.Uri, fetchFresh = true): Promise<void> {
+  if (!decorations) {
+    return;
+  }
+  const key = sourceUri.toString();
+  const seq = (sourceCostSeqByUri.get(key) ?? 0) + 1;
+  sourceCostSeqByUri.set(key, seq);
+  const findSrcEditor = () =>
+    vscode.window.visibleTextEditors.find((e) => e.document.uri.toString() === key);
+  if (!showSourceHeat) {
+    lastSourceCostByUri.delete(key);
+    decorations.applySourceHeat(findSrcEditor(), []);
+    return;
+  }
+  const panes = panesBySourceUri.get(key) ?? [];
+  const okPane = panes.find((p) => p.lastResult?.ok);
+  if (!okPane) {
+    lastSourceCostByUri.delete(key);
+    decorations.applySourceHeat(findSrcEditor(), []);
+    return;
+  }
+  let report = lastSourceCostByUri.get(key);
+  if (fetchFresh || !report) {
+    try {
+      const fresh = await getOrCreateRpc().request<SourceCostReport>("source_cost", {
+        pane_id: okPane.paneId,
+        file_id: 0,
+      });
+      if (
+        !showSourceHeat ||
+        !panesBySourceUri.has(key) ||
+        sourceCostSeqByUri.get(key) !== seq
+      ) {
+        return;
+      }
+      report = fresh;
+      lastSourceCostByUri.set(key, report);
+    } catch {
+      if (sourceCostSeqByUri.get(key) === seq) {
+        lastSourceCostByUri.delete(key);
+        decorations.applySourceHeat(findSrcEditor(), []);
+      }
+      return;
+    }
+  }
+  if (!showSourceHeat || !panesBySourceUri.has(key) || sourceCostSeqByUri.get(key) !== seq) {
+    return;
+  }
+  decorations.applySourceHeat(findSrcEditor(), computeSourceHeatDecorations(report));
 }
 
 function createRpcClient(): ViceRpcClient {
@@ -158,6 +215,7 @@ async function compilePane(pane: PaneState): Promise<void> {
       );
       decorations.applySyncHighlights(srcEditor, asmEditor, result);
       refreshRemarks(pane.sourceUri);
+      void refreshSourceHeat(pane.sourceUri, true);
       if (statusBar) {
         const compId = result.compiler?.id ?? pane.compilerId;
         const insns = result.lines.filter((l) => l.kind === "instruction").length;
@@ -177,6 +235,7 @@ async function compilePane(pane: PaneState): Promise<void> {
       if (statusBar) {
         statusBar.text = `$(error) vice: ${pane.compilerId} failed`;
       }
+      void refreshSourceHeat(pane.sourceUri, false);
     }
 
     await refreshCompareDiff(pane.sourceUri);
@@ -277,6 +336,7 @@ export function activate(context: vscode.ExtensionContext): void {
   statusBar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
 
   remarksMode = configuredRemarksMode("remarks", "off");
+  showSourceHeat = vscode.workspace.getConfiguration("vice").get<boolean>("showSourceHeat", false);
   const showMetrics = vscode.workspace.getConfiguration("vice").get<boolean>("showMetrics", false);
   codeLensProvider.setEnabled(showMetrics);
 
@@ -303,7 +363,9 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.workspace.onDidChangeTextDocument((e) => scheduleCompile(e.document.uri)),
     vscode.window.onDidChangeVisibleTextEditors(() => {
       for (const [key] of panesBySourceUri) {
-        refreshRemarks(vscode.Uri.parse(key));
+        const uri = vscode.Uri.parse(key);
+        refreshRemarks(uri);
+        void refreshSourceHeat(uri, false);
       }
     }),
     vscode.workspace.onDidChangeConfiguration((e) => {
@@ -321,6 +383,14 @@ export function activate(context: vscode.ExtensionContext): void {
           for (const pane of panes) {
             void compilePane(pane);
           }
+        }
+      }
+      if (e.affectsConfiguration("vice.showSourceHeat")) {
+        showSourceHeat = vscode.workspace
+          .getConfiguration("vice")
+          .get<boolean>("showSourceHeat", false);
+        for (const [key] of panesBySourceUri) {
+          void refreshSourceHeat(vscode.Uri.parse(key), true);
         }
       }
     }),
@@ -456,12 +526,23 @@ export function activate(context: vscode.ExtensionContext): void {
         }
       }
     }),
+    vscode.commands.registerCommand("vice.toggleSourceHeat", async () => {
+      showSourceHeat = !showSourceHeat;
+      void vscode.window.showInformationMessage(
+        `vice: Source cost heatmap ${showSourceHeat ? "enabled" : "disabled"}.`,
+      );
+      for (const [key] of panesBySourceUri) {
+        await refreshSourceHeat(vscode.Uri.parse(key), true);
+      }
+    }),
     vscode.commands.registerCommand("vice.close", () => {
       for (const editor of vscode.window.visibleTextEditors) {
         decorations?.clearEditor(editor);
       }
       panesByAsmUri.clear();
       panesBySourceUri.clear();
+      lastSourceCostByUri.clear();
+      sourceCostSeqByUri.clear();
       diagCollection?.clear();
       statusBar?.hide();
     }),

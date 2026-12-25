@@ -125,6 +125,45 @@ def main() -> int:
             _write(_result(req_id, _fake_compile(req_id, last_compile)))
         elif method == "last_compile":
             _write(_result(req_id, last_compile))
+        elif method == "source_cost":
+            _write(
+                _result(
+                    req_id,
+                    {
+                        "ok": True,
+                        "total_instructions": 7,
+                        "total_bytes": 0,
+                        "total_mca_latency": 0,
+                        "has_bytes": False,
+                        "has_mca": False,
+                        "files": ["loops.c"],
+                        "lines": [
+                            {
+                                "file_id": 0,
+                                "line": 3,
+                                "instruction_count": 1,
+                                "byte_count": 0,
+                                "mca_latency": 0,
+                                "mca_rthroughput": 0.0,
+                                "inlined_instruction_count": 0,
+                                "heat": "cool",
+                                "badge": "[1 insn]",
+                            },
+                            {
+                                "file_id": 0,
+                                "line": 5,
+                                "instruction_count": 6,
+                                "byte_count": 0,
+                                "mca_latency": 0,
+                                "mca_rthroughput": 0.0,
+                                "inlined_instruction_count": 0,
+                                "heat": "hot",
+                                "badge": "[6 insns]",
+                            },
+                        ],
+                    },
+                )
+            )
         elif method == "shutdown":
             _write(_result(req_id, {"ok": True}))
             return 0

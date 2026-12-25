@@ -28,7 +28,7 @@ from vice_core.diff import semantic_diff
 from vice_core.opcodes import explain_opcode
 from vice_core.opt_pipeline import run_opt_pipeline
 from vice_core.registry import CompilerRegistry, compile_source
-from vice_core.schema import SCHEMA_VERSION, CompileRequest
+from vice_core.schema import SCHEMA_VERSION, AsmLine, CompilationResult, CompileRequest
 
 JSONRPC_VERSION = "2.0"
 MAX_RPC_LINE_BYTES = 16 * 1024 * 1024
@@ -113,6 +113,7 @@ class RpcServer:
         self._active_by_pane: dict[str, _ActiveJob] = {}
         self._active_by_id: dict[int | str, _ActiveJob] = {}
         self._pane_lines: OrderedDict[str, list[str]] = OrderedDict()
+        self._pane_results: OrderedDict[str, CompilationResult] = OrderedDict()
         self._threads: set[threading.Thread] = set()
         self._finishing_threads: set[threading.Thread] = set()
         self._shutdown = threading.Event()
@@ -125,6 +126,24 @@ class RpcServer:
             self._pane_lines.move_to_end(pane_id)
             while len(self._pane_lines) > self._MAX_CACHED_PANES:
                 self._pane_lines.popitem(last=False)
+
+    def _cache_pane_result(self, pane_id: str, result: CompilationResult) -> None:
+        with self._jobs_lock:
+            self._pane_lines[pane_id] = [ln.text for ln in result.lines]
+            self._pane_lines.move_to_end(pane_id)
+            while len(self._pane_lines) > self._MAX_CACHED_PANES:
+                self._pane_lines.popitem(last=False)
+            self._pane_results[pane_id] = result
+            self._pane_results.move_to_end(pane_id)
+            while len(self._pane_results) > self._MAX_CACHED_PANES:
+                self._pane_results.popitem(last=False)
+
+    def _get_cached_pane_result(self, pane_id: str) -> CompilationResult | None:
+        with self._jobs_lock:
+            cached = self._pane_results.get(pane_id)
+            if cached is not None:
+                self._pane_results.move_to_end(pane_id)
+            return cached
 
     def _resolve_diff_side(
         self,
@@ -255,7 +274,7 @@ class RpcServer:
                 on_process_start=job.attach_process,
             )
             if result.ok and not job.cancel_event.is_set():
-                self._cache_pane_lines(pane_id, [ln.text for ln in result.lines])
+                self._cache_pane_result(pane_id, result)
             return result.to_dict()
 
         self._spawn_job(out, req_id, pane_id, _run, "Compilation cancelled")
@@ -573,6 +592,75 @@ class RpcServer:
         )
         return True
 
+    def _handle_source_cost(
+        self, out: BinaryIO, req_id: int | str | None, params: Mapping[str, Any]
+    ) -> bool:
+        from vice_core.parsers.llvm_mca import McaInstructionMetric, parse_llvm_mca_metrics
+        from vice_core.source_cost import aggregate_asm_lines, compute_source_cost
+
+        file_id_raw = params.get("file_id")
+        file_id: int | None = None
+        if file_id_raw is not None:
+            if isinstance(file_id_raw, bool) or not isinstance(file_id_raw, int) or file_id_raw < 0:
+                self._send_error(
+                    out,
+                    req_id,
+                    ERR_INVALID_PARAMS,
+                    "source_cost 'file_id' must be a non-negative integer",
+                )
+                return True
+            file_id = file_id_raw
+
+        mca_metrics: tuple[McaInstructionMetric, ...] = ()
+        mca_raw = params.get("mca_raw_text")
+        if isinstance(mca_raw, str):
+            mca_metrics = parse_llvm_mca_metrics(mca_raw)
+        elif params.get("mca_pane_id") is not None:
+            mca_lines = self._resolve_diff_side(
+                params, pane_key="mca_pane_id", lines_key="mca_lines"
+            )
+            if mca_lines is not None:
+                mca_metrics = parse_llvm_mca_metrics("\n".join(mca_lines))
+
+        pane_id = params.get("pane_id")
+        cached = (
+            self._get_cached_pane_result(pane_id) if isinstance(pane_id, str) and pane_id else None
+        )
+        if cached is not None:
+            report = compute_source_cost(cached, mca_metrics=mca_metrics, file_id=file_id)
+            self._send_result(out, req_id, report.to_dict())
+            return True
+
+        raw_lines = params.get("lines")
+        if not isinstance(raw_lines, list):
+            self._send_error(
+                out,
+                req_id,
+                ERR_INVALID_PARAMS,
+                "source_cost requires a cached 'pane_id' or 'lines' (list of AsmLine objects)",
+            )
+            return True
+        try:
+            parsed_lines = tuple(AsmLine.from_dict(item) for item in raw_lines)
+        except ValueError as exc:
+            self._send_error(out, req_id, ERR_INVALID_PARAMS, str(exc))
+            return True
+        raw_files = params.get("files", [])
+        if not isinstance(raw_files, list) or not all(isinstance(f, str) for f in raw_files):
+            self._send_error(
+                out,
+                req_id,
+                ERR_INVALID_PARAMS,
+                "source_cost 'files' must be a list of strings",
+            )
+            return True
+        files = tuple(raw_files)
+        report = aggregate_asm_lines(
+            parsed_lines, files=files, mca_metrics=mca_metrics, file_id=file_id
+        )
+        self._send_result(out, req_id, report.to_dict())
+        return True
+
     def _handle_git_snapshot(
         self, out: BinaryIO, req_id: int | str | None, params: Mapping[str, Any]
     ) -> bool:
@@ -708,6 +796,7 @@ class RpcServer:
             "explain_opcode": self._handle_explain_opcode,
             "cfg_layout": self._handle_cfg_layout,
             "mca_heatmap": self._handle_mca_heatmap,
+            "source_cost": self._handle_source_cost,
             "git_snapshot": self._handle_git_snapshot,
             "inspect_binary": self._handle_inspect_binary,
             "shutdown": self._handle_shutdown,

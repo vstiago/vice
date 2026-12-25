@@ -12,6 +12,7 @@ local OPTION_MAP = {
   diff_cues = "vice_diff_cues",
   folding = "vice_folding",
   show_metrics = "vice_show_metrics",
+  show_source_heat = "vice_show_source_heat",
   reg_highlight = "vice_reg_highlight",
   sync_cursor = "vice_sync_cursor",
   python_cmd = "vice_python_cmd",
@@ -32,6 +33,7 @@ local BOOL_KEYS = {
   diff_cues = true,
   folding = true,
   show_metrics = true,
+  show_source_heat = true,
   reg_highlight = true,
   sync_cursor = true,
   prefer_bundled_core = true,
@@ -80,6 +82,7 @@ function M.setup(opts)
       toggle_metrics = "<Plug>(ViceToggleMetrics)",
       toggle_jumps = "<Plug>(ViceToggleJumps)",
       mca_heatmap = "<Plug>(ViceMcaHeatmap)",
+      source_heat = "<Plug>(ViceSourceHeat)",
       toggle_inlined = "<Plug>(ViceShowInlined)",
       toggle_reg_highlight = "<Plug>(ViceToggleRegHighlight)",
       remarks = "<Plug>(ViceRemarks)",
@@ -148,6 +151,10 @@ end
 
 function M.mca_heatmap()
   return vim.fn["vice#view#toggle_heatmap"]()
+end
+
+function M.source_heat()
+  return vim.fn["vice#view#toggle_source_heat"]()
 end
 
 function M.toggle_inlined()

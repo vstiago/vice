@@ -12,6 +12,7 @@ let s:nvim_jumps_ns = has('nvim') ? nvim_create_namespace('vice_jumps') : 0
 let s:nvim_heatmap_ns = has('nvim') ? nvim_create_namespace('vice_heatmap') : 0
 let s:nvim_inlined_ns = has('nvim') ? nvim_create_namespace('vice_inlined') : 0
 let s:nvim_remarks_ns = has('nvim') ? nvim_create_namespace('vice_remarks') : 0
+let s:nvim_source_heat_ns = has('nvim') ? nvim_create_namespace('vice_source_heat') : 0
 let s:vim_reg_matches = {}
 let s:signs_defined = 0
 let s:metric_prop_defined = 0
@@ -19,6 +20,7 @@ let s:jump_prop_defined = 0
 let s:heat_prop_defined = 0
 let s:inlined_prop_defined = 0
 let s:remark_props_defined = 0
+let s:source_heat_prop_defined = 0
 let s:remark_hl = {'missed': 'ViceRemarkMissed', 'passed': 'ViceRemarkPassed', 'analysis': 'ViceRemarkAnalysis'}
 let s:remark_sign_text = {'missed': 'R!', 'passed': 'R+', 'analysis': 'R?'}
 
@@ -728,6 +730,91 @@ function! vice#compat#set_heatmap(bufnr, metrics) abort
     endif
   endif
   return l:applied
+endfunction
+
+function! vice#compat#clear_source_heat(bufnr) abort
+  if !bufexists(a:bufnr)
+    return
+  endif
+  if has('nvim')
+    call nvim_buf_clear_namespace(a:bufnr, s:nvim_source_heat_ns, 0, -1)
+  else
+    call sign_unplace('vice_source_heat', {'buffer': a:bufnr})
+    if has('textprop') && exists('*prop_remove') && s:source_heat_prop_defined
+      silent! call prop_remove({'type': 'ViceSourceHeatProp', 'bufnr': a:bufnr, 'all': 1})
+    endif
+  endif
+endfunction
+
+" items: list of source_cost line dicts ({'line', 'heat', 'badge', ...}).
+" Returns 'virtual', 'signs', or 'none'.
+function! vice#compat#set_source_heat(bufnr, items) abort
+  if !bufexists(a:bufnr)
+    return 'none'
+  endif
+  call vice#compat#clear_source_heat(a:bufnr)
+  if empty(a:items)
+    return 'none'
+  endif
+
+  if has('nvim')
+    let l:max_ln = nvim_buf_line_count(a:bufnr)
+    for l:item in a:items
+      let l:ln = get(l:item, 'line', 0)
+      if l:ln < 1 || l:ln > l:max_ln
+        continue
+      endif
+      let l:heat = get(l:item, 'heat', 'cool')
+      let l:hl = l:heat ==# 'hot' ? 'ViceHeatHot' : (l:heat ==# 'warm' ? 'ViceHeatWarm' : 'ViceHeatCool')
+      let l:badge = '  ' . get(l:item, 'badge', '')
+      call nvim_buf_set_extmark(a:bufnr, s:nvim_source_heat_ns, l:ln - 1, 0, {
+            \ 'line_hl_group': l:hl,
+            \ 'virt_text': [[l:badge, 'ViceMetric']],
+            \ 'virt_text_pos': 'eol',
+            \ 'priority': 18,
+            \ })
+    endfor
+    return 'virtual'
+  endif
+
+  call vice#compat#ensure_signs_defined()
+  let l:max_ln = len(getbufline(a:bufnr, 1, '$'))
+  let l:signs = []
+  let l:has_virt = has('patch-9.0.0121') && has('textprop') && exists('*prop_add') && exists('*prop_type_add')
+  if l:has_virt && !s:source_heat_prop_defined
+    if empty(prop_type_get('ViceSourceHeatProp'))
+      silent! call prop_type_add('ViceSourceHeatProp', {'highlight': 'ViceMetric'})
+    endif
+    let s:source_heat_prop_defined = 1
+  endif
+  for l:item in a:items
+    let l:ln = get(l:item, 'line', 0)
+    if l:ln < 1 || l:ln > l:max_ln
+      continue
+    endif
+    let l:heat = get(l:item, 'heat', 'cool')
+    let l:sname = l:heat ==# 'hot' ? 'ViceHeatHotSign' : (l:heat ==# 'warm' ? 'ViceHeatWarmSign' : 'ViceHeatCoolSign')
+    call add(l:signs, {
+          \ 'id': 0,
+          \ 'group': 'vice_source_heat',
+          \ 'name': l:sname,
+          \ 'buffer': a:bufnr,
+          \ 'lnum': l:ln,
+          \ 'priority': 18,
+          \ })
+    if l:has_virt && s:source_heat_prop_defined
+      call prop_add(l:ln, 0, {
+            \ 'bufnr': a:bufnr,
+            \ 'type': 'ViceSourceHeatProp',
+            \ 'text': '  ' . get(l:item, 'badge', ''),
+            \ 'text_align': 'after',
+            \ })
+    endif
+  endfor
+  if !empty(l:signs)
+    call sign_placelist(l:signs)
+  endif
+  return l:has_virt ? 'virtual' : 'signs'
 endfunction
 
 function! vice#compat#clear_inlined(bufnr) abort
