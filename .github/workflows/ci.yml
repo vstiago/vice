@@ -275,3 +275,29 @@ jobs:
 
       - name: Run unit tests
         run: npm test
+
+  latency-budget:
+    name: Latency budget (vice serve)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Run offline latency benchmark against baseline
+        run: >-
+          python scripts/bench_serve.py
+          --iterations 15
+          --cold-iterations 3
+          --metric p50
+          --tolerance 200
+          --min-floor-ms 50
+          --check benchmarks/serve_baseline.json
+

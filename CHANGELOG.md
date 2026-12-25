@@ -19,6 +19,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   - **Versioned Discovery & User Presets**: Discovers `gcc-N`/`g++-N`, `clang-N`, `/usr/lib/llvm-N/bin`, Homebrew `llvm@N`, and MSVC via `vswhere` (TTL-cached); loads `[[matrix]]` presets strictly from user-owned `compilers.toml` (rejected in repository `.vice.toml` with `SecurityBoundaryError`) (#268).
   - **Parallel RPC & CLI**: `compile_matrix` JSON-RPC method (with multi-process `ProcessTree` cancellation) and `vice matrix` CLI emitting `codegen_diff` tables in `text`/`json`/`markdown` (#269).
   - **Vim/Neovim `:ViceMatrix`**: Read-only `vice://matrix/<bufnr>` summary pane with best/worst row highlights (`ViceDiffAdd`/`ViceDiffDelete`), `<CR>` jump-to-mirror, `<Plug>(ViceMatrix)`, and Lua `require('vice').matrix()` (#270).
+- **Engine Latency Budget (`scripts/bench_serve.py`)** (#271):
+  - **Offline Benchmark Harness**: Stdlib-only harness driving `vice serve` over binary NDJSON stdio (`cold_start`, `health`, `compile_python`, `diff`, `cfg_layout`, `mca_heatmap`, `source_cost`, `parse_only`) with `text`/`json`/`markdown` reports (#272).
+  - **Baseline & CI Gate**: Committed `benchmarks/serve_baseline.json`, `--check`/`--metric`/`--tolerance`/`--min-floor-ms` regression gate (exit `1` on regression, `2` on invalid baseline), CI `latency-budget` job, and README latency table (#273).
 
 ### Changed
 - **BREAKING (MCP `analyze_performance`)**: `remarks` now returns Schema v1.x `OptRemark` objects instead of scraped `note` strings, `diagnostics` contains all diagnostics, and `remarks_pattern` uses `|`-separated literals or `fnmatch` globs (no user regex).
