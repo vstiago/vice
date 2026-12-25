@@ -1863,7 +1863,9 @@ qa!
     assert res["fold_ns"] == ">2", res
     assert res["fold_sym"] == "2", res
     assert res["distinct_bufs"] == 1, res
-    assert res["bin_a"].endswith("dir_a/app.elf") and res["bin_b"].endswith("dir_b/app.elf"), res
+    assert res["bin_a"].replace("\\", "/").endswith("dir_a/app.elf") and res["bin_b"].replace(
+        "\\", "/"
+    ).endswith("dir_b/app.elf"), res
     assert "vice size error: fake size failure" in res["err_line"], res
     assert res["err_row_map_empty"] == 1, res
     assert any("== Sections" in line for line in res["lines"]), res
