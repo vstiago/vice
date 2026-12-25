@@ -21,8 +21,8 @@ from typing import Any, Literal
 from vice_core.parsers.debug_lines import DebugLineTable, normalize_debug_path
 from vice_core.parsers.llvm_mca import HeatLevel
 from vice_core.parsers.profile import ParsedProfile, ProfileFormat, parse_profile_text
-from vice_core.process_utils import creation_flags, find_llvm_tool
-from vice_core.proctree import ProcessTree
+from vice_core.process_utils import find_llvm_tool
+from vice_core.proctree import ProcessTree, popen_creation_flags, popen_new_session
 from vice_core.schema import AsmLine
 from vice_core.source_cost import _bucket_heat
 
@@ -393,7 +393,8 @@ def _run_perf_script_capped(
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         shell=False,
-        creationflags=creation_flags(),
+        creationflags=popen_creation_flags(),
+        start_new_session=popen_new_session(),
     )
     tree = ProcessTree(proc)
     out_chunks: list[bytes] = []
