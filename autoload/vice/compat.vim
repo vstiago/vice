@@ -869,30 +869,20 @@ function! vice#compat#set_remarks(bufnr, by_line) abort
   endif
 
   let l:max_ln = len(getbufline(a:bufnr, 1, '$'))
-  if l:virtual && s:ensure_remark_props()
-    let l:ok = 1
+  if l:virtual && has('patch-9.0.0121') && s:ensure_remark_props()
     for l:g in values(a:by_line)
       let l:ln = get(l:g, 'line', 0)
       if l:ln < 1 || l:ln > l:max_ln
         continue
       endif
-      try
-        call prop_add(l:ln, 0, {
-              \ 'bufnr': a:bufnr,
-              \ 'type': vice#compat#remark_highlight(l:g.kind) . 'Prop',
-              \ 'text': '  ' . l:g.label,
-              \ 'text_align': 'after',
-              \ })
-      catch
-        " Vim 8.2 without virtual-text props: fall back to signs + echo.
-        let l:ok = 0
-        break
-      endtry
+      call prop_add(l:ln, 0, {
+            \ 'bufnr': a:bufnr,
+            \ 'type': vice#compat#remark_highlight(l:g.kind) . 'Prop',
+            \ 'text': '  ' . l:g.label,
+            \ 'text_align': 'after',
+            \ })
     endfor
-    if l:ok
-      return 'virtual'
-    endif
-    call vice#compat#clear_remarks(a:bufnr)
+    return 'virtual'
   endif
 
   call vice#compat#ensure_signs_defined()

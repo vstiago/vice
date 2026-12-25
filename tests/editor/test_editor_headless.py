@@ -1290,11 +1290,13 @@ let s:sess = vice#core#get_session(s:src)
 let s:pane = s:sess.mirrors[s:pid]
 call s:wait('type(s:pane.last_result) == v:t_dict', 5000)
 let s:r.initial_items = len(get(s:sess, 'remarks_items', []))
-call win_gotoid(bufwinid(s:src))
 
-" 1. :ViceRemarks (no arg) toggles on to g:vice_remarks_default ('missed').
+" 1. :ViceRemarks (no arg) from the dst mirror pane toggles on to
+"    g:vice_remarks_default ('missed') and still maps ]r/[r in src.
+call win_gotoid(bufwinid(s:pane.dst_bufnr))
 ViceRemarks
 call s:wait('len(get(s:sess, "remarks_items", [])) > 0', 5000)
+call win_gotoid(bufwinid(s:src))
 let s:r.mode = s:pane.remarks
 let s:r.extra_args = s:pane.extra_args
 let s:r.status = getbufvar(s:pane.dst_bufnr, 'vice_status')
@@ -1364,6 +1366,9 @@ let s:r.off_items = len(s:sess.remarks_items)
 let s:r.off_virt = s:virt()
 let s:qf = getqflist({'title': 1, 'items': 1})
 let s:r.off_qf = [s:qf.title, len(s:qf.items)]
+ViceClose
+let s:r.closed_map_next = maparg(']r', 'n')
+let s:r.closed_maps_flag = getbufvar(s:src, 'vice_remark_maps', 0)
 
 call writefile([json_encode(s:r)], $VICE_TEST_OUT)
 qa!
@@ -1442,4 +1447,6 @@ qa!
 
     assert res["off_items"] == 0, res
     assert res["off_virt"] == {}, res
+    assert res["closed_map_next"] == "", res
+    assert res["closed_maps_flag"] == 0, res
     assert res["off_qf"] == ["vice remarks", 0], res

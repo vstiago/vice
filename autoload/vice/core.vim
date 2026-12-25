@@ -714,6 +714,7 @@ function! vice#core#setup_buffer_autocmds(src_bufnr, dst_bufnr) abort
     autocmd!
     execute 'autocmd TextChanged,TextChangedI <buffer=' . a:src_bufnr . '> call vice#core#schedule_update(' . a:src_bufnr . ')'
     execute 'autocmd CursorMoved <buffer=' . a:src_bufnr . '> call vice#view#on_cursor_moved(' . a:src_bufnr . ')'
+    execute 'autocmd BufEnter <buffer=' . a:src_bufnr . '> call vice#view#maybe_install_remark_mappings(' . a:src_bufnr . ')'
     execute 'autocmd BufWipeout,BufDelete <buffer=' . a:src_bufnr . '> call vice#core#on_src_closed(' . a:src_bufnr . ')'
   augroup END
 
@@ -775,6 +776,7 @@ function! s:cleanup_session_only(src_bufnr) abort
     call vice#compat#clear_diagnostics(a:src_bufnr)
     call vice#compat#clear_remarks(a:src_bufnr)
     call vice#view#clear_remarks_list(a:src_bufnr)
+    call vice#view#remove_remark_mappings(a:src_bufnr)
   endif
 endfunction
 

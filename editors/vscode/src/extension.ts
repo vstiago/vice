@@ -301,6 +301,29 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.languages.registerHoverProvider({ scheme: VICE_SCHEME }, hoverProvider),
     vscode.languages.registerCodeLensProvider({ scheme: "file" }, codeLensProvider),
     vscode.workspace.onDidChangeTextDocument((e) => scheduleCompile(e.document.uri)),
+    vscode.window.onDidChangeVisibleTextEditors(() => {
+      for (const [key] of panesBySourceUri) {
+        refreshRemarks(vscode.Uri.parse(key));
+      }
+    }),
+    vscode.workspace.onDidChangeConfiguration((e) => {
+      if (e.affectsConfiguration("vice.remarks")) {
+        remarksMode = configuredRemarksMode("remarks", "off");
+        for (const [key, panes] of panesBySourceUri) {
+          if (remarksMode === "off") {
+            for (const pane of panes) {
+              if (pane.lastResult) {
+                pane.lastResult = { ...pane.lastResult, remarks: [] };
+              }
+            }
+            refreshRemarks(vscode.Uri.parse(key));
+          }
+          for (const pane of panes) {
+            void compilePane(pane);
+          }
+        }
+      }
+    }),
     vscode.window.onDidChangeTextEditorSelection((e) => {
       if (!decorations) {
         return;

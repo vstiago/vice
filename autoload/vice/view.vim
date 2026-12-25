@@ -708,18 +708,86 @@ function! vice#view#render_remarks(sess) abort
   return l:items
 endfunction
 
-" Buffer-local ]r / [r in the source buffer (never overriding user mappings).
-function! vice#view#install_remark_mappings(src_bufnr) abort
-  if !get(g:, 'vice_remark_mappings', 1) || bufnr('%') != a:src_bufnr || get(b:, 'vice_remark_maps', 0)
+" Install buffer-local ]r / [r in src_bufnr when any mirror has remarks active.
+function! vice#view#maybe_install_remark_mappings(src_bufnr) abort
+  let l:sess = vice#core#get_session(a:src_bufnr)
+  if empty(l:sess)
     return
   endif
+  for l:pane in values(l:sess.mirrors)
+    if get(l:pane, 'remarks', 'off') !=# 'off'
+      call vice#view#install_remark_mappings(a:src_bufnr)
+      return
+    endif
+  endfor
+endfunction
+
+" Buffer-local ]r / [r in the source buffer (never overriding user mappings).
+" Works even when triggered from a vice:// mirror pane via win_execute().
+function! vice#view#install_remark_mappings(src_bufnr) abort
+  if !get(g:, 'vice_remark_mappings', 1) || !bufexists(a:src_bufnr)
+    return
+  endif
+  if bufnr('%') != a:src_bufnr
+    let l:win = bufwinid(a:src_bufnr)
+    if l:win != -1 && exists('*win_execute')
+      call win_execute(l:win, 'call vice#view#install_remark_mappings(' . a:src_bufnr . ')')
+    elseif has('nvim') && !getbufvar(a:src_bufnr, 'vice_remark_maps', 0)
+      let l:existing = map(nvim_buf_get_keymap(a:src_bufnr, 'n'), {_, m -> m.lhs})
+      let l:installed = []
+      if index(l:existing, ']r') < 0
+        call nvim_buf_set_keymap(a:src_bufnr, 'n', ']r', '<Plug>(ViceRemarkNext)', {'silent': v:true})
+        call add(l:installed, ']r')
+      endif
+      if index(l:existing, '[r') < 0
+        call nvim_buf_set_keymap(a:src_bufnr, 'n', '[r', '<Plug>(ViceRemarkPrev)', {'silent': v:true})
+        call add(l:installed, '[r')
+      endif
+      call setbufvar(a:src_bufnr, 'vice_remark_installed_maps', l:installed)
+      call setbufvar(a:src_bufnr, 'vice_remark_maps', 1)
+    endif
+    return
+  endif
+  if get(b:, 'vice_remark_maps', 0)
+    return
+  endif
+  let l:installed = []
   if empty(maparg(']r', 'n'))
     nmap <buffer> <silent> ]r <Plug>(ViceRemarkNext)
+    call add(l:installed, ']r')
   endif
   if empty(maparg('[r', 'n'))
     nmap <buffer> <silent> [r <Plug>(ViceRemarkPrev)
+    call add(l:installed, '[r')
   endif
+  let b:vice_remark_installed_maps = l:installed
   let b:vice_remark_maps = 1
+endfunction
+
+" Remove only the ]r / [r buffer-local mappings that vice installed.
+function! vice#view#remove_remark_mappings(src_bufnr) abort
+  if !bufexists(a:src_bufnr) || !getbufvar(a:src_bufnr, 'vice_remark_maps', 0)
+    return
+  endif
+  let l:installed = getbufvar(a:src_bufnr, 'vice_remark_installed_maps', [])
+  if bufnr('%') == a:src_bufnr
+    for l:lhs in l:installed
+      silent! execute 'nunmap <buffer> ' . l:lhs
+    endfor
+  elseif has('nvim')
+    for l:lhs in l:installed
+      silent! call nvim_buf_del_keymap(a:src_bufnr, 'n', l:lhs)
+    endfor
+  else
+    let l:win = bufwinid(a:src_bufnr)
+    if l:win != -1 && exists('*win_execute')
+      for l:lhs in l:installed
+        silent! call win_execute(l:win, 'nunmap <buffer> ' . l:lhs)
+      endfor
+    endif
+  endif
+  call setbufvar(a:src_bufnr, 'vice_remark_installed_maps', [])
+  call setbufvar(a:src_bufnr, 'vice_remark_maps', 0)
 endfunction
 
 function! s:echo_remark(text) abort
