@@ -74,11 +74,12 @@ class _GhcBaseAdapter:
         opt = () if any(a.startswith("-O") for a in combined) else ("-O2",)
         src = req.source_path or "Main.hs"
         argv = (exe, "-fforce-recomp", *self._dump_flags, *opt, *combined, "-c", src)
+        ext = ".lhs" if (req.source_path or "").lower().endswith(".lhs") else ".hs"
         return CommandSpec(
             argv=argv,
             input_mode="file",
             output_mode="stdout",
-            temp_suffix=".hs",
+            temp_suffix=ext,
             cwd=cwd_override or req.cwd,
             target=self._target,
         )
@@ -103,12 +104,13 @@ class _GhcBaseAdapter:
     ) -> RunResult:
         exe = self._exe_override or shutil.which("ghc") or "ghc"
         extra = self._extract_extra(spec, req.extra_args)
-        raw_name = Path(req.source_path).name if req.source_path else "Main.hs"
+        ext = ".lhs" if (req.source_path or "").lower().endswith(".lhs") else ".hs"
+        raw_name = Path(req.source_path).name if req.source_path else f"Main{ext}"
         stem = Path(raw_name).stem or "Main"
         if not stem.replace("_", "").isalnum():
             stem = "Main"
         with tempfile.TemporaryDirectory(prefix="vice-ghc-") as tmpdir:
-            src_file = Path(tmpdir) / f"{stem}.hs"
+            src_file = Path(tmpdir) / f"{stem}{ext}"
             src_file.write_text(req.source_text, encoding="utf-8")
             run_spec = CommandSpec(
                 argv=(

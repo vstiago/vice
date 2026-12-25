@@ -11,8 +11,15 @@ from vice_core.parsers._common import ParsedAssembly
 from vice_core.parsers.gas import parse_gas_assembly
 from vice_core.schema import AsmLine, LineKind, LineMappings
 
-_BANNER_RE = re.compile(r"^=+\s*(?P<title>.+?)\s*=+$")
 _BINDING_SIG_RE = re.compile(r"^(?P<name>[A-Za-z_][A-Za-z0-9_'.$]*)\s*(?:::|=)")
+
+
+def _parse_banner(stripped: str) -> str | None:
+    """Parse ``==== Title ====`` banners in linear O(n) time without backtracking."""
+    if not (stripped.startswith("=") and stripped.endswith("=")):
+        return None
+    inner = stripped.strip("=").strip()
+    return inner or None
 
 
 def parse_ghc_core(raw_text: str, *, primary_file: str = "<stdin>") -> ParsedAssembly:
@@ -23,12 +30,12 @@ def parse_ghc_core(raw_text: str, *, primary_file: str = "<stdin>") -> ParsedAss
         stripped = raw.strip()
         if not stripped:
             continue
-        m_ban = _BANNER_RE.match(stripped)
-        if m_ban is not None:
+        title = _parse_banner(stripped)
+        if title is not None:
             lines.append(
                 AsmLine(
                     asm_line=len(lines) + 1,
-                    text=f"-- {m_ban.group('title')}",
+                    text=f"-- {title}",
                     kind="comment",
                     source_file_id=None,
                     source_line=None,
@@ -67,11 +74,11 @@ def strip_ghc_asm_banner(raw_text: str) -> str:
     in_asm = False
     saw_banner = False
     for raw in raw_text.replace("\r\n", "\n").splitlines():
-        m = _BANNER_RE.match(raw.strip())
-        if m is not None:
+        title = _parse_banner(raw.strip())
+        if title is not None:
             saw_banner = True
-            title = m.group("title").lower()
-            in_asm = "native code" in title or "linear register allocator" in title
+            low = title.lower()
+            in_asm = "native code" in low or "linear register allocator" in low
             continue
         if not saw_banner or in_asm:
             kept.append(raw)

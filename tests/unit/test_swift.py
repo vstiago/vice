@@ -42,6 +42,23 @@ def test_parse_swift_fixture_and_demangle_mock(monkeypatch: pytest.MonkeyPatch) 
     assert len(insns) == 2 and insns[0].source_line == 2
     # No-op helper check
     assert _apply_swift_demangle(parsed, {}) is parsed
+    # demangle=False keeps mangled symbol
+    req_raw = CompileRequest(
+        source_text="func add(_ a: Int, _ b: Int) -> Int {\n  return a + b\n}\n",
+        source_path="math.swift",
+        compiler_id="swift",
+        demangle=False,
+    )
+    parsed_raw = adapter.parse_assembly(FX.read_text(encoding="utf-8"), req_raw)
+    assert "$s4math3addyS2i_SitF:" in [ln.text for ln in parsed_raw.lines if ln.kind == "label"]
+
+    # Non-zero swift-demangle falls back gracefully to mangled name
+    def _fail_run(*args: object, **kwargs: object) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(args=args[0], returncode=1, stdout="", stderr="err")
+
+    monkeypatch.setattr(swift_mod.subprocess, "run", _fail_run)
+    parsed_fb = adapter.parse_assembly(FX.read_text(encoding="utf-8"), req)
+    assert "$s4math3addyS2i_SitF:" in [ln.text for ln in parsed_fb.lines if ln.kind == "label"]
 
 
 def test_swift_build_command_policy_and_registry() -> None:

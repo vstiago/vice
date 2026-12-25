@@ -58,19 +58,19 @@ def test_nim_execute_forwards_project_args_and_reads_cache(
         captured.append(spec)
         cache_arg = next(a for a in spec.argv if a.startswith("--nimcache:"))
         cache_dir = Path(cache_arg.split(":", 1)[1])
-        (cache_dir / "@mmath.nim.c.o").write_text(
-            FX_NIM.read_text(encoding="utf-8"), encoding="utf-8"
-        )
+        (cache_dir / "@mstdlib_assertions.nim.c.o").write_text("STDLIB_WRONG\n", encoding="utf-8")
+        (cache_dir / "@ma.nim.c.o").write_text(FX_NIM.read_text(encoding="utf-8"), encoding="utf-8")
         return RunResult(exit_code=0, stdout="", stderr="", raw_bytes=0)
 
     monkeypatch.setattr(no_mod, "run_command_spec", _fake_run)
     nim = NimAdapter(executable_override="/usr/bin/nim")
     req = CompileRequest(
-        source_text="proc f() = discard\n", source_path="math.nim", extra_args=("--mm:orc",)
+        source_text="proc f() = discard\n", source_path="a.nim", extra_args=("--mm:orc",)
     )
     spec = nim.build_command(req, project_args=("-d:danger",))
     res = nim.execute(req, spec)
     assert res.exit_code == 0 and "add__math_u1" in res.stdout
+    assert "STDLIB_WRONG" not in res.stdout
     assert "-d:danger" in captured[0].argv and "--mm:orc" in captured[0].argv
 
 

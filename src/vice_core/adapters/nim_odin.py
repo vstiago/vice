@@ -143,11 +143,13 @@ class NimAdapter:
                 cancel_event=cancel_event,
             )
             if res.exit_code == 0:
-                candidates = sorted(
-                    p for p in cache_dir.iterdir() if stem in p.name and p.suffix in (".o", ".s")
-                )
-                if candidates:
-                    asm_text = candidates[0].read_text(encoding="utf-8", errors="replace")
+                asm_files = sorted(p for p in cache_dir.iterdir() if p.suffix in (".o", ".s"))
+                anchored = [
+                    p for p in asm_files if p.name.startswith((f"@m{stem}.nim.", f"{stem}.nim."))
+                ]
+                chosen = anchored or [p for p in asm_files if stem in p.name]
+                if chosen:
+                    asm_text = chosen[0].read_text(encoding="utf-8", errors="replace")
                     return replace(res, stdout=asm_text, raw_bytes=len(asm_text.encode("utf-8")))
             return res
 

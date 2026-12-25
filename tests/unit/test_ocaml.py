@@ -37,6 +37,15 @@ def test_parse_ocaml_fixture_and_symbol_cleanup() -> None:
     insns = [ln for ln in parsed.lines if ln.kind == "instruction"]
     assert insns[0].source_line == 1
 
+    req_raw = CompileRequest(
+        source_text="let add a b = a + b\n",
+        source_path="math.ml",
+        compiler_id="ocaml",
+        demangle=False,
+    )
+    parsed_raw = adapter.parse_assembly(FX.read_text(encoding="utf-8"), req_raw)
+    assert "camlMath__add_123:" in [ln.text for ln in parsed_raw.lines if ln.kind == "label"]
+
 
 def test_ocaml_execute_forwards_project_args_and_reads_asm(
     monkeypatch: pytest.MonkeyPatch,
@@ -80,8 +89,9 @@ def test_ocaml_policy_and_registry() -> None:
         user_config_path=Path(os.devnull), load_defaults=False, load_plugins=False
     )
     reg2.register(OcamlAdapter(executable_override="/usr/bin/ocamlopt"))
-    resolved = reg2.resolve("auto", source_path="lib.ml")
-    assert resolved is not None and resolved.id == "ocaml"
+    for name in ("lib.ml", "lib.mli"):
+        resolved = reg2.resolve("auto", source_path=name)
+        assert resolved is not None and resolved.id == "ocaml"
 
 
 @pytest.mark.skipif(shutil.which("ocamlopt") is None, reason="ocamlopt not installed")

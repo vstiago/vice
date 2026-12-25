@@ -122,7 +122,7 @@ class OcamlAdapter:
         argv_list = list(spec.argv)
         try:
             c_idx = argv_list.index("-c")
-            extra = tuple(argv_list[c_idx + 1 : -1])
+            extra = tuple(argv_list[c_idx + 1 : -1]) if c_idx + 1 < len(argv_list) else ()
         except ValueError:
             extra = req.extra_args
         raw_name = Path(req.source_path).name if req.source_path else "module.ml"

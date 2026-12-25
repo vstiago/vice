@@ -66,6 +66,40 @@ def test_haskell_execute_forwards_project_args_and_isolates_outputdir(
     assert "-fno-full-laziness" in captured[1].argv
 
 
+def test_ghc_banner_parser_is_linear_time() -> None:
+    import time
+
+    adversarial = "=" * 2000 + "a" + "=" * 2000 + "x"
+    t0 = time.monotonic()
+    parsed = parse_ghc_core(adversarial, primary_file="Main.hs")
+    elapsed = time.monotonic() - t0
+    assert elapsed < 0.2, f"banner parser too slow: {elapsed:.3f}s"
+    assert all(ln.kind != "comment" for ln in parsed.lines)
+
+
+def test_haskell_lhs_preservation(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: list[CommandSpec] = []
+
+    def _fake_run(
+        spec: CommandSpec,
+        source_text: str,
+        *,
+        timeout_ms: int,
+        max_output_bytes: int,
+        cancel_event: object = None,
+    ) -> RunResult:
+        captured.append(spec)
+        return RunResult(exit_code=0, stdout="", stderr="", raw_bytes=0)
+
+    monkeypatch.setattr(hs_mod, "run_command_spec", _fake_run)
+    asm_ad = HaskellAsmAdapter(executable_override="/usr/bin/ghc")
+    req = CompileRequest(source_text="> add x y = x + y\n", source_path="Lit.lhs")
+    spec = asm_ad.build_command(req)
+    assert spec.temp_suffix == ".lhs"
+    asm_ad.execute(req, spec)
+    assert captured[0].argv[-1].endswith("Lit.lhs")
+
+
 def test_haskell_policy_and_registry() -> None:
     pol = HaskellAsmAdapter().flag_policy()
     check_args(["-O2", "-g2", "-Wall", "-fno-full-laziness", "-XBangPatterns"], pol)
@@ -75,6 +109,10 @@ def test_haskell_policy_and_registry() -> None:
         ["-pgmc", "sh"],
         ["-fplugin=X"],
         ["@r.rsp"],
+        ["-XTemplateHaskell"],
+        ["-XTemplateHaskellQuotes"],
+        ["-XQuasiQuotes"],
+        ["-XCPP"],
     ):
         with pytest.raises(FlagPolicyError):
             check_args(bad, pol)
@@ -87,6 +125,7 @@ def test_haskell_policy_and_registry() -> None:
         ("hs", "haskell"),
         ("haskell-core", "haskell-core"),
         ("ghc-core", "haskell-core"),
+        ("haskell-simpl", "haskell-core"),
     ):
         got = reg.get(alias)
         assert got is not None and got.id == expected
@@ -97,8 +136,9 @@ def test_haskell_policy_and_registry() -> None:
     )
     reg2.register(HaskellCoreAdapter(executable_override="/usr/bin/ghc"))
     reg2.register(HaskellAsmAdapter(executable_override="/usr/bin/ghc"))
-    resolved = reg2.resolve("auto", source_path="Main.hs")
-    assert resolved is not None and resolved.id == "haskell"
+    for name in ("Main.hs", "Lit.lhs"):
+        resolved = reg2.resolve("auto", source_path=name)
+        assert resolved is not None and resolved.id == "haskell"
 
 
 @pytest.mark.skipif(shutil.which("ghc") is None, reason="ghc not installed")
