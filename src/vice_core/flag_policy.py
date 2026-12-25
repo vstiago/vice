@@ -800,6 +800,30 @@ AMDGPU_POLICY = FlagPolicy(
     ),
 )
 
+SPIRV_POLICY = FlagPolicy(
+    name="spirv",
+    style="gnu",
+    exact=frozenset({"-V", "-g", "-Zi", "-Od", "-O", "-spirv"}),
+    patterns=_re(
+        r"-O[0-3]?",
+        r"-target-env=(vulkan1\.[0-3]|opengl|spv1\.[0-6])",
+        r"-S(comp|vert|frag|geom|tesc|tese)",
+    ),
+    value_flags=(
+        ValueFlag("-S", regex_value(r"comp|vert|frag|geom|tesc|tese"), joiners=()),
+        ValueFlag("-T", regex_value(r"[a-z]{2}_[0-9]_[0-9]"), joiners=()),
+        ValueFlag("-E", regex_value(r"[A-Za-z_][A-Za-z0-9_]{0,63}"), joiners=()),
+        ValueFlag(
+            "-target-env",
+            regex_value(r"vulkan1\.[0-3]|opengl|spv1\.[0-6]"),
+            joiners=("=",),
+        ),
+        ValueFlag("-D", is_macro_definition),
+        ValueFlag("-U", is_macro_name),
+        ValueFlag("-I", is_project_relative_path),
+    ),
+)
+
 
 # ---------------------------------------------------------------------------
 # Project-flag denylists
