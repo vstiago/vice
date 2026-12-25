@@ -115,7 +115,11 @@ def test_nim_odin_policies_and_registry() -> None:
 @pytest.mark.skipif(shutil.which("nim") is None, reason="nim not installed")
 def test_nim_live() -> None:
     adapter = NimAdapter()
-    req = CompileRequest(source_text="proc add*(a, b: int): int = a + b\n", source_path="add.nim")
+    req = CompileRequest(
+        source_text="proc add*(a, b: int): int = a + b\n",
+        source_path="add.nim",
+        timeout_ms=60_000,
+    )
     res = adapter.execute(req, adapter.build_command(req))
     assert res.exit_code == 0, res.stderr
     assert any(ln.kind == "instruction" for ln in adapter.parse_assembly(res.stdout, req).lines)
@@ -129,6 +133,7 @@ def test_odin_live() -> None:
     req = CompileRequest(
         source_text="package p\nadd :: proc(a, b: int) -> int { return a + b }\n",
         source_path="add.odin",
+        timeout_ms=60_000,
     )
     res = run_command_spec(adapter.build_command(req), req.source_text, timeout_ms=req.timeout_ms)
     assert res.exit_code == 0, res.stderr

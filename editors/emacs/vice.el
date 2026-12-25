@@ -381,10 +381,11 @@ With optional COMPILER-ID, select that compiler adapter."
 Works from either the source buffer or the `*vice: ...*' output buffer.
 When FROM-KILL-HOOK is non-nil, avoids re-killing the buffer being killed."
   (interactive)
-  (let* ((in-asm (derived-mode-p 'vice-asm-mode))
-         (src-buf (if in-asm vice--source-buffer (current-buffer)))
+  (let* ((trigger-buf (current-buffer))
+         (in-asm (derived-mode-p 'vice-asm-mode))
+         (src-buf (if in-asm vice--source-buffer trigger-buf))
          (asm-buf (if in-asm
-                      (current-buffer)
+                      trigger-buf
                     (when (buffer-live-p src-buf)
                       (buffer-local-value 'vice--asm-buffer src-buf)))))
     (when (buffer-live-p src-buf)
@@ -411,7 +412,7 @@ When FROM-KILL-HOOK is non-nil, avoids re-killing the buffer being killed."
                 (remove-hook 'kill-buffer-hook #'vice--on-kill-buffer t)
                 (vice--clear-overlays asm-buf)
                 (setq vice--source-buffer nil)
-                (unless (and from-kill-hook (eq asm-buf (current-buffer)))
+                (unless (and from-kill-hook (eq asm-buf trigger-buf))
                   (kill-buffer asm-buf)))
             (setq vice--closing nil)))))))
 

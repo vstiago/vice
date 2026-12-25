@@ -78,7 +78,7 @@ def strip_ghc_asm_banner(raw_text: str) -> str:
         if title is not None:
             saw_banner = True
             low = title.lower()
-            in_asm = "native code" in low or "linear register allocator" in low
+            in_asm = "native code" in low or "asm code" in low or "linear register allocator" in low
             continue
         if not saw_banner or in_asm:
             kept.append(raw)

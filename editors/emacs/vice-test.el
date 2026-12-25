@@ -168,6 +168,22 @@
       (should (null vice--debounce-timer)))
     (kill-buffer src-buf)))
 
+(ert-deftest vice-test-kill-src-kills-asm ()
+  "Killing the source buffer cancels its timer and kills the linked asm buffer."
+  (let ((src-buf (generate-new-buffer " *vice-test-ksrc-src*"))
+        (asm-buf (generate-new-buffer " *vice-test-ksrc-asm*")))
+    (with-current-buffer asm-buf
+      (vice-asm-mode)
+      (setq vice--source-buffer src-buf)
+      (add-hook 'kill-buffer-hook #'vice--on-kill-buffer nil t))
+    (with-current-buffer src-buf
+      (setq vice--asm-buffer asm-buf)
+      (add-hook 'kill-buffer-hook #'vice--on-kill-buffer nil t)
+      (vice--schedule-compile))
+    (kill-buffer src-buf)
+    (should-not (buffer-live-p src-buf))
+    (should-not (buffer-live-p asm-buf))))
+
 (ert-deftest vice-test-fail-all-pending ()
   "Failing pending requests invokes every callback with an error alist."
   (let ((vice--pending (make-hash-table :test 'eql))

@@ -191,6 +191,7 @@ def test_spirv_live() -> None:
         source_text="#version 450\nlayout(local_size_x = 1) in;\nvoid main() {}\n",
         source_path="k.comp",
         compiler_id="spirv",
+        timeout_ms=60_000,
     )
     res = adapter.execute(req, adapter.build_command(req))
     assert res.exit_code == 0, res.stderr

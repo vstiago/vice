@@ -38,6 +38,21 @@ Step through Clang LLVM (or `mlir-opt`) optimization passes with `]p`/`[p`, seei
 
 ![Interactive LLVM optimization pass explorer in vice](https://raw.githubusercontent.com/vstiago/vice/main/docs/assets/demo-passes.gif)
 
+### Reusable GitHub Action & Sticky PR Codegen Report
+Gate pull requests with `.vice-ci.toml` and `vstiago/vice@v0.8.0` (`vice ci-check`) posting a bot-only sticky Markdown report:
+
+![GitHub Action PR codegen diff report in vice](https://raw.githubusercontent.com/vstiago/vice/main/docs/assets/demo-action-comment.gif)
+
+### AMDGPU GCN/RDNA & SPIR-V GPU Inspection
+Inspect HIP kernels across `spirv` (`OpLine`-mapped) and `amdgpu` (`gfx1100`) with offline GPU opcode lookup (`:ViceExplain`):
+
+![AMDGPU GCN/RDNA and SPIR-V inspection in vice](https://raw.githubusercontent.com/vstiago/vice/main/docs/assets/demo-gpu-spirv.gif)
+
+### Thin Emacs Client (`editors/emacs/vice.el`)
+Run `M-x vice-open` inside Emacs 27.1+ for zero-external-dep NDJSON JSON-RPC 2.0 compilation, 16-color sync overlays, and idle-debounced updates:
+
+![Emacs vice.el client with bidirectional sync overlays](https://raw.githubusercontent.com/vstiago/vice/main/docs/assets/demo-emacs.gif)
+
 > *All demos above are reproducibly generated from live `vice-core` output via [`scripts/demos/generate_gifs.py`](scripts/demos/generate_gifs.py).*
 
 ---
@@ -121,7 +136,7 @@ git clone https://github.com/vstiago/vice.git ~/.vim/pack/plugins/start/vice
 | `:ViceOpen [compiler] [flags...]` | Open a synchronized output pane (auto-routes C/C++, CUDA, MLIR, Python, SQL, Java, Rust, Go, Zig; e.g. `:ViceOpen clang -O2`, `:ViceOpen cuda-ptx`, `:ViceOpen llvm-mca`, `:ViceOpen python-dis -O1`). |
 | `:ViceCompare [A] vs [B]` | Open two synchronized mirrors side-by-side (filetype-aware defaults: `-O0 vs -O3` for C/C++, `-O0 vs -O1` for Python, `opt-level=0 vs 3` for Rust, `/Od vs /O2` for MSVC; try `:ViceCompare clang -O2 vs llvm-ir -O1`). |
 | `:ViceFlags [flags...]` | Update compiler flags on the current pane/session and recompile immediately. |
-| `:ViceRemarks [missed\|passed\|analysis\|all\|off]` | Show structured optimization remarks (Clang optimization records/`-Rpass*`, GCC `-fopt-info`, rustc `-C remark`) as end-of-line virtual text (`ViceRemarkMissed/Passed/Analysis`; signs + echo on Vim 8.2), a `'vice remarks'` quickfix list, and `]r`/`[r` jumps. No argument toggles `off` ↔ `g:vice_remarks_default`; a pass regex (e.g. `loop-vectorize`) filters. |
+| `:ViceRemarks [missed\|passed\|analysis\|all\|off]` | Show structured optimization remarks (Clang optimization records/`-Rpass*`, GCC `-fopt-info`, rustc `-C remark`) as end-of-line virtual text (`ViceRemarkMissed/Passed/Analysis`; signs + echo on Vim 8.2), a `'vice remarks'` quickfix list, and `]r`/`[r` jumps. No argument toggles `off` ↔ `g:vice_remarks_default`; a pass filter (literal or fnmatch glob, e.g. `loop-vectorize`) filters. |
 | `:ViceExplain [mnemonic]` (`K`) | Show offline opcode documentation (**326 opcodes across 9 ISAs**: x86-64, ARM64, RISC-V, CUDA PTX, AMDGPU, SPIR-V, Python, JVM, WebAssembly) in a floating window / popup. |
 | `:ViceSnapshot[!] [label\|clear\|git [ref]]` | Pin the current compiled output — or any Git revision (`:ViceSnapshot git main`, `HEAD~1`) — as a refactor baseline; live recompiles show instruction deltas (`[snap: -4 insns]`) and `+`/`-`/`~` gutter diff cues. |
 | `:VicePasses[!] [flags...]` | Open the interactive LLVM (`-mllvm -print-after-all`) or MLIR (`mlir-opt --mlir-print-ir-after-all`) optimization pass pipeline explorer with per-pass IR diffs; add `!` to include unchanged no-op passes. |
