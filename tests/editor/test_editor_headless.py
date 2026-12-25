@@ -1556,3 +1556,62 @@ qa!
 
     assert res["closed_state"]["virt"] == 0 and res["closed_state"]["signs"] == 0, res
     assert res["src_status_closed"] == "", res
+
+
+@pytest.mark.parametrize("editor", ["nvim", "vim"])
+def test_headless_editor_vice_matrix(editor: str, tmp_path: Path) -> None:
+    """:ViceMatrix renders rows, best/worst highlights, and <CR> opens the mirror pane."""
+    out_json = tmp_path / f"{editor}_matrix.json"
+    script_path = tmp_path / f"run_{editor}_matrix.vim"
+    script_path.write_text(
+        _FAKE_WORKER_PRELUDE
+        + r"""
+let s:res = {}
+execute 'edit ' . fnameescape($VICE_TEST_SRC)
+let s:src = bufnr('%')
+
+let s:res.cmd_ok = exists(':ViceMatrix') == 2
+let s:res.plug_ok = !empty(maparg('<Plug>(ViceMatrix)', 'n'))
+
+ViceMatrix gcc clang -O2
+let s:mbuf = bufnr('%')
+call s:wait('type(get(vice#matrix#get_state(s:mbuf), "last_result", v:null)) == v:t_dict', 5000)
+let s:st = vice#matrix#get_state(s:mbuf)
+let s:res.lines = getbufline(s:mbuf, 1, '$')
+let s:res.best_line = get(s:st, 'best_line', 0)
+let s:res.worst_line = get(s:st, 'worst_line', 0)
+
+if has('nvim')
+  let s:marks = nvim_buf_get_extmarks(s:mbuf, nvim_create_namespace('vice_matrix'), 0, -1, {'details': v:true})
+  let s:res.hl_count = len(s:marks)
+else
+  let s:res.hl_count = len(sign_getplaced(s:mbuf, {'group': 'vice_matrix'})[0].signs)
+endif
+
+" Move cursor to the best row (clang -O2) and press <CR> to open mirror pane.
+call cursor(s:res.best_line, 1)
+let s:res.opened_pid = vice#matrix#open_current()
+let s:sess = vice#core#get_session(s:src)
+let s:res.opened_compiler = has_key(s:sess.mirrors, s:res.opened_pid) ? s:sess.mirrors[s:res.opened_pid].compiler_id : ''
+let s:res.opened_args = has_key(s:sess.mirrors, s:res.opened_pid) ? s:sess.mirrors[s:res.opened_pid].extra_args : []
+
+call writefile([json_encode(s:res)], $VICE_TEST_OUT)
+qa!
+""",
+        encoding="utf-8",
+    )
+    res = _run_editor_script(
+        editor,
+        script_path,
+        out_json,
+        source_file=REMARKS_SRC,
+        extra_env={"VICE_FAKE_COMPILE_FIXTURE": str(REMARKS_COMPILE_FIXTURE)},
+    )
+    assert res["cmd_ok"] and res["plug_ok"], res
+    assert res["best_line"] == 4 and res["worst_line"] == 3, res
+    assert res["hl_count"] == 2, res
+    lines = res["lines"]
+    assert "* clang -O2" in lines[3], lines
+    assert "! gcc -O2" in lines[2], lines
+    assert res["opened_compiler"] == "clang", res
+    assert res["opened_args"] == ["-O2"], res

@@ -92,6 +92,7 @@ function M.setup(opts)
       snapshot = "<Plug>(ViceSnapshot)",
       passes = "<Plug>(VicePasses)",
       preprocess = "<Plug>(VicePreprocess)",
+      matrix = "<Plug>(ViceMatrix)",
       inspect_bin = "<Plug>(ViceInspectBin)",
       compilers = "<Plug>(ViceCompilers)",
       trust = "<Plug>(ViceTrust)",
@@ -155,6 +156,10 @@ end
 
 function M.source_heat()
   return vim.fn["vice#view#toggle_source_heat"]()
+end
+
+function M.matrix(args)
+  return vim.fn["vice#matrix#open"](args or {})
 end
 
 function M.toggle_inlined()

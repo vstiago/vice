@@ -129,6 +129,7 @@ git clone https://github.com/vstiago/vice.git ~/.vim/pack/plugins/start/vice
 | `:ViceToggleJumps` | Toggle Unicode CFG jump-arrow lanes in assembly scratch panes (x86-64, ARM64, PTX, RISC-V). |
 | `:ViceMcaHeatmap` | Toggle inline per-instruction `llvm-mca` latency/RThroughput badges (`[3c · 1.0 RT]`) and 3-tier heat highlights. |
 | `:ViceSourceHeat` | Toggle source-side cost heatmap (`[N insns · Bc · Kc]` EOL badges, gutter/line heat, and buffer totals in `b:vice_status`). |
+| `:ViceMatrix [compilers/flags...]` | Compile the buffer across multiple compilers/versions in parallel with best/worst highlights and `<CR>` jump-to-mirror. |
 | `:ViceShowInlined` (`gD`) | Toggle `// inlined from <file>:<line>` virtual-text annotations; press `gD` to jump directly to the inlined header line. |
 | `:ViceInspectBin {file} [symbol]` | List defined symbols in a compiled binary (`.o`/`.so`/ELF/Mach-O/PE) and press `<CR>` to disassemble any symbol. |
 | `:ViceToggleHighlight` | Toggle color-coded source↔output line highlights (light & dark theme aware). |
