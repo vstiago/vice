@@ -82,3 +82,26 @@ def test_mcp_profile_hotspots_and_escape_rejection(tmp_path: Path) -> None:
     )
     bad_resp = json.loads(bad_out.getvalue().decode("utf-8"))
     assert "error" in bad_resp or bad_resp["result"]["isError"] is True
+
+    # Inside-workspace symlink must also be rejected.
+    link = ws / "link.csv"
+    try:
+        link.symlink_to(prof)
+    except OSError:
+        pytest.skip("symlinks not permitted in this environment")
+    sym_out = io.BytesIO()
+    mcp.handle_line(
+        json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {"name": "profile_hotspots", "arguments": {"path": str(link)}},
+            }
+        ).encode("utf-8")
+        + b"\n",
+        sym_out,
+    )
+    sym_resp = json.loads(sym_out.getvalue().decode("utf-8"))
+    assert "error" in sym_resp or sym_resp["result"]["isError"] is True
+    assert "symlink" in json.dumps(sym_resp).lower()

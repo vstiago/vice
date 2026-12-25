@@ -749,11 +749,8 @@ class McpServer:
             )
 
             raw_path = arguments.get("path")
-            if not isinstance(raw_path, str) or not raw_path.strip():
+            if not isinstance(raw_path, str) or not raw_path.strip() or "\x00" in raw_path:
                 raise ValueError("profile_hotspots requires a non-empty string 'path'")
-            confined_prof = self._as_source_path(raw_path)
-            if confined_prof is None:
-                raise ValueError("profile_hotspots requires a valid 'path'")
             fmt = arguments.get("format", "auto")
             if fmt not in ("auto", "perf_script", "perf_annotate", "csv"):
                 raise ValueError("Invalid profile format")
@@ -769,7 +766,7 @@ class McpServer:
             ws_root = self._workspace_root or Path.cwd().resolve()
             try:
                 parsed_prof = load_profile_file(
-                    confined_prof,
+                    raw_path.strip(),
                     workspace_root=ws_root,
                     fmt=fmt,
                 )

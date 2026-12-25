@@ -1001,6 +1001,7 @@ function! s:on_inspect_bin_response(path, src_bufnr, err, res) abort
       let l:lines = ['; No disassembly lines returned for symbol: ' . string(get(a:res, 'symbol', ''))]
     endif
     call setline(1, l:lines)
+    let b:vice_inspect_bin_path = a:path
     let b:vice_status = 'inspect-bin:' . l:base . ':' . get(a:res, 'symbol', '*')
     setlocal filetype=asm nomodifiable
     nnoremap <buffer> <silent> K  :<C-u>call vice#view#explain_opcode('')<CR>

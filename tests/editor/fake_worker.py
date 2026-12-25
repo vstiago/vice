@@ -276,6 +276,18 @@ def main() -> int:
                 )
             )
         elif method == "profile_overlay":
+            p_params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
+            if str(p_params.get("path", "")).endswith("force_error.csv"):
+                _write(
+                    _encode(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": req_id,
+                            "error": {"code": -32602, "message": "forced profile error"},
+                        }
+                    )
+                )
+                continue
             _write(
                 _result(
                     req_id,
@@ -312,6 +324,15 @@ def main() -> int:
                                 "pct": 75.0,
                                 "heat": "hot",
                                 "badge": "[75.0%]",
+                            },
+                            {
+                                "target_kind": "source",
+                                "line": 1,
+                                "file": "/other/foreign/header.h",
+                                "samples": 100.0,
+                                "pct": 10.0,
+                                "heat": "cool",
+                                "badge": "[10.0%]",
                             },
                         ],
                         "hotspots": [

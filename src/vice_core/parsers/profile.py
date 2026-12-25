@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import csv
 import io
+import math
 import re
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -40,14 +41,11 @@ _SCRIPT_HEADER_RE = re.compile(
 
 # `perf annotate --stdio` headers & rows:
 _ANNOTATE_HDR_RE = re.compile(r"^\s*Percent\s+\|\s+Source code\b")
-_ANNOTATE_SYM_RE = re.compile(
-    r"^\s*\d+\.\d+\s*:\s*Disassembly of section|^\s*Sorted summary for file|^\s*(?P<sym>[^\s:]+):\s*$"
-)
 _ANNOTATE_FN_HDR_RE = re.compile(r"^\s*:?\s*(?:0x)?[0-9a-fA-F]+\s+<(?P<sym>[^>]+)>:\s*$")
 _ANNOTATE_ROW_RE = re.compile(
     r"^\s*(?P<pct>\d+(?:\.\d+)?)\s*:\s*(?:0x)?(?P<addr>[0-9a-fA-F]+):\s+(?P<rest>.*)$"
 )
-_ANNOTATE_LOC_RE = re.compile(r"^\s*:\s*(?P<line>\d+)\s+")
+_MAX_INT_DIGITS = 32
 
 
 @dataclass(frozen=True)
@@ -95,14 +93,34 @@ class ParsedProfile:
 
 def _parse_int_maybe_hex(raw: str) -> int | None:
     cleaned = raw.strip()
-    if not cleaned:
+    if not cleaned or len(cleaned) > _MAX_INT_DIGITS:
         return None
     try:
-        if cleaned.lower().startswith("0x"):
+        if cleaned.lower().startswith("0x") or cleaned.lower().startswith("-0x"):
             return int(cleaned, 16)
         return int(cleaned, 10)
-    except ValueError:
+    except (ValueError, OverflowError):
         return None
+
+
+def _safe_nonneg_int_maybe_hex(raw: str) -> int | None:
+    val = _parse_int_maybe_hex(raw)
+    if val is None or val < 0:
+        return None
+    return val
+
+
+def _safe_positive_float(raw: str) -> float | None:
+    cleaned = raw.strip()
+    if not cleaned or len(cleaned) > 64:
+        return None
+    try:
+        val = float(cleaned)
+    except (ValueError, OverflowError):
+        return None
+    if not math.isfinite(val) or val <= 0.0:
+        return None
+    return val
 
 
 def parse_perf_script(raw_text: str, *, max_samples: int = 100_000) -> ParsedProfile:
@@ -127,19 +145,36 @@ def parse_perf_script(raw_text: str, *, max_samples: int = 100_000) -> ParsedPro
         sym = m.group("sym")
         if sym == "[unknown]":
             sym = ""
-        ip = int(m.group("ip"), 16)
+        ip_s = m.group("ip")
+        if len(ip_s) > _MAX_INT_DIGITS:
+            continue
+        ip = int(ip_s, 16)
         off_s = m.group("off")
+        if off_s and len(off_s) > _MAX_INT_DIGITS:
+            continue
         offset = int(off_s, 16) if off_s else None
         per_s = m.group("period")
-        weight = float(int(per_s)) if per_s else 1.0
-        if weight <= 0:
+        if per_s:
+            if len(per_s) > _MAX_INT_DIGITS:
+                continue
+            try:
+                weight = float(int(per_s))
+            except (ValueError, OverflowError):
+                continue
+        else:
+            weight = 1.0
+        if not math.isfinite(weight) or weight <= 0.0:
             continue
+        next_total = total + weight
+        if not math.isfinite(next_total):
+            truncated = True
+            break
 
         if len(samples) >= max_samples:
             truncated = True
             break
         samples.append(ProfileSample(symbol=sym, offset=offset, address=ip, samples=weight))
-        total += weight
+        total = next_total
 
     return ParsedProfile(
         format="perf_script",
@@ -176,10 +211,17 @@ def parse_perf_annotate(raw_text: str, *, max_samples: int = 100_000) -> ParsedP
         row_m = _ANNOTATE_ROW_RE.match(line)
         if row_m is None:
             continue
-        pct = float(row_m.group("pct"))
-        if pct <= 0.0:
+        pct = _safe_positive_float(row_m.group("pct"))
+        if pct is None:
             continue
-        addr = int(row_m.group("addr"), 16)
+        addr_s = row_m.group("addr")
+        if len(addr_s) > _MAX_INT_DIGITS:
+            continue
+        addr = int(addr_s, 16)
+        next_total = total + pct
+        if not math.isfinite(next_total):
+            truncated = True
+            break
         if len(samples) >= max_samples:
             truncated = True
             break
@@ -192,7 +234,7 @@ def parse_perf_annotate(raw_text: str, *, max_samples: int = 100_000) -> ParsedP
                 percent=pct,
             )
         )
-        total += pct
+        total = next_total
 
     return ParsedProfile(
         format="perf_annotate",
@@ -225,23 +267,19 @@ def parse_profile_csv(raw_text: str, *, max_samples: int = 100_000) -> ParsedPro
     truncated = False
     for row in reader:
         sym = (row.get("symbol") or "").strip()
-        raw_samples = (row.get("samples") or "").strip()
-        if not raw_samples:
+        weight = _safe_positive_float(row.get("samples") or "")
+        if weight is None:
             continue
-        try:
-            weight = float(raw_samples)
-        except ValueError:
-            continue
-        if weight < 0 or weight != weight or weight == float("inf"):
-            continue
-        if weight == 0:
-            continue
+        next_total = total + weight
+        if not math.isfinite(next_total):
+            truncated = True
+            break
 
-        off = _parse_int_maybe_hex(row.get("offset") or "")
-        addr = _parse_int_maybe_hex(row.get("address") or "")
+        off = _safe_nonneg_int_maybe_hex(row.get("offset") or "")
+        addr = _safe_nonneg_int_maybe_hex(row.get("address") or "")
         fpath = (row.get("file") or "").strip() or None
-        line_no = _parse_int_maybe_hex(row.get("line") or "")
-        if line_no is not None and line_no <= 0:
+        line_no = _safe_nonneg_int_maybe_hex(row.get("line") or "")
+        if line_no == 0:
             line_no = None
 
         if len(samples) >= max_samples:
@@ -257,7 +295,7 @@ def parse_profile_csv(raw_text: str, *, max_samples: int = 100_000) -> ParsedPro
                 line=line_no,
             )
         )
-        total += weight
+        total = next_total
 
     return ParsedProfile(
         format="csv",

@@ -1732,7 +1732,7 @@ function! s:prof_count(bufnr) abort
   if has('nvim')
     return len(nvim_buf_get_extmarks(a:bufnr, nvim_create_namespace('vice_profile'), 0, -1, {}))
   elseif has('patch-9.0.0121')
-    return len(prop_list(1, {'bufnr': a:bufnr, 'end_lnum': len(getbufline(a:bufnr, 1, '$'))}))
+    return len(filter(prop_list(1, {'bufnr': a:bufnr, 'end_lnum': len(getbufline(a:bufnr, 1, '$'))}), {_, p -> get(p, 'type', '') =~# '^ViceProfile'}))
   endif
   return len(sign_getplaced(a:bufnr, {'group': 'vice_profile'})[0].signs)
 endfunction
@@ -1740,9 +1740,21 @@ endfunction
 ViceProfile samples.csv sum_loop
 call s:wait('type(get(vice#profile#get_state(s:src), "last_result", v:null)) == v:t_dict', 5000)
 let s:res.on_count = s:prof_count(s:src)
-let s:qf = getqflist({'title': 1, 'items': 1})
+let s:qf = getqflist({'title': 1, 'items': 1, 'nr': 0})
 let s:res.qf_title = s:qf.title
 let s:res.qf_len = len(s:qf.items)
+let s:res.qf_nr1 = s:qf.nr
+
+" Re-running replaces the 'vice profile' qf list in place instead of pushing a duplicate.
+ViceProfile samples.csv sum_loop
+call s:wait('type(get(vice#profile#get_state(s:src), "last_result", v:null)) == v:t_dict', 5000)
+let s:res.qf_nr2 = getqflist({'nr': 0}).nr
+
+" RPC error clears stale overlay and quickfix.
+ViceProfile force_error.csv sum_loop
+call s:wait('get(vice#profile#get_state(s:src), "source_count", -1) == 0 && len(getqflist({"items": 1}).items) == 0', 5000)
+let s:res.err_count = s:prof_count(s:src)
+let s:res.err_qf = len(getqflist({'items': 1}).items)
 
 ViceProfile off
 let s:res.off_count = s:prof_count(s:src)
@@ -1763,4 +1775,6 @@ qa!
     assert res["cmd_ok"] and res["plug_ok"], res
     assert res["on_count"] == 2, res
     assert res["qf_title"] == "vice profile" and res["qf_len"] == 1, res
+    assert res["qf_nr2"] == res["qf_nr1"], res
+    assert res["err_count"] == 0 and res["err_qf"] == 0, res
     assert res["off_count"] == 0 and res["qf_after"] == 0, res

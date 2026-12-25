@@ -43,22 +43,65 @@ def test_load_profile_rejects_escape_symlink_and_oversized(tmp_path: Path) -> No
 def test_load_perf_data_uses_script_only_never_record(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    import sys
+
     ws = tmp_path / "ws"
     ws.mkdir()
     perf_data = ws / "perf.data"
     perf_data.write_bytes(b"PERFILE2")
 
     calls: list[list[str]] = []
+    real_popen = subprocess.Popen
 
-    def fake_run(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+    def fake_popen(argv: list[str], **kwargs: Any) -> Any:
         assert kwargs.get("shell") is False
         calls.append(argv)
-        return subprocess.CompletedProcess(argv, 0, stdout=b"401000 compute+0x0 100\n", stderr=b"")
+        return real_popen(
+            [sys.executable, "-c", "print('401000 compute+0x0 100')"],
+            **kwargs,
+        )
 
-    monkeypatch.setattr(profile.subprocess, "run", fake_run)
+    monkeypatch.setattr(profile.subprocess, "Popen", fake_popen)
     parsed = load_profile_file(perf_data, workspace_root=ws, perf_override="/usr/bin/perf")
     assert parsed.format == "perf_script"
     assert parsed.total_samples == 100.0
     assert len(calls) == 1
     assert calls[0][:4] == ["/usr/bin/perf", "script", "-i", str(perf_data.resolve())]
     assert "record" not in calls[0]
+
+
+def test_load_perf_data_streaming_overflow_kills_process(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sys
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    perf_data = ws / "perf.data"
+    perf_data.write_bytes(b"PERFILE2")
+
+    real_popen = subprocess.Popen
+
+    def fake_popen(argv: list[str], **kwargs: Any) -> Any:
+        # Emit way more than max_subprocess_bytes in a tight loop.
+        return real_popen(
+            [
+                sys.executable,
+                "-c",
+                "import sys; chunk = b'401000 fn+0x0 1\\n' * 4096\n"
+                "while True:\n"
+                "  try: sys.stdout.buffer.write(chunk); sys.stdout.buffer.flush()\n"
+                "  except BrokenPipeError: break",
+            ],
+            **kwargs,
+        )
+
+    monkeypatch.setattr(profile.subprocess, "Popen", fake_popen)
+    with pytest.raises(ProfileSecurityError, match="byte limit"):
+        load_profile_file(
+            perf_data,
+            workspace_root=ws,
+            perf_override="/usr/bin/perf",
+            max_subprocess_bytes=1024,
+            timeout_ms=5000,
+        )
