@@ -15,6 +15,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   - **Pure `source_cost.py`**: Aggregates instruction count, encoded bytes (when present), and optional `llvm-mca` cycles per `(file_id, line)` with inlined-callsite attribution and deterministic cool/warm/hot percentile bucketing (#263).
   - **RPC & CLI**: Added `source_cost` JSON-RPC method reusing the server-side `CompilationResult` pane cache, and `vice cost <file> [--compiler] [--mca] --format text|json|markdown` (#264).
   - **Vim/Neovim & VS Code**: `:ViceSourceHeat` (`<Plug>(ViceSourceHeat)`, Lua `require('vice').source_heat()`), gutter/line heat + `[N insns · Bc · Kc]` EOL badges (Vim 8.2: signs fallback), buffer totals in `b:vice_status`, and VS Code `Vice: Toggle Source Cost Heatmap` decorations (#265, #266).
+- **Compiler & Version Matrix (`:ViceMatrix` / `vice matrix`)** (#267):
+  - **Versioned Discovery & User Presets**: Discovers `gcc-N`/`g++-N`, `clang-N`, `/usr/lib/llvm-N/bin`, Homebrew `llvm@N`, and MSVC via `vswhere` (TTL-cached); loads `[[matrix]]` presets strictly from user-owned `compilers.toml` (rejected in repository `.vice.toml` with `SecurityBoundaryError`) (#268).
+  - **Parallel RPC & CLI**: `compile_matrix` JSON-RPC method (with multi-process `ProcessTree` cancellation) and `vice matrix` CLI emitting `codegen_diff` tables in `text`/`json`/`markdown` (#269).
+  - **Vim/Neovim `:ViceMatrix`**: Read-only `vice://matrix/<bufnr>` summary pane with best/worst row highlights (`ViceDiffAdd`/`ViceDiffDelete`), `<CR>` jump-to-mirror, `<Plug>(ViceMatrix)`, and Lua `require('vice').matrix()` (#270).
 
 ### Changed
 - **BREAKING (MCP `analyze_performance`)**: `remarks` now returns Schema v1.x `OptRemark` objects instead of scraped `note` strings, `diagnostics` contains all diagnostics, and `remarks_pattern` uses `|`-separated literals or `fnmatch` globs (no user regex).

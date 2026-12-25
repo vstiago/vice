@@ -153,6 +153,14 @@ engine asynchronously over binary NDJSON JSON-RPC 2.0.
         fallback). Stores the summary badge in `b:vice_source_cost_status` on
         the source buffer and appends it to `b:vice_status` in mirror panes.
 
+:ViceMatrix [compilers/flags...]                                 *:ViceMatrix*
+        Compile the current buffer across multiple compilers/versions in
+        parallel and open a read-only summary pane (`vice://matrix/<bufnr>`)
+        with instruction, branch, call, SIMD, memory, and optional MCA
+        RThroughput metrics. Best (`*`, `ViceDiffAdd`) and worst (`!`,
+        `ViceDiffDelete`) rows are highlighted; press `<CR>` on any row to
+        open that compiler's mirror pane.
+
 :ViceShowInlined                                            *:ViceShowInlined*
         Toggle `// inlined from <file>:<line>` virtual-text annotations on
         assembly lines mapped to header/inlined files (`source_file_id > 0`).
@@ -385,6 +393,7 @@ Neovim users can configure and invoke `vice` from Lua: >lua
         snapshot = "<leader>vs",
         passes = "<leader>vp",
         preprocess = "<leader>vE",
+        matrix = "<leader>vM",
         context = "<leader>vx",
         remarks = "<leader>vr",
       },
@@ -396,7 +405,7 @@ Available Lua functions: `open()`, `compare()`, `close()`, `set_flags()`,
 `toggle_metrics()`, `toggle_jumps()`, `mca_heatmap()`, `source_heat()`,
 `toggle_inlined()`, `toggle_reg_highlight()`, `remarks()` (alias `toggle_remarks()`),
 `remark_next()`, `remark_prev()`, `explain()`, `snapshot()`,
-`passes()`, `preprocess()`, `inspect_bin()`, `trust()`, `list_compilers()`,
+`passes()`, `preprocess()`, `matrix()`, `inspect_bin()`, `trust()`, `list_compilers()`,
 `check_health()`, and `context()`.
 
 ==============================================================================

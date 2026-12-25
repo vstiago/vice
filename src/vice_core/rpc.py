@@ -75,26 +75,35 @@ class _ActiveJob:
     #: allowed to finish (and reply) during shutdown instead of being cancelled.
     finish_on_shutdown: bool = False
     cancel_event: threading.Event = field(default_factory=threading.Event)
-    process: subprocess.Popen[bytes] | None = None
+    processes: list[subprocess.Popen[bytes]] = field(default_factory=list)
     lock: threading.Lock = field(default_factory=threading.Lock)
 
     def attach_process(self, proc: subprocess.Popen[bytes]) -> None:
+        should_kill = False
         with self.lock:
-            self.process = proc
-            if self.cancel_event.is_set():
-                self._kill_locked()
+            self.processes.append(proc)
+            should_kill = self.cancel_event.is_set()
+        if should_kill:
+            self._kill_one(proc)
 
     def cancel(self) -> None:
         self.cancel_event.set()
         with self.lock:
-            self._kill_locked()
+            procs = list(self.processes)
+        for proc in procs:
+            self._kill_one(proc)
 
-    def _kill_locked(self) -> None:
-        proc = self.process
-        if proc is None or proc.poll() is not None:
+    def _kill_one(self, proc: subprocess.Popen[bytes]) -> None:
+        if proc.poll() is not None:
             return
-        with contextlib.suppress(OSError):
-            proc.terminate()
+        from vice_core.proctree import ProcessTree
+
+        tree = ProcessTree(proc)
+        try:
+            with contextlib.suppress(OSError):
+                tree.kill(grace_s=0.1)
+        finally:
+            tree.close()
 
 
 class RpcServer:
@@ -661,6 +670,177 @@ class RpcServer:
         self._send_result(out, req_id, report.to_dict())
         return True
 
+    def _handle_compile_matrix(
+        self, out: BinaryIO, req_id: int | str | None, params: Mapping[str, Any]
+    ) -> bool:
+        from vice_core.config import load_user_matrix_presets
+        from vice_core.matrix import (
+            MatrixEntrySpec,
+            discover_versioned_toolchains,
+            register_discovered_toolchains,
+            run_compiler_matrix,
+        )
+
+        source_text = params.get("source_text")
+        if not isinstance(source_text, str):
+            self._send_error(
+                out, req_id, ERR_INVALID_PARAMS, "compile_matrix requires string 'source_text'"
+            )
+            return True
+        raw_pane = params.get("pane_id")
+        if raw_pane is not None and (not isinstance(raw_pane, str) or not raw_pane.strip()):
+            self._send_error(
+                out, req_id, ERR_INVALID_PARAMS, "compile_matrix 'pane_id' must be non-empty str"
+            )
+            return True
+        pane_id = raw_pane.strip() if isinstance(raw_pane, str) else f"matrix_{req_id}"
+        raw_compilers = params.get("compilers")
+        raw_extra = params.get("extra_args", [])
+        if not isinstance(raw_extra, list) or not all(isinstance(a, str) for a in raw_extra):
+            self._send_error(
+                out, req_id, ERR_INVALID_PARAMS, "compile_matrix 'extra_args' must be list of str"
+            )
+            return True
+        extra_args = tuple(raw_extra)
+        try:
+            include_mca = _param_bool(params, "include_mca", False)
+            demangle = _param_bool(params, "demangle", True)
+            discover = _param_bool(params, "discover", False)
+        except _ParamsError as exc:
+            self._send_error(out, req_id, ERR_INVALID_PARAMS, str(exc))
+            return True
+
+        timeout_raw = params.get("timeout_ms", 10_000)
+        if isinstance(timeout_raw, bool) or not isinstance(timeout_raw, int) or timeout_raw <= 0:
+            self._send_error(
+                out, req_id, ERR_INVALID_PARAMS, "compile_matrix 'timeout_ms' must be positive int"
+            )
+            return True
+        syntax_raw = params.get("syntax", "intel")
+        if syntax_raw not in ("intel", "att", "auto"):
+            self._send_error(
+                out, req_id, ERR_INVALID_PARAMS, f"Invalid syntax flavor: {syntax_raw!r}"
+            )
+            return True
+
+        preset_name = params.get("preset")
+        entries: list[MatrixEntrySpec] = []
+        if raw_compilers is not None:
+            if not isinstance(raw_compilers, list) or not raw_compilers:
+                self._send_error(
+                    out,
+                    req_id,
+                    ERR_INVALID_PARAMS,
+                    "compile_matrix 'compilers' must be a non-empty list",
+                )
+                return True
+            for item in raw_compilers:
+                if isinstance(item, str) and item.strip():
+                    entries.append(MatrixEntrySpec(compiler_id=item.strip(), extra_args=extra_args))
+                elif isinstance(item, dict):
+                    cid_raw = item.get("compiler_id")
+                    if not isinstance(cid_raw, str) or not cid_raw.strip():
+                        self._send_error(
+                            out,
+                            req_id,
+                            ERR_INVALID_PARAMS,
+                            "matrix entry 'compiler_id' must be a non-empty str",
+                        )
+                        return True
+                    label_raw = item.get("label", "")
+                    if not isinstance(label_raw, str):
+                        self._send_error(
+                            out,
+                            req_id,
+                            ERR_INVALID_PARAMS,
+                            "matrix entry 'label' must be a str",
+                        )
+                        return True
+                    i_args = item.get("extra_args", list(extra_args))
+                    if not isinstance(i_args, list) or not all(isinstance(a, str) for a in i_args):
+                        self._send_error(
+                            out,
+                            req_id,
+                            ERR_INVALID_PARAMS,
+                            "matrix entry extra_args must be list of str",
+                        )
+                        return True
+                    entries.append(
+                        MatrixEntrySpec(
+                            compiler_id=cid_raw.strip(),
+                            extra_args=tuple(i_args),
+                            label=label_raw,
+                        )
+                    )
+                else:
+                    self._send_error(
+                        out, req_id, ERR_INVALID_PARAMS, "Invalid entry in 'compilers'"
+                    )
+                    return True
+        elif preset_name is not None:
+            if not isinstance(preset_name, str) or not preset_name.strip():
+                self._send_error(
+                    out,
+                    req_id,
+                    ERR_INVALID_PARAMS,
+                    "compile_matrix 'preset' must be a non-empty str",
+                )
+                return True
+            import tomllib
+
+            try:
+                presets = {p.name: p for p in load_user_matrix_presets()}
+            except (OSError, tomllib.TOMLDecodeError, ValueError) as exc:
+                self._send_error(out, req_id, ERR_INVALID_PARAMS, f"Invalid compilers.toml: {exc}")
+                return True
+            preset = presets.get(preset_name.strip())
+            if preset is None:
+                self._send_error(
+                    out, req_id, ERR_INVALID_PARAMS, f"Unknown matrix preset: {preset_name!r}"
+                )
+                return True
+            p_args = extra_args or preset.extra_args
+            entries = [
+                MatrixEntrySpec(compiler_id=cid, extra_args=p_args) for cid in preset.compilers
+            ]
+        else:
+            default_ids = [
+                c.id
+                for c in self._registry.list_compilers()
+                if c.available and c.id in ("gcc", "clang", "msvc", "rustc", "zig", "go")
+            ]
+            entries = [
+                MatrixEntrySpec(compiler_id=cid, extra_args=extra_args)
+                for cid in (default_ids or ["auto"])
+            ]
+
+        source_path = (
+            params.get("source_path") if isinstance(params.get("source_path"), str) else None
+        )
+        filetype = params.get("filetype") if isinstance(params.get("filetype"), str) else None
+
+        def _run(job: _ActiveJob) -> dict[str, Any]:
+            if discover:
+                register_discovered_toolchains(self._registry, discover_versioned_toolchains())
+            report = run_compiler_matrix(
+                source_text,
+                entries,
+                source_path=source_path,
+                filetype=filetype,
+                syntax=syntax_raw,
+                demangle=demangle,
+                include_mca=include_mca,
+                timeout_ms=timeout_raw,
+                registry=self._registry,
+                trust_store=self._trust_store,
+                cancel_event=job.cancel_event,
+                on_process_start=job.attach_process,
+            )
+            return report.to_dict()
+
+        self._spawn_job(out, req_id, pane_id, _run, "Matrix compilation cancelled")
+        return True
+
     def _handle_git_snapshot(
         self, out: BinaryIO, req_id: int | str | None, params: Mapping[str, Any]
     ) -> bool:
@@ -797,6 +977,7 @@ class RpcServer:
             "cfg_layout": self._handle_cfg_layout,
             "mca_heatmap": self._handle_mca_heatmap,
             "source_cost": self._handle_source_cost,
+            "compile_matrix": self._handle_compile_matrix,
             "git_snapshot": self._handle_git_snapshot,
             "inspect_binary": self._handle_inspect_binary,
             "shutdown": self._handle_shutdown,

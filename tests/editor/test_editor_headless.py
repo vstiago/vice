@@ -1556,3 +1556,95 @@ qa!
 
     assert res["closed_state"]["virt"] == 0 and res["closed_state"]["signs"] == 0, res
     assert res["src_status_closed"] == "", res
+
+
+@pytest.mark.parametrize("editor", ["nvim", "vim"])
+def test_headless_editor_vice_matrix(editor: str, tmp_path: Path) -> None:
+    """:ViceMatrix renders rows, best/worst highlights, and <CR> opens the mirror pane."""
+    out_json = tmp_path / f"{editor}_matrix.json"
+    script_path = tmp_path / f"run_{editor}_matrix.vim"
+    script_path.write_text(
+        _FAKE_WORKER_PRELUDE
+        + r"""
+let s:res = {}
+execute 'edit ' . fnameescape($VICE_TEST_SRC)
+let s:src = bufnr('%')
+
+let s:res.cmd_ok = exists(':ViceMatrix') == 2
+let s:res.plug_ok = !empty(maparg('<Plug>(ViceMatrix)', 'n'))
+
+ViceMatrix gcc clang -O2
+let s:mbuf = bufnr('%')
+call s:wait('type(get(vice#matrix#get_state(s:mbuf), "last_result", v:null)) == v:t_dict', 5000)
+let s:st = vice#matrix#get_state(s:mbuf)
+let s:res.lines = getbufline(s:mbuf, 1, '$')
+let s:res.best_line = get(s:st, 'best_line', 0)
+let s:res.worst_line = get(s:st, 'worst_line', 0)
+
+if has('nvim')
+  let s:marks = nvim_buf_get_extmarks(s:mbuf, nvim_create_namespace('vice_matrix'), 0, -1, {'details': v:true})
+  let s:res.hl_count = len(s:marks)
+else
+  let s:res.hl_count = len(sign_getplaced(s:mbuf, {'group': 'vice_matrix'})[0].signs)
+endif
+
+" Move cursor to the best row (clang -O2) and press <CR> to open mirror pane.
+call cursor(s:res.best_line, 1)
+let s:res.opened_pid = vice#matrix#open_current()
+let s:sess = vice#core#get_session(s:src)
+let s:res.opened_compiler = has_key(s:sess.mirrors, s:res.opened_pid) ? s:sess.mirrors[s:res.opened_pid].compiler_id : ''
+let s:res.opened_args = has_key(s:sess.mirrors, s:res.opened_pid) ? s:sess.mirrors[s:res.opened_pid].extra_args : []
+
+" Re-running :ViceMatrix from inside the matrix pane reuses s:mbuf and keeps src_bufnr.
+let s:res.orig_mbuf = s:mbuf
+let s:res.orig_src = s:src
+call win_gotoid(bufwinid(s:mbuf))
+ViceMatrix gcc clang -O2
+let s:res.rerun_buf = bufnr('%')
+call s:wait('type(get(vice#matrix#get_state(s:mbuf), "last_result", v:null)) == v:t_dict', 5000)
+let s:res.rerun_src = get(vice#matrix#get_state(s:mbuf), 'src_bufnr', -1)
+
+" Forcing an RPC error clears highlights, best_line, worst_line, and &modified.
+ViceMatrix gcc clang --vice-force-error
+call s:wait('getbufline(s:mbuf, 1, 1)[0] =~# "vice matrix error:"', 5000)
+let s:err_st = vice#matrix#get_state(s:mbuf)
+let s:res.err_line = getbufline(s:mbuf, 1, 1)[0]
+let s:res.err_best = get(s:err_st, 'best_line', -1)
+let s:res.err_worst = get(s:err_st, 'worst_line', -1)
+let s:res.err_modified = getbufvar(s:mbuf, '&modified')
+if has('nvim')
+  let s:res.err_hl = len(nvim_buf_get_extmarks(s:mbuf, nvim_create_namespace('vice_matrix'), 0, -1, {}))
+else
+  let s:res.err_hl = len(sign_getplaced(s:mbuf, {'group': 'vice_matrix'})[0].signs)
+endif
+
+" Wiping the matrix buffer cleans up its state entry.
+execute 'bwipeout! ' . s:mbuf
+let s:res.wiped_state_empty = empty(vice#matrix#get_state(s:mbuf))
+
+call writefile([json_encode(s:res)], $VICE_TEST_OUT)
+qa!
+""",
+        encoding="utf-8",
+    )
+    res = _run_editor_script(
+        editor,
+        script_path,
+        out_json,
+        source_file=REMARKS_SRC,
+        extra_env={"VICE_FAKE_COMPILE_FIXTURE": str(REMARKS_COMPILE_FIXTURE)},
+    )
+    assert res["cmd_ok"] and res["plug_ok"], res
+    assert res["best_line"] == 4 and res["worst_line"] == 3, res
+    assert res["hl_count"] == 2, res
+    lines = res["lines"]
+    assert "* clang -O2" in lines[3], lines
+    assert "! gcc -O2" in lines[2], lines
+    assert res["opened_compiler"] == "clang", res
+    assert res["opened_args"] == ["-O2"], res
+    assert res["rerun_buf"] == res["orig_mbuf"], res
+    assert res["rerun_src"] == res["orig_src"], res
+    assert "forced matrix error" in res["err_line"], res
+    assert res["err_best"] == 0 and res["err_worst"] == 0, res
+    assert res["err_hl"] == 0 and res["err_modified"] == 0, res
+    assert res["wiped_state_empty"] == 1, res

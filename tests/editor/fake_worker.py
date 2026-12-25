@@ -164,6 +164,65 @@ def main() -> int:
                     },
                 )
             )
+        elif method == "compile_matrix":
+            m_params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
+            if "--vice-force-error" in (m_params.get("extra_args") or []):
+                _write(
+                    _encode(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": req_id,
+                            "error": {"code": -32602, "message": "forced matrix error"},
+                        }
+                    )
+                )
+                continue
+            _write(
+                _result(
+                    req_id,
+                    {
+                        "ok": True,
+                        "best_index": 1,
+                        "worst_index": 0,
+                        "elapsed_ms": 12,
+                        "cancelled": False,
+                        "entries": [
+                            {
+                                "label": "gcc -O2",
+                                "compiler_id": "gcc",
+                                "extra_args": ["-O2"],
+                                "ok": True,
+                                "compile_ms": 8,
+                                "metrics": {
+                                    "instruction_count": 12,
+                                    "branch_count": 2,
+                                    "call_count": 1,
+                                    "simd_count": 0,
+                                    "memory_op_count": 3,
+                                    "label_count": 2,
+                                },
+                                "error": None,
+                            },
+                            {
+                                "label": "clang -O2",
+                                "compiler_id": "clang",
+                                "extra_args": ["-O2"],
+                                "ok": True,
+                                "compile_ms": 5,
+                                "metrics": {
+                                    "instruction_count": 4,
+                                    "branch_count": 0,
+                                    "call_count": 0,
+                                    "simd_count": 2,
+                                    "memory_op_count": 1,
+                                    "label_count": 1,
+                                },
+                                "error": None,
+                            },
+                        ],
+                    },
+                )
+            )
         elif method == "shutdown":
             _write(_result(req_id, {"ok": True}))
             return 0

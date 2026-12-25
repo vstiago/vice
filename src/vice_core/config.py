@@ -477,6 +477,51 @@ def find_project_config_file(start_dir: Path) -> Path | None:
     return None
 
 
+@dataclass(frozen=True)
+class MatrixPresetConfig:
+    """User-owned ``[[matrix]]`` preset loaded strictly from ``compilers.toml``."""
+
+    name: str
+    compilers: tuple[str, ...]
+    extra_args: tuple[str, ...] = ()
+
+
+def load_user_matrix_presets(config_path: Path | None = None) -> list[MatrixPresetConfig]:
+    """Load ``[[matrix]]`` presets from user-owned ``compilers.toml``."""
+    path = config_path or (default_user_config_dir() / "compilers.toml")
+    if not path.is_file():
+        return []
+    raw = tomllib.loads(path.read_text(encoding="utf-8"))
+    entries = raw.get("matrix", [])
+    if not isinstance(entries, list):
+        raise ValueError("[[matrix]] in compilers.toml must be an array of tables")
+    out: list[MatrixPresetConfig] = []
+    for idx, item in enumerate(entries):
+        if not isinstance(item, dict):
+            raise ValueError(f"[[matrix]][{idx}] must be a table")
+        name = item.get("name")
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError(f"[[matrix]][{idx}].name must be a non-empty string")
+        comps = item.get("compilers")
+        if (
+            not isinstance(comps, list)
+            or not comps
+            or not all(isinstance(c, str) and c.strip() for c in comps)
+        ):
+            raise ValueError(f"[[matrix]][{idx}].compilers must be a non-empty list of strings")
+        args_raw = item.get("args", [])
+        if not isinstance(args_raw, list) or not all(isinstance(a, str) for a in args_raw):
+            raise ValueError(f"[[matrix]][{idx}].args must be a list of strings")
+        out.append(
+            MatrixPresetConfig(
+                name=name.strip(),
+                compilers=tuple(c.strip() for c in comps),
+                extra_args=tuple(args_raw),
+            )
+        )
+    return out
+
+
 def load_project_config(
     start_dir: Path,
     *,
@@ -501,7 +546,14 @@ def load_project_config(
     raw = tomllib.loads(trusted_bytes.decode("utf-8"))
 
     # Hard security boundary: repository .vice.toml may NEVER define compilers or executables.
-    forbidden_keys = {"compilers", "compiler_command", "executable", "command", "commands"}
+    forbidden_keys = {
+        "compilers",
+        "compiler_command",
+        "executable",
+        "command",
+        "commands",
+        "matrix",
+    }
     present_forbidden = forbidden_keys.intersection(raw.keys())
     if present_forbidden:
         names = ", ".join(sorted(present_forbidden))
