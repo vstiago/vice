@@ -1871,3 +1871,76 @@ qa!
     assert res["opened_sym"] == "_ZN3app3runEv", res
     assert "inspect-bin:" in res["inspect_status"], res
     assert res["wiped_empty"] == 1, res
+
+
+def test_headless_nvim_dap_pc_highlight(tmp_path: Path) -> None:
+    """Optional lua/vice/dap.lua highlights stopped frame PC without clobbering vice_highlights."""
+    out_json = tmp_path / "nvim_dap_pc.json"
+    script_path = tmp_path / "run_nvim_dap_pc.vim"
+    script_path.write_text(
+        _FAKE_WORKER_PRELUDE
+        + r"""
+let s:res = {}
+execute 'edit ' . fnameescape($VICE_TEST_SRC)
+let s:src_buf = bufnr('%')
+let g:_t_src = s:src_buf
+ViceOpen
+call s:wait('!empty(vice#core#get_session(s:src_buf)) && type(values(vice#core#get_session(s:src_buf).mirrors)[0].last_result) == v:t_dict', 5000)
+let s:pane = values(vice#core#get_session(s:src_buf).mirrors)[0]
+let s:dst_buf = s:pane.dst_bufnr
+let g:_t_dst = s:dst_buf
+let s:s2a = s:pane.last_result.mappings.source_to_asm
+let s:mapped_src = str2nr(sort(keys(s:s2a), {a, b -> str2nr(a) - str2nr(b)})[0])
+let g:_t_line = s:mapped_src
+let s:mapped_asm = s:s2a[string(s:mapped_src)]
+let s:res.expected_asm = s:mapped_asm
+
+lua << EOF
+local hl_ns = vim.api.nvim_create_namespace("vice_highlights")
+local pc_ns = vim.api.nvim_create_namespace("vice_debug_pc")
+_G._vice_dap_stub = { listeners = { after = {} } }
+local vice_dap = require("vice.dap")
+vim.g._t_attached = vice_dap.attach(_G._vice_dap_stub) and 1 or 0
+vim.g._t_hl_before = #vim.api.nvim_buf_get_extmarks(vim.g._t_dst, hl_ns, 0, -1, {})
+_G._vice_dap_stub.listeners.after.stackTrace["vice_debug_pc"](nil, {
+  stackFrames = {
+    { source = { path = vim.fn.fnamemodify(vim.fn.bufname(vim.g._t_src), ":p") }, line = vim.g._t_line }
+  }
+})
+EOF
+call s:wait('!empty(vice#debug#get_state())', 3000)
+let s:res.attached = g:_t_attached
+let s:res.hl_before = g:_t_hl_before
+let s:res.pc_marks = luaeval('#vim.api.nvim_buf_get_extmarks(vim.g._t_dst, vim.api.nvim_create_namespace("vice_debug_pc"), 0, -1, {})')
+let s:res.hl_after = luaeval('#vim.api.nvim_buf_get_extmarks(vim.g._t_dst, vim.api.nvim_create_namespace("vice_highlights"), 0, -1, {})')
+let s:res.pc_lines = get(get(vice#debug#get_state(), string(s:dst_buf), {}), 'lines', [])
+
+lua << EOF
+_G._vice_dap_stub.listeners.after.event_continued["vice_debug_pc"]()
+EOF
+call s:wait('empty(vice#debug#get_state())', 3000)
+let s:res.pc_after_continue = luaeval('#vim.api.nvim_buf_get_extmarks(vim.g._t_dst, vim.api.nvim_create_namespace("vice_debug_pc"), 0, -1, {})')
+let s:res.state_after_continue = empty(vice#debug#get_state())
+
+lua << EOF
+require("vice.dap").detach()
+EOF
+let s:res.detached = !luaeval('require("vice.dap").is_attached()')
+
+call writefile([json_encode(s:res)], $VICE_TEST_OUT)
+qa!
+""",
+        encoding="utf-8",
+    )
+    res = _run_editor_script(
+        "nvim",
+        script_path,
+        out_json,
+        source_file=REMARKS_SRC,
+        extra_env={"VICE_FAKE_COMPILE_FIXTURE": str(REMARKS_COMPILE_FIXTURE)},
+    )
+    assert res["attached"] == 1 and res["detached"] == 1, res
+    assert res["pc_marks"] == len(res["expected_asm"]) and res["pc_marks"] > 0, res
+    assert res["pc_lines"] == res["expected_asm"], res
+    assert res["hl_after"] == res["hl_before"], res
+    assert res["pc_after_continue"] == 0 and res["state_after_continue"] == 1, res

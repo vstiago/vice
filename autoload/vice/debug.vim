@@ -1,0 +1,151 @@
+" autoload/vice/debug.vim — Debugger PC highlight in vice mirror & inspect panes (#291)
+
+let s:active_dst = {}
+
+function! s:norm_addr(addr) abort
+  if type(a:addr) == v:t_number
+    return printf('%x', a:addr)
+  endif
+  if type(a:addr) != v:t_string
+    return ''
+  endif
+  let l:s = tolower(trim(a:addr))
+  if empty(l:s)
+    return ''
+  endif
+  let l:s = substitute(l:s, '^0x', '', '')
+  let l:s = substitute(l:s, '^0\+', '', '')
+  return empty(l:s) ? '0' : l:s
+endfunction
+
+function! s:find_addr_lines(dst_bufnr, addr_norm) abort
+  if empty(a:addr_norm) || !bufexists(a:dst_bufnr)
+    return []
+  endif
+  let l:matches = []
+  let l:lines = getbufline(a:dst_bufnr, 1, '$')
+  let l:idx = 1
+  for l:text in l:lines
+    let l:m = matchlist(l:text, '^\s*\%(0[xX]\)\?\([0-9a-fA-F]\+\):\s')
+    if !empty(l:m) && s:norm_addr(l:m[1]) ==# a:addr_norm
+      call add(l:matches, l:idx)
+    endif
+    let l:idx += 1
+  endfor
+  return l:matches
+endfunction
+
+function! s:mapped_asm_lines(dst_bufnr, mappings, src_lnum, addr_norm) abort
+  let l:targets = []
+  if !empty(a:addr_norm)
+    let l:targets = s:find_addr_lines(a:dst_bufnr, a:addr_norm)
+  endif
+  if empty(l:targets) && type(a:mappings) == v:t_dict && a:src_lnum > 0
+    let l:s2a = get(a:mappings, 'source_to_asm', {})
+    if type(l:s2a) == v:t_dict
+      let l:raw = get(l:s2a, string(a:src_lnum), [])
+      if type(l:raw) == v:t_list
+        for l:ln in l:raw
+          if type(l:ln) == v:t_number && l:ln > 0
+            call add(l:targets, l:ln)
+          endif
+        endfor
+      endif
+    endif
+  endif
+  return l:targets
+endfunction
+
+function! s:track_dst(src_bufnr, dst_bufnr, asm_lines) abort
+  let s:active_dst[string(a:dst_bufnr)] = {
+        \ 'src_bufnr': a:src_bufnr,
+        \ 'lines': a:asm_lines,
+        \ }
+  execute 'augroup ViceDebugPC_' . a:dst_bufnr
+    autocmd!
+    execute 'autocmd BufWipeout <buffer=' . a:dst_bufnr . '> call vice#debug#on_buf_wipe(' . a:dst_bufnr . ')'
+  augroup END
+endfunction
+
+function! s:untrack_dst(dst_bufnr) abort
+  let l:key = string(a:dst_bufnr)
+  if has_key(s:active_dst, l:key)
+    call remove(s:active_dst, l:key)
+  endif
+  let l:grp = 'ViceDebugPC_' . a:dst_bufnr
+  if exists('#' . l:grp)
+    silent! execute 'autocmd! ' . l:grp
+    silent! execute 'augroup! ' . l:grp
+  endif
+endfunction
+
+function! vice#debug#on_buf_wipe(dst_bufnr) abort
+  call s:untrack_dst(a:dst_bufnr)
+endfunction
+
+function! vice#debug#get_state() abort
+  return deepcopy(s:active_dst)
+endfunction
+
+function! vice#debug#clear_pc(...) abort
+  let l:filter_src = a:0 > 0 ? a:1 : -1
+  let l:keys = keys(s:active_dst)
+  for l:key in l:keys
+    let l:entry = s:active_dst[l:key]
+    if l:filter_src != -1 && get(l:entry, 'src_bufnr', -1) != l:filter_src
+      continue
+    endif
+    let l:dst = str2nr(l:key)
+    if bufexists(l:dst)
+      call vice#compat#clear_debug_pc(l:dst)
+    endif
+    call s:untrack_dst(l:dst)
+  endfor
+endfunction
+
+function! vice#debug#set_pc(src_bufnr, src_lnum, ...) abort
+  let l:addr_raw = a:0 > 0 ? a:1 : ''
+  let l:addr_norm = s:norm_addr(l:addr_raw)
+  let l:src_lnum = type(a:src_lnum) == v:t_number ? a:src_lnum : str2nr(string(a:src_lnum))
+  call vice#debug#clear_pc(a:src_bufnr)
+
+  let l:applied = 0
+  let l:sess = vice#core#get_session(a:src_bufnr)
+  if !empty(l:sess)
+    let l:mirrors = get(l:sess, 'mirrors', {})
+    for l:pane in values(l:mirrors)
+      let l:dst = get(l:pane, 'dst_bufnr', -1)
+      if !bufexists(l:dst)
+        continue
+      endif
+      let l:res = get(l:pane, 'last_result', v:null)
+      let l:mappings = type(l:res) == v:t_dict ? get(l:res, 'mappings', {}) : {}
+      let l:lines = s:mapped_asm_lines(l:dst, l:mappings, l:src_lnum, l:addr_norm)
+      if !empty(l:lines)
+        call vice#compat#set_debug_pc(l:dst, l:lines)
+        call s:track_dst(a:src_bufnr, l:dst, l:lines)
+        let l:applied += 1
+      endif
+    endfor
+  endif
+
+  " Also highlight matching :ViceInspectBin disassembly buffers for this source buffer.
+  for l:info in getbufinfo({'bufloaded': 1})
+    let l:dst = l:info.bufnr
+    if getbufvar(l:dst, 'vice_inspect_src_bufnr', -1) != a:src_bufnr
+      continue
+    endif
+    let l:mappings = getbufvar(l:dst, 'vice_inspect_mappings', {})
+    if type(l:mappings) != v:t_dict || empty(l:mappings)
+      continue
+    endif
+    let l:lines = s:mapped_asm_lines(l:dst, l:mappings, l:src_lnum, l:addr_norm)
+    if !empty(l:lines)
+      call vice#compat#set_debug_pc(l:dst, l:lines)
+      call s:track_dst(a:src_bufnr, l:dst, l:lines)
+      let l:applied += 1
+    endif
+  endfor
+
+  return l:applied
+endfunction
