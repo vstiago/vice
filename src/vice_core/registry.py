@@ -33,6 +33,7 @@ from vice_core.adapters.python_dis import PythonDisAdapter
 from vice_core.adapters.rust import RustcAdapter
 from vice_core.adapters.spirv import SpirvAdapter
 from vice_core.adapters.sqlite_vdbe import SqliteVdbeAdapter
+from vice_core.adapters.swift import SwiftAdapter
 from vice_core.adapters.wasm import WasmAdapter
 from vice_core.adapters.zig import ZigAdapter
 from vice_core.compile_db import CompileDbTooLargeError, lookup_compile_flags
@@ -86,6 +87,7 @@ _FILETYPE_TO_LANG: dict[str, str] = {
     "go": "go",
     "golang": "go",
     "zig": "zig",
+    "swift": "swift",
     "sql": "sql",
     "javascript": "javascript",
     "js": "javascript",
@@ -117,6 +119,7 @@ _EXT_TO_LANG: dict[str, str] = {
     ".rs": "rust",
     ".go": "go",
     ".zig": "zig",
+    ".swift": "swift",
     ".sql": "sql",
     ".js": "javascript",
     ".mjs": "javascript",
@@ -183,6 +186,7 @@ class CompilerRegistry:
             self.register(LuaJitAdapter())
             self.register(AmdgpuAdapter(adapter_id="amdgpu", demangler=demangler))
             self.register(SpirvAdapter(adapter_id="spirv"))
+            self.register(SwiftAdapter(adapter_id="swift", demangler=demangler))
             self._aliases["clang++"] = "clang"
             self._aliases["g++"] = "gcc"
             self._aliases["ir"] = "llvm-ir"
@@ -223,6 +227,7 @@ class CompilerRegistry:
             self._aliases["glsl"] = "spirv"
             self._aliases["hlsl"] = "spirv"
             self._aliases["opencl"] = "spirv"
+            self._aliases["swiftc"] = "swift"
             if load_plugins:
                 plugin_adapters, plugin_errors = discover_plugin_adapters()
                 self._plugin_errors.extend(plugin_errors)

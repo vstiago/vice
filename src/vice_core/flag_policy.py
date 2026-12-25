@@ -824,6 +824,29 @@ SPIRV_POLICY = FlagPolicy(
     ),
 )
 
+SWIFT_POLICY = FlagPolicy(
+    name="swift",
+    style="gnu",
+    exact=frozenset(
+        {
+            "-g",
+            "-O",
+            "-Onone",
+            "-Osize",
+            "-Ounchecked",
+            "-whole-module-optimization",
+            "-enable-library-evolution",
+            "-parse-as-library",
+        }
+    ),
+    patterns=_re(r"-O(?:none|size|unchecked)?"),
+    value_flags=(
+        ValueFlag("-swift-version", regex_value(r"[456](?:\.[0-9]+)?"), joiners=()),
+        ValueFlag("-target", regex_value(r"[A-Za-z0-9_.-]{1,128}"), joiners=()),
+        ValueFlag("-D", is_macro_name),
+    ),
+)
+
 
 # ---------------------------------------------------------------------------
 # Project-flag denylists
