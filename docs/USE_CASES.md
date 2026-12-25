@@ -392,5 +392,38 @@ vice inspect build/libfoo.so hot_loop
 ```
 
 ### VS Code Integration (Thin Client, Zero LSP)
-Install or run the thin extension under [`editors/vscode/`](../editors/vscode/README.md) to get live side-by-side disassembly, synchronized line highlights, and flag switching over the exact same `vice serve` NDJSON worker.
+Install or run the thin extension under [`editors/vscode/`](../editors/vscode/README.md) to get live side-by-side disassembly, synchronized line highlights, remarks, source cost heatmaps, and flag switching over the exact same `vice serve` NDJSON worker.
+
+---
+
+## 10. Source Cost Heatmaps, Compiler Matrices & Latency Budgets (v0.6.0+)
+
+### Source-Side Cost Heatmap (`:ViceSourceHeat` / `vice cost`)
+Aggregate emitted instruction counts, encoded byte sizes (when available), and optional `llvm-mca` cycles back onto every source line — including inlined header callsites:
+```vim
+:ViceOpen clang -O2
+:ViceSourceHeat     " Shows gutter/line heat + [N insns · Bc · Kc] EOL badges & b:vice_status totals
+```
+From the CLI / CI:
+```bash
+vice cost src/hot_loop.cpp --compiler clang --args "-O2" --mca --format markdown
+```
+
+### Parallel Compiler & Version Matrix (`:ViceMatrix` / `vice matrix`)
+Compare multiple installed compilers, versioned toolchains (`gcc-13`, `clang-18`, Homebrew `llvm@N`, MSVC via `vswhere`), or user-owned `[[matrix]]` presets from `compilers.toml`:
+```vim
+:ViceMatrix gcc clang -O2
+" Best/worst rows are highlighted; press <CR> on any row to open its live mirror pane.
+```
+From the CLI:
+```bash
+vice matrix src/hot_loop.cpp --compilers gcc,clang --args "-O2" --mca --format markdown
+```
+
+### Engine Latency Regression Check (`scripts/bench_serve.py`)
+Verify `vice serve` stays within its offline latency budget:
+```bash
+python scripts/bench_serve.py --check benchmarks/serve_baseline.json --metric p50 --tolerance 200 --min-floor-ms 50
+```
+
 
