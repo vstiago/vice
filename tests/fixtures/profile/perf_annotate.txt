@@ -1,0 +1,8 @@
+ Percent |      Source code & Disassembly of app.elf for cycles
+----------------------------------------------------------------
+         :
+         : 0x0000000000401000 <compute>:
+    0.00 :   401000: push   rbp
+   12.50 :   401004: imul   eax, edi
+   62.50 :   401007: add    eax, 1
+   25.00 :   40100a: ret

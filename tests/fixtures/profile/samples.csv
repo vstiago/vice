@@ -1,0 +1,4 @@
+symbol,offset,samples,file,line,address
+compute,0x0,100,/src/app/math.cpp,10,0x401000
+compute,0x4,600,/src/app/math.cpp,11,0x401004
+compute,0x7,300,/src/app/helper.h,4,0x401007
