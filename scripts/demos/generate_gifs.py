@@ -1434,6 +1434,190 @@ def generate_matrix_gif() -> None:
     write_gif(ASSETS_DIR / "demo-matrix.gif", c_probe.width, c_probe.height, frames)
 
 
+def generate_profile_gif() -> None:
+    """Render :ViceProfile read-only hotspot overlay & quickfix summary (offline, stdlib-only)."""
+    src_lines = [
+        "int dot(const int* a, const int* b, int n) {",
+        "  int acc = 0;",
+        "  for (int i = 0; i < n; ++i) {",
+        "    acc += a[i] * b[i];",
+        "  }",
+        "  return acc;",
+        "}",
+    ]
+    asm_lines = [
+        ("dot:", "label", None),
+        ("  xor   eax, eax", "instruction", 1),
+        ("  test  edx, edx", "instruction", 2),
+        ("  jle   .L_done", "instruction", 2),
+        (".L_loop:", "label", None),
+        ("  mov   r8d, [rdi + rcx*4]", "instruction", 3),
+        ("  imul  r8d, [rsi + rcx*4]", "instruction", 3),
+        ("  add   eax, r8d", "instruction", 3),
+        ("  inc   rcx", "instruction", 2),
+        ("  cmp   rcx, rdx", "instruction", 2),
+        ("  jl    .L_loop", "instruction", 2),
+        (".L_done:", "label", None),
+        ("  ret", "instruction", 5),
+    ]
+    src_pane = PaneSpec(
+        title="dot.cpp — :ViceProfile perf.data dot",
+        lines=[(ln, i + 1) for i, ln in enumerate(src_lines)],
+        kind_by_row=["src"] * len(src_lines),
+        is_source=True,
+        badges={3: ("  [18.2%]", YELLOW), 4: ("  [74.5% hot]", RED), 6: ("  [7.3%]", GREEN)},
+        active_row=4,
+    )
+    asm_pane = PaneSpec(
+        title="vice://inspect/app (dot — mapped)",
+        lines=[(txt, ln) for txt, _, ln in asm_lines],
+        kind_by_row=[k for _, k, _ in asm_lines],
+        badges={6: ("  [19.1%]", YELLOW), 7: ("  [36.4% hot]", RED), 8: ("  [19.0%]", YELLOW)},
+        active_row=7,
+    )
+    cols, rows = 104, 17
+    frames: list[tuple[bytes, int]] = [
+        (
+            render_editor_frame(
+                cols,
+                rows,
+                "nvim dot.cpp",
+                [src_pane, asm_pane],
+                active_src_line=4,
+                cmdline=":ViceProfile perf.data dot",
+            ),
+            45,
+        ),
+        (
+            render_editor_frame(
+                cols,
+                rows,
+                "nvim dot.cpp — :ViceProfile (read-only)",
+                [src_pane, asm_pane],
+                active_src_line=4,
+                status_hint=" vice profile: 1204 samples | hot: dot.cpp:4 (74.5%) | quickfix ready",
+            ),
+            165,
+        ),
+    ]
+    c_probe = Canvas(cols, rows)
+    write_gif(ASSETS_DIR / "demo-profile.gif", c_probe.width, c_probe.height, frames)
+
+
+def generate_size_gif() -> None:
+    """Render :ViceSize foldable Section -> Namespace -> Symbol tree (offline, stdlib-only)."""
+    tree_lines = [
+        "; vice size: app.elf (sections: 18.4K, symbols: 6.2K)",
+        "; Press za to fold/unfold, <CR> on a symbol to inspect, q to close.",
+        "",
+        "== Sections (3)",
+        "  12.2K  .text",
+        "   4.1K  .rodata",
+        "   2.1K  .data",
+        "== Symbols by Namespace (4)",
+        "  [3.9K] std::vector<T> (2)",
+        "     2.4K  std::vector<int>::push_back(int const&)",
+        "     1.5K  std::vector<double>::push_back(double const&)",
+        "  [2.3K] app::engine (2)",
+        "     1.6K  app::engine::run()",
+        "     720B  app::engine::init()",
+    ]
+    pane = PaneSpec(
+        title="vice://size/app.elf [a3f19c2] (:ViceSize app.elf)",
+        lines=[(ln, None) for ln in tree_lines],
+        kind_by_row=[
+            "comment" if ln.startswith(";") else ("label" if ln.startswith("==") else "instruction")
+            for ln in tree_lines
+        ],
+        active_row=13,
+    )
+    cols, rows = 104, 17
+    frames: list[tuple[bytes, int]] = [
+        (
+            render_editor_frame(
+                cols,
+                rows,
+                "nvim app.elf",
+                [pane],
+                active_src_line=None,
+                cmdline=":ViceSize build/app.elf",
+            ),
+            45,
+        ),
+        (
+            render_editor_frame(
+                cols,
+                rows,
+                "nvim app.elf — :ViceSize tree",
+                [pane],
+                active_src_line=None,
+                status_hint=" fold: za  |  <CR> inspect _ZN3app6engine3runEv  |  q close",
+            ),
+            165,
+        ),
+    ]
+    c_probe = Canvas(cols, rows)
+    write_gif(ASSETS_DIR / "demo-size.gif", c_probe.width, c_probe.height, frames)
+
+
+def generate_inspect_mapped_gif() -> None:
+    """Render DWARF/PDB source-mapped :ViceInspectBin split pane (offline, stdlib-only)."""
+    src_lines = [
+        "int compute(int x, int y) {",
+        "  int t = x * 3 + 1;",
+        "  return t ^ (y << 2);",
+        "}",
+    ]
+    asm_lines = [
+        ("; DWARF v5 line table mapped (primary: compute.cpp)", "comment", None),
+        ("compute(int, int):", "label", None),
+        ("  401000: lea  eax, [rdi + rdi*2 + 1]", "instruction", 2),
+        ("  401004: shl  esi, 2", "instruction", 3),
+        ("  401007: xor  eax, esi", "instruction", 3),
+        ("  401009: ret", "instruction", 4),
+    ]
+    src_pane = PaneSpec(
+        title="compute.cpp",
+        lines=[(ln, i + 1) for i, ln in enumerate(src_lines)],
+        kind_by_row=["src"] * len(src_lines),
+        is_source=True,
+        active_row=3,
+    )
+    asm_pane = PaneSpec(
+        title="vice://inspect/app:compute (DWARF v5)",
+        lines=[(txt, ln) for txt, _, ln in asm_lines],
+        kind_by_row=[k for _, k, _ in asm_lines],
+        active_row=4,
+    )
+    cols, rows = 104, 15
+    frames: list[tuple[bytes, int]] = [
+        (
+            render_editor_frame(
+                cols,
+                rows,
+                "nvim compute.cpp",
+                [src_pane, asm_pane],
+                active_src_line=3,
+                cmdline=":ViceInspectBin build/app compute",
+            ),
+            45,
+        ),
+        (
+            render_editor_frame(
+                cols,
+                rows,
+                "nvim compute.cpp — :ViceInspectBin (source-mapped)",
+                [src_pane, asm_pane],
+                active_src_line=3,
+                status_hint=" inspect-bin:app:compute  |  DWARF v5 / PDB line mapping active",
+            ),
+            165,
+        ),
+    ]
+    c_probe = Canvas(cols, rows)
+    write_gif(ASSETS_DIR / "demo-inspect-mapped.gif", c_probe.width, c_probe.height, frames)
+
+
 def main() -> None:
     reg = CompilerRegistry()
     generate_live_sync_gif(reg)
@@ -1445,6 +1629,9 @@ def main() -> None:
     generate_remarks_gif()
     generate_source_heat_gif()
     generate_matrix_gif()
+    generate_profile_gif()
+    generate_size_gif()
+    generate_inspect_mapped_gif()
     for name in (
         "demo-live-sync.gif",
         "demo-compare.gif",
@@ -1455,6 +1642,9 @@ def main() -> None:
         "demo-remarks.gif",
         "demo-source-heat.gif",
         "demo-matrix.gif",
+        "demo-profile.gif",
+        "demo-size.gif",
+        "demo-inspect-mapped.gif",
     ):
         p = ASSETS_DIR / name
         print(f"Generated {p.relative_to(REPO_ROOT)} ({p.stat().st_size / 1024:.1f} KB)")

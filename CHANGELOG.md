@@ -7,6 +7,31 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ---
 
+## [0.7.0] - 2026-12-25 — M15 Release
+
+### Added
+- **DWARF / PDB Source Mapping for Linked Binaries (`:ViceInspectBin` / `vice inspect`)** (#277):
+  - **Pure `parsers/debug_lines.py`**: Stdlib-only parsers for DWARF v4/v5 (`llvm-dwarfdump --debug-line`, including LLVM 14–17 2-column rows), Windows PDB (`llvm-pdbutil`, section-aware to avoid `0001:`/`0002:` collisions), and `objdump -d -l` fallback with `end_sequence` gaps and `bisect_right` lookup (#278).
+  - **Source-Mapped Binary Inspection**: Additive `files`/`mappings` fields on `BinaryInspectResult`, workspace-confined sibling `.pdb` discovery (`lstat` symlink refusal), `--workspace-root` / `--no-debug-lines` CLI flags, and bidirectional `:ViceInspectBin` highlights that never clobber active `:ViceOpen` sessions (#279).
+- **Read-Only Profile Overlay (`:ViceProfile` / `vice profile` / MCP `profile_hotspots`)** (#280):
+  - **Pure `parsers/profile.py`**: Stdlib-only, overflow-safe parsers for `perf script`, `perf annotate --stdio`, and generic sample CSV with finite-float/digit guards (#281).
+  - **Sample-to-Line Mapping & Heat Buckets**: `src/vice_core/profile.py` maps samples onto disassembly/source lines (with `DebugLineTable` fallback) and reuses `source_cost._bucket_heat` (#282).
+  - **Read-Only Security Boundary**: Workspace-root confinement, symlink refusal, file-size cap, and streaming `Popen` + `ProcessTree` `perf script -i` execution — never invokes `perf record` (#283).
+  - **Editor, CLI & MCP**: `profile_overlay` RPC, `:ViceProfile [file] [symbol]` (`autoload/vice/profile.vim`, `<Plug>(ViceProfile)`, Lua `M.profile()`) with in-place `'vice profile'` quickfix, `vice profile` CLI, and 8th MCP tool `profile_hotspots` (#284, #285).
+- **Binary Size Attribution (`:ViceSize` / `vice size` / MCP `binary_size`)** (#286):
+  - **Pure `parsers/binary_size.py`**: Stdlib-only parsers for `nm -S` (demangled names with spaces), `llvm-size -A`, and `llvm-readobj --sections`, plus `(anonymous namespace)`-safe namespace extraction and balanced template-argument grouping (#287).
+  - **Analyzer, CI Gate & MCP**: Workspace-confined symlink-safe `src/vice_core/binary_size.py` (streaming `Popen` + `ProcessTree`, 16 MiB stdout / 64 KiB stderr caps), duplicate-safe `diff_binary_sizes()` rejecting non-finite thresholds, `size_report` RPC, `vice size [--diff] --fail-on-growth` CLI, and 9th MCP tool `binary_size` (#288).
+  - **Foldable `:ViceSize` Pane**: `autoload/vice/size.vim` (`Section -> Namespace -> Symbol` tree with `foldmethod=expr`, hashed buffer names to prevent basename collisions, `<CR>` jump to `:ViceInspectBin`, `<Plug>(ViceSize)`, Lua `M.size()`) (#289).
+- **Debugger PC Highlight in Mirror Panes** (#290):
+  - **Optional Neovim `nvim-dap` Listener**: `lua/vice/dap.lua` (zero hard dependency on `nvim-dap`, `dap_highlight` in `setup()`, generation-guarded `vim.schedule`, `ViceDebugPC` highlight in isolated `vice_debug_pc` namespace) supporting both `:ViceOpen` mirrors and stripped `:ViceInspectBin` disassembly panes via `instructionPointerReference` (#291).
+  - **Classic Vim `:Termdebug` Hook**: `autoload/vice/debug.vim` `vice#debug#sync_termdebug_pc()` and Vim-only `ViceTermdebugPC` augroup (`g:vice_termdebug_highlight`, zero-cost no-op when inactive) (#292).
+- **Docs, Security & Demo GIFs** (#293–#295): Synced `doc/vice.txt`, `README.md`, `docs/ARCHITECTURE.md`, `docs/USE_CASES.md`, `SECURITY.md`, `AGENTS.md`, `website/index.html`, regenerated `website/docs.html`, and added offline generators for `demo-profile.gif`, `demo-size.gif`, and `demo-inspect-mapped.gif`.
+
+### Fixed
+- Isolated `test_discover_linux_macos_and_dedup` from host Visual Studio `vswhere.exe` on Windows CI.
+
+---
+
 ## [0.6.0] - 2026-12-25 — M14 Release
 
 ### Added
