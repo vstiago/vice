@@ -7,6 +7,32 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ---
 
+## [0.8.0] - 2026-12-25 — M16 Release
+
+### Added
+- **Reusable Composite GitHub Action & `.vice-ci.toml` (`vice ci-check`)** (#296–#299):
+  - `src/vice_core/ci_manifest.py` (TOCTOU-safe `O_NOFOLLOW` + `fstat` reader, isolated `WorkspaceTrustStore`, default-deny flag validation, Markdown breakout escaping) and `vice ci-check` CLI.
+  - Composite `action.yml` with fail-closed exit-code handling, bot-only sticky PR comments, leading-dash `VICE_REF` guard, and `.github/workflows/action-selftest.yml`.
+- **Bytecode Backends & Trust-Gated JIT Plugin** (#300–#303):
+  - `node-v8` (`parsers/v8_bytecode.py`, `adapters/node_v8.py`): compile-only `new vm.Script()` with `--no-lazy`, per-run random nonce markers, cleared `NODE_OPTIONS`, and `NODE_V8_POLICY`.
+  - `luajit` (`parsers/luajit.py`, `adapters/luajit.py`): compile-and-list `luajit -bl` with `project_args` forwarding and `LUAJIT_POLICY`.
+  - Out-of-core `examples/vice-jit-plugin/` for `.NET RyuJIT` (`VICE_DOTNET_TRUST_EXEC=1`) and `Julia code_native` (`VICE_JULIA_TRUST_EXEC=1`).
+- **GPU Beyond CUDA: AMDGPU, SPIR-V & Expanded Opcodes** (#304–#307):
+  - `amdgpu` (`parsers/amdgpu.py`, `adapters/amdgpu.py`): GCN/RDNA parser & `hipcc`/`clang -x hip` adapter with `AMDGPU_POLICY` (`gfx90a`/`gfx90c`/`gfx1100`).
+  - `spirv` (`parsers/spirv.py`, `adapters/spirv.py`): `spirv-dis` parser with `OpString`/`OpSource`/`OpLine`/`OpNoLine`, `glslangValidator`/`dxc`/`clspv` frontends, and `SPIRV_POLICY`.
+  - Expanded `data/opcodes.json` to **326 opcodes across 9 ISAs** (+20 AMDGPU, +20 SPIR-V) with `%id = Op...` extraction, `_e32`/`_e64`/`_dpp`/`_sdwa`/`_vop3`/`_vop3p` fallback, and updated MCP `explain_opcode` schema.
+- **More Native Languages (28 Total Built-in Adapters)** (#308–#312):
+  - `swift` (`swiftc -emit-assembly -g`, batched `swift-demangle`, `SWIFT_POLICY`), `ocaml` (`ocamlopt -S -g -c`, `caml*` symbol cleanup, `OCAML_POLICY`), `haskell` / auxiliary `haskell-core` (`parsers/ghc.py` with O(n) banner parser, `.lhs` preservation, safe-extension `HASKELL_POLICY` blocking TemplateHaskell/QuasiQuotes/CPP), `nim` (anchored `nimcache` lookup, `NIM_POLICY`), and `odin` (`ODIN_POLICY`).
+- **Editor Ecosystem: VS Code Publishing & Emacs Client** (#313–#315):
+  - `.github/workflows/release.yml`: VSIX packaging and opt-in VS Code Marketplace (`VSCODE_PUBLISH`/`VSCE_PAT`) & Open VSX (`OPENVSX_PUBLISH`/`OVSX_PAT`) publishing.
+  - Zero-external-dep Emacs 27.1+ client (`editors/emacs/vice.el`), 11 offline ERT tests (`editors/emacs/vice-test.el`), `editors/emacs/README.md`, and strict byte-compile + ERT `emacs-client` CI job.
+- **Docs, Website & Demo GIFs** (#316–#318): Synced docs/SECURITY/AGENTS/website to 28 adapters & 326 opcodes/9 ISAs, regenerated `website/docs.html`, and added offline generators for `demo-action-comment.gif`, `demo-gpu-spirv.gif`, and `demo-emacs.gif`.
+
+### Fixed
+- Normalized Windows path separators in `test_headless_editor_vice_size`.
+
+---
+
 ## [0.7.0] - 2026-12-25 — M15 Release
 
 ### Added

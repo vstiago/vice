@@ -3,7 +3,7 @@
 ;; Copyright (C) 2026 vstiago
 ;; Author: vstiago
 ;; URL: https://github.com/vstiago/vice
-;; Version: 0.7.0
+;; Version: 0.8.0
 ;; Package-Requires: ((emacs "27.1"))
 ;; Keywords: languages, tools, assembly, compiler
 

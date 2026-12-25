@@ -2,7 +2,7 @@
   "name": "vice-vscode",
   "displayName": "vice — Interactive Compiler Explorer",
   "description": "Live assembly, LLVM IR, CUDA PTX/SASS, MLIR, and bytecode inspector powered by vice-core (NDJSON JSON-RPC 2.0).",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "publisher": "vstiago",
   "license": "MIT",
   "repository": {
