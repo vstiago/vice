@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import shutil
 from pathlib import Path
 
 import pytest
@@ -112,7 +111,7 @@ def test_nim_odin_policies_and_registry() -> None:
     assert (r := reg2.resolve("auto", source_path="b.odin")) is not None and r.id == "odin"
 
 
-@pytest.mark.skipif(shutil.which("nim") is None, reason="nim not installed")
+@pytest.mark.requires_tool("nim")
 def test_nim_live() -> None:
     adapter = NimAdapter()
     req = CompileRequest(
@@ -125,7 +124,7 @@ def test_nim_live() -> None:
     assert any(ln.kind == "instruction" for ln in adapter.parse_assembly(res.stdout, req).lines)
 
 
-@pytest.mark.skipif(shutil.which("odin") is None, reason="odin not installed")
+@pytest.mark.requires_tool("odin")
 def test_odin_live() -> None:
     from vice_core.runner import run_command_spec
 

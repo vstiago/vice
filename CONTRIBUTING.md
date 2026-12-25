@@ -56,9 +56,9 @@ Editor tests run against every Vim/Neovim found on `PATH`. To target one binary,
 | Job | What runs |
 | --- | --- |
 | `lint` | ruff (check + format) over `src tests scripts`, mypy `--strict` |
-| `python-core` | unit tests on Linux, Windows and macOS × Python 3.11-3.13 (3.14 allowed to fail) |
-| `live-toolchains` | Linux: gcc, clang/LLVM (incl. llvm-mca), rustc, Go, Zig, JDK, plus the coverage gate. Windows: MSVC (`cl`) and LLVM clang. macOS: Apple clang |
-| `editor-headless` | Vim v8.2 / v9.0 / stable and Neovim v0.10 / stable / nightly on Linux, Windows and macOS |
+| `python-core` | unit tests on Linux & Windows × Python 3.11-3.13 (3.14 allowed to fail), and macOS × Python 3.12 |
+| `live-toolchains` | Linux: gcc, clang/LLVM (incl. llvm-mca), rustc, Go, Zig, JDK, LuaJIT, SPIR-V (`glslangValidator`/`spirv-dis`), OCaml, Nim, Node.js, plus the coverage gate. Windows: MSVC (`cl`) and LLVM clang. macOS: Apple clang |
+| `editor-headless` | Vim v8.2 / v9.0 / stable and Neovim v0.10 / stable / nightly on Linux & Windows; Vim stable and Neovim stable on macOS |
 | `package-build` | sdist + wheel build and installed-wheel smoke test on Linux and Windows |
 
 ## Pull requests
