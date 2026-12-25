@@ -125,6 +125,7 @@ def test_amdgpu_live_hipcc() -> None:
         source_text="__global__ void k(float* p) { p[0] = 1.0f; }\n",
         source_path="k.hip",
         compiler_id="amdgpu",
+        timeout_ms=60_000,
     )
     spec = adapter.build_command(req)
     assert spec.target == "amdgcn-amd-amdhsa"

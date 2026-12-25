@@ -71,6 +71,8 @@ def _run_editor_script(
     source_file: Path = SAMPLE_CPP,
     extra_env: dict[str, str] | None = None,
 ) -> dict[str, object]:
+    if _MATRIX_EDITOR and editor != _MATRIX_EDITOR:
+        pytest.skip(f"editor matrix cell targets {_MATRIX_EDITOR}")
     exe = _find_editor(editor)
     if exe is None:
         pytest.skip(f"{editor} is not installed on this machine")

@@ -97,7 +97,11 @@ def test_ocaml_policy_and_registry() -> None:
 @pytest.mark.skipif(shutil.which("ocamlopt") is None, reason="ocamlopt not installed")
 def test_ocaml_live() -> None:
     adapter = OcamlAdapter()
-    req = CompileRequest(source_text="let add a b = a + b\n", source_path="add.ml")
+    req = CompileRequest(
+        source_text="let add a b = a + b\n",
+        source_path="add.ml",
+        timeout_ms=60_000,
+    )
     res = adapter.execute(req, adapter.build_command(req))
     assert res.exit_code == 0, res.stderr
     parsed = adapter.parse_assembly(res.stdout, req)

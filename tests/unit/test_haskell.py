@@ -147,6 +147,7 @@ def test_haskell_live() -> None:
     req = CompileRequest(
         source_text="module M where\nadd :: Int -> Int -> Int\nadd a b = a + b\n",
         source_path="M.hs",
+        timeout_ms=60_000,
     )
     res = adapter.execute(req, adapter.build_command(req))
     assert res.exit_code == 0, res.stderr

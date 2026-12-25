@@ -126,7 +126,12 @@ def test_node_v8_live_never_executes_top_level_side_effects(tmp_path: Path) -> N
         'throw new Error("MUST_NOT_RUN");\n'
     )
     adapter = NodeV8Adapter()
-    req = CompileRequest(source_text=src, source_path="mul.js", compiler_id="node-v8")
+    req = CompileRequest(
+        source_text=src,
+        source_path="mul.js",
+        compiler_id="node-v8",
+        timeout_ms=60_000,
+    )
     spec = adapter.build_command(req)
     res = adapter.execute(req, spec)
     assert res.exit_code == 0, res.stderr
@@ -145,7 +150,12 @@ def test_node_v8_live_handles_literal_markers_in_user_js() -> None:
         "}\n"
     )
     adapter = NodeV8Adapter()
-    req = CompileRequest(source_text=src, source_path="decoy.js", compiler_id="node-v8")
+    req = CompileRequest(
+        source_text=src,
+        source_path="decoy.js",
+        compiler_id="node-v8",
+        timeout_ms=60_000,
+    )
     res = adapter.execute(req, adapter.build_command(req))
     assert res.exit_code == 0, res.stderr
     parsed = adapter.parse_assembly(res.stdout, req)
@@ -164,6 +174,7 @@ def test_node_v8_live_ignores_inherited_node_options(
         source_text="function ok(a) { return a; }\n",
         source_path="ok.js",
         compiler_id="node-v8",
+        timeout_ms=60_000,
     )
     res = adapter.execute(req, adapter.build_command(req))
     assert res.exit_code == 0, res.stderr

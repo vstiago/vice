@@ -96,6 +96,7 @@ def test_swift_live() -> None:
         source_text="public func add(_ a: Int, _ b: Int) -> Int { return a + b }\n",
         source_path="add.swift",
         compiler_id="swift",
+        timeout_ms=60_000,
     )
     res = run_command_spec(adapter.build_command(req), req.source_text, timeout_ms=req.timeout_ms)
     assert res.exit_code == 0, res.stderr

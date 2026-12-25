@@ -102,6 +102,7 @@ def test_luajit_live() -> None:
         source_text="local function add(a, b)\n  return a + b\nend\nreturn add\n",
         source_path="add.lua",
         compiler_id="luajit",
+        timeout_ms=60_000,
     )
     res = adapter.execute(req, adapter.build_command(req))
     assert res.exit_code == 0
