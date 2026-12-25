@@ -115,13 +115,15 @@ def test_nim_odin_policies_and_registry() -> None:
 def test_nim_live() -> None:
     adapter = NimAdapter()
     req = CompileRequest(
-        source_text="proc add*(a, b: int): int = a + b\n",
+        source_text="proc add*(a, b: int): int {.exportc.} = a + b\n",
         source_path="add.nim",
         timeout_ms=60_000,
     )
     res = adapter.execute(req, adapter.build_command(req))
     assert res.exit_code == 0, res.stderr
-    assert any(ln.kind == "instruction" for ln in adapter.parse_assembly(res.stdout, req).lines)
+    assert any(ln.kind == "instruction" for ln in adapter.parse_assembly(res.stdout, req).lines), (
+        res.stdout[:500]
+    )
 
 
 @pytest.mark.requires_tool("odin")
