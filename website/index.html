@@ -36,13 +36,13 @@
     "@type": "SoftwareApplication",
     "name": "vice",
     "alternateName": "vice-core",
-    "description": "Fast, local-first live Compiler Explorer for Vim (8.2+/9+), Neovim (0.10+), and VS Code with 18 built-in compiler and bytecode adapters (including CUDA PTX/SASS & MLIR), 286 offline opcodes across 7 ISAs, CFG jump arrows, MCA heatmaps, CI codegen regression guard, and zero-dependency MCP v3 server.",
+    "description": "Fast, local-first live Compiler Explorer for Vim (8.2+/9+), Neovim (0.10+), VS Code, and Emacs with 28 built-in compiler, GPU, and bytecode adapters (incl. CUDA, AMDGPU, SPIR-V, MLIR, V8, LuaJIT, Swift, OCaml, Haskell, Nim, Odin), 326 offline opcodes across 9 ISAs, reusable GitHub Action, CFG jump arrows, MCA heatmaps, and zero-dependency MCP v3 server.",
     "applicationCategory": "DeveloperApplication",
     "operatingSystem": "Linux, Windows, macOS",
-    "softwareVersion": "0.7.0",
+    "softwareVersion": "0.8.0",
     "url": "https://vstiago.github.io/vice/",
     "codeRepository": "https://github.com/vstiago/vice",
-    "downloadUrl": "https://github.com/vstiago/vice/releases/tag/v0.7.0",
+    "downloadUrl": "https://github.com/vstiago/vice/releases/tag/v0.8.0",
     "license": "https://opensource.org/licenses/MIT",
     "image": "https://vstiago.github.io/vice/assets/og-card.png",
     "author": {
@@ -502,7 +502,7 @@
       <a class="brand" href="#">
         <span class="brand-mark">v</span>
         <span>vice</span>
-        <span class="version-pill">v0.7.0</span>
+        <span class="version-pill">v0.8.0</span>
       </a>
       <nav class="links" aria-label="Primary">
         <a href="#demos">Demos</a>
@@ -519,10 +519,10 @@
   <main>
     <section class="hero">
       <div class="container">
-        <div class="hero-eyebrow">Vim 8.2+/9+ &bull; Neovim 0.10+ &bull; VS Code &bull; Linux, Windows &amp; macOS</div>
+        <div class="hero-eyebrow">Vim 8.2+/9+ &bull; Neovim 0.10+ &bull; VS Code &bull; Emacs &bull; Linux, Windows &amp; macOS</div>
         <h1>Local <span class="gradient-text">Compiler Explorer</span> inside Your Editor</h1>
         <p class="hero-sub">
-          Inspect live demangled assembly, CUDA PTX/SASS, MLIR, LLVM IR, LLVM-MCA heatmaps, WebAssembly, Python/JVM/SQLite bytecode, and optimization passes as you type. No web APIs, no uploading private code, and <strong>zero runtime Python dependencies</strong>.
+          Inspect live demangled assembly, CUDA PTX/SASS, AMDGPU, SPIR-V, MLIR, LLVM IR, LLVM-MCA heatmaps, WebAssembly, V8/LuaJIT/Python/JVM/SQLite bytecode, and optimization passes as you type. No web APIs, no uploading private code, and <strong>zero runtime Python dependencies</strong>.
         </p>
         <div class="cta-row">
           <a class="btn btn-primary" href="#install">Install in 30s</a>
@@ -531,15 +531,15 @@
         </div>
         <div class="stats-bar">
           <div class="stat">
-            <div class="stat-num">18</div>
+            <div class="stat-num">28</div>
             <div class="stat-label">Built-in adapters</div>
           </div>
           <div class="stat">
-            <div class="stat-num">286</div>
+            <div class="stat-num">326</div>
             <div class="stat-label">Offline opcodes</div>
           </div>
           <div class="stat">
-            <div class="stat-num">7</div>
+            <div class="stat-num">9</div>
             <div class="stat-label">MCP v3 AI tools</div>
           </div>
           <div class="stat">
@@ -632,20 +632,30 @@
         <div class="grid">
           <article class="card">
             <span class="card-tag tag-blue">Languages &amp; Targets</span>
-            <h3>18 Built-in Adapters + Plugins</h3>
-            <p>Auto-routes by filetype and handles Linux ELF DWARF v4/v5, Windows COFF/CodeView, MSVC <code>/FAcs</code>, macOS Mach-O, AArch64/RISC-V, CUDA PTX/SASS, and MLIR.</p>
+            <h3>28 Built-in Adapters + Plugins</h3>
+            <p>Auto-routes by filetype and handles ELF DWARF v4/v5, Windows COFF/CodeView, MSVC <code>/FAcs</code>, Mach-O, AArch64/RISC-V, CUDA PTX/SASS, AMDGPU, SPIR-V, MLIR, V8, LuaJIT, Swift, OCaml, Haskell, Nim, and Odin.</p>
             <div class="pill-list">
               <span class="pill">clang</span>
               <span class="pill">gcc</span>
               <span class="pill">msvc</span>
               <span class="pill">cuda-ptx</span>
               <span class="pill">cuda-sass</span>
+              <span class="pill">amdgpu</span>
+              <span class="pill">spirv</span>
               <span class="pill">mlir</span>
               <span class="pill">llvm-ir</span>
               <span class="pill">llvm-mca</span>
               <span class="pill">rustc</span>
               <span class="pill">go</span>
               <span class="pill">zig</span>
+              <span class="pill">swift</span>
+              <span class="pill">ocaml</span>
+              <span class="pill">haskell</span>
+              <span class="pill">haskell-core</span>
+              <span class="pill">nim</span>
+              <span class="pill">odin</span>
+              <span class="pill">node-v8</span>
+              <span class="pill">luajit</span>
               <span class="pill">wasm</span>
               <span class="pill">java</span>
               <span class="pill">python-dis</span>
@@ -659,7 +669,7 @@
           <article class="card">
             <span class="card-tag tag-purple">Interactive UX</span>
             <h3>Deep Codegen Inspection</h3>
-            <p>Press <code>K</code> for 286 offline opcodes across 7 ISAs, toggle CFG jump arrows (<code>:ViceToggleJumps</code>), MCA heatmaps (<code>:ViceMcaHeatmap</code>), and inlined callsites (<code>:ViceShowInlined</code> / <code>gD</code>), diff against Git (<code>:ViceSnapshot git HEAD~1</code>), inspect DWARF/PDB-mapped binaries (<code>:ViceInspectBin</code>), overlay profiles (<code>:ViceProfile</code>), explore size trees (<code>:ViceSize</code>), and step through LLVM/MLIR passes (<code>:VicePasses</code>).</p>
+            <p>Press <code>K</code> for 326 offline opcodes across 9 ISAs, toggle CFG jump arrows (<code>:ViceToggleJumps</code>), MCA heatmaps (<code>:ViceMcaHeatmap</code>), and inlined callsites (<code>:ViceShowInlined</code> / <code>gD</code>), diff against Git (<code>:ViceSnapshot git HEAD~1</code>), inspect DWARF/PDB-mapped binaries (<code>:ViceInspectBin</code>), overlay profiles (<code>:ViceProfile</code>), explore size trees (<code>:ViceSize</code>), and step through LLVM/MLIR passes (<code>:VicePasses</code>).</p>
           </article>
 
           <article class="card">
@@ -854,7 +864,7 @@ vice mcp --workspace-root .</code></pre>
               </tr>
               <tr>
                 <td><code>:ViceExplain [mnemonic]</code> (<code>K</code>)</td>
-                <td>Offline opcode reference: 286 opcodes across 7 ISAs (x86-64, ARM64, RISC-V, PTX, Python, JVM, WASM).</td>
+                <td>Offline opcode reference: 326 opcodes across 9 ISAs (x86-64, ARM64, RISC-V, PTX, AMDGPU, SPIR-V, Python, JVM, WASM).</td>
               </tr>
               <tr>
                 <td><code>:VicePreprocess [flags...]</code></td>

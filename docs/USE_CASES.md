@@ -344,7 +344,7 @@ Configure any MCP-compatible AI agent (Claude Code, Cursor, Antigravity, etc.):
 | `compare_compilers` | Side-by-side comparison of two compiler/flag specs + label-normalized semantic diff. |
 | `compare_implementations` | Before/after diff of two code versions with instruction, branch, call, SIMD, and optional `llvm-mca` RThroughput deltas + Markdown summary. |
 | `analyze_performance` | Combined instruction/branch/SIMD metrics + `llvm-mca` IPC/cycles/RThroughput + structured Schema v1.x optimization remarks (Clang optimization records, GCC `-fopt-info`, rustc `-C remark`; `remarks` = `missed`/`passed`/`analysis`/`all`, optional `remarks_pattern` `\|`-separated literals or `fnmatch` globs) with `remarks_summary` counts in one call. `compile_code` also accepts an opt-in `remarks` mode. |
-| `explain_opcode` | Offline ISA reference across x86-64, ARM64, RISC-V, CUDA PTX, Python, JVM, and WebAssembly (286 instructions). |
+| `explain_opcode` | Offline ISA reference across x86-64, ARM64, RISC-V, CUDA PTX, AMDGPU, SPIR-V, Python, JVM, and WebAssembly (326 instructions). |
 | `list_compilers` | Discovered local compilers, target triples, and availability status. |
 | `inspect_binary` | Workspace-confined symbol listing and DWARF/PDB source-mapped disassembly of `.o`/`.so`/ELF/Mach-O/PE binaries. |
 | `profile_hotspots` | Read-only, workspace-confined hotspot overlay from `perf script`, `perf annotate`, or sample CSV (symlink refusal, never runs `perf record`). |

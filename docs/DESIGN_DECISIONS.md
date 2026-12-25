@@ -24,9 +24,9 @@ flowchart LR
         Registry["CompilerRegistry\n(language-first auto + plugins + compilers.toml)"]
         Trust["WorkspaceTrustStore\n(TOCTOU-free SHA-256 + .rsp containment)"]
         Runner["runner.py\n(shell=False, CREATE_NO_WINDOW, cancel/timeout)"]
-        Adapters["18 Built-in Adapters\n(clang, gcc, cuda-ptx, cuda-sass, mlir,\nllvm-ir, llvm-mca, wasm, rustc, msvc, go,\nzig, objdump, preprocess, python-dis,\npython-ast, java, sqlite)"]
+        Adapters["28 Built-in Adapters\n(clang, gcc, cuda-ptx, cuda-sass, amdgpu, spirv,\nmlir, llvm-ir, llvm-mca, wasm, rustc, msvc, go,\nzig, swift, ocaml, haskell, haskell-core, nim, odin,\nnode-v8, luajit, objdump, preprocess, python-dis,\npython-ast, java, sqlite)"]
         Parsers["Pure Parsers + CFG + Semantic Diff + Opt Pipeline\n(DWARF4/5, CodeView, PTX/SASS, MLIR, LLVM IR, bytecode)"]
-        Data["Lazy data/opcodes.json (286 opcodes / 7 ISAs)\n+ Batched Demangler (dbghelp / llvm-cxxfilt)"]
+        Data["Lazy data/opcodes.json (326 opcodes / 9 ISAs)\n+ Batched Demangler (dbghelp / llvm-cxxfilt)"]
 
         Transport --> Registry
         Registry --> Trust
@@ -130,7 +130,7 @@ flowchart LR
 - **Decision:**
   - `CompilerRegistry.resolve("auto")` filters adapters by inferred source language **first**, only calling `detect()` on matching candidates.
   - `process_utils.py` caches compiler version/target probes in a thread-safe process-wide map keyed by `(executable, mtime_ns)` and skips `-dumpmachine` on non-GCC/Clang tools like `javac`.
-  - Static ISA reference tables live in packaged `src/vice_core/data/opcodes.json` (**286 instructions across 7 ISAs**: x86-64, ARM64, RISC-V, CUDA PTX, Python, JVM, and WebAssembly) and load lazily on the first `explain_opcode()` call via `importlib.resources`.
+  - Static ISA reference tables live in packaged `src/vice_core/data/opcodes.json` (**326 instructions across 9 ISAs**: x86-64, ARM64, RISC-V, CUDA PTX, AMDGPU, SPIR-V, Python, JVM, and WebAssembly) and load lazily on the first `explain_opcode()` call via `importlib.resources`.
 
 ---
 
