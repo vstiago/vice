@@ -336,17 +336,19 @@ Configure any MCP-compatible AI agent (Claude Code, Cursor, Antigravity, etc.):
 }
 ```
 
-`vice mcp` exposes **7 tools** that let AI agents verify optimizations with real compiler facts instead of guessing:
+`vice mcp` exposes **9 tools** that let AI agents verify optimizations with real compiler facts instead of guessing:
 
 | MCP Tool | What It Gives the Agent |
 |---|---|
 | `compile_code` | Schema v1 assembly/IR/CUDA/MLIR/bytecode output, exact source↔output mappings, and diagnostics. |
 | `compare_compilers` | Side-by-side comparison of two compiler/flag specs + label-normalized semantic diff. |
 | `compare_implementations` | Before/after diff of two code versions with instruction, branch, call, SIMD, and optional `llvm-mca` RThroughput deltas + Markdown summary. |
-| `analyze_performance` | Combined instruction/branch/SIMD metrics + `llvm-mca` IPC/cycles/RThroughput + structured Schema v1.x optimization remarks (Clang optimization records, GCC `-fopt-info`, rustc `-C remark`; `remarks` = `missed`/`passed`/`analysis`/`all`, optional `remarks_pattern` pass regex) with `remarks_summary` counts in one call. `compile_code` also accepts an opt-in `remarks` mode. |
+| `analyze_performance` | Combined instruction/branch/SIMD metrics + `llvm-mca` IPC/cycles/RThroughput + structured Schema v1.x optimization remarks (Clang optimization records, GCC `-fopt-info`, rustc `-C remark`; `remarks` = `missed`/`passed`/`analysis`/`all`, optional `remarks_pattern` `\|`-separated literals or `fnmatch` globs) with `remarks_summary` counts in one call. `compile_code` also accepts an opt-in `remarks` mode. |
 | `explain_opcode` | Offline ISA reference across x86-64, ARM64, RISC-V, CUDA PTX, Python, JVM, and WebAssembly (286 instructions). |
 | `list_compilers` | Discovered local compilers, target triples, and availability status. |
-| `inspect_binary` | Workspace-confined symbol listing and single-symbol disassembly of `.o`/`.so`/ELF/Mach-O/PE binaries. |
+| `inspect_binary` | Workspace-confined symbol listing and DWARF/PDB source-mapped disassembly of `.o`/`.so`/ELF/Mach-O/PE binaries. |
+| `profile_hotspots` | Read-only, workspace-confined hotspot overlay from `perf script`, `perf annotate`, or sample CSV (symlink refusal, never runs `perf record`). |
+| `binary_size` | Workspace-confined section/namespace/symbol size attribution and optional `--diff` regression delta reporting (symlink refusal, capped streaming). |
 
 An agent can autonomously loop:
 1. Call `analyze_performance` on a hot function → see the `missed` remark reason (e.g. `loop-vectorize: loop not vectorized`) and `Block RThroughput`.
