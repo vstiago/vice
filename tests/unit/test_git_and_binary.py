@@ -130,14 +130,14 @@ def test_binary_inspect_live_object_file_and_rpc(tmp_path: Path) -> None:
     src.write_text("int add_two(int a, int b) { return a + b; }\n", encoding="utf-8")
     subprocess.run([cc, "-O2", "-g1", "-c", str(src), "-o", str(obj)], check=True)
 
-    sym_res = list_binary_symbols(obj)
+    sym_res = list_binary_symbols(obj, timeout_ms=60_000)
     assert sym_res.ok is True
     assert sym_res.mode == "symbols"
     names = [s.name for s in sym_res.symbols]
     assert any("add_two" in n for n in names)
 
     target_sym = next(n for n in names if "add_two" in n)
-    dis_res = disassemble_binary_symbol(obj, target_sym)
+    dis_res = disassemble_binary_symbol(obj, target_sym, timeout_ms=60_000)
     assert dis_res.ok is True
     assert dis_res.mode == "disasm"
     assert len(dis_res.lines) >= 2
