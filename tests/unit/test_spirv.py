@@ -82,11 +82,103 @@ def test_spirv_execute_forwards_project_args(monkeypatch: pytest.MonkeyPatch) ->
     assert captured[1].argv[0] == "/usr/bin/spirv-dis"
 
 
+def test_parse_spirv_edge_cases() -> None:
+    raw = (
+        '%9 = OpString "frag.glsl"\n'
+        "OpSource GLSL 450 %9\n"
+        "%main = OpFunction %void None %ft\n"
+        "%entry = OpLabel\n"
+        "OpLine %unknown 99 0\n"
+        "%1 = OpLoad %float %a\n"
+        "OpLine %9 12 3\n"
+        "%2 = OpFAdd %float %1 %1\n"
+        "OpNoLine\n"
+        "OpReturn\n"
+        "OpFunctionEnd\n"
+    )
+    parsed = parse_spirv_disassembly(raw, primary_file="frag.glsl")
+    insns = [ln for ln in parsed.lines if ln.kind == "instruction"]
+    load = next(ln for ln in insns if "OpLoad" in ln.text)
+    assert load.source_line is None
+    fadd = next(ln for ln in insns if "OpFAdd" in ln.text)
+    assert fadd.source_line == 12 and fadd.source_col == 3
+    ret = next(ln for ln in insns if "OpReturn" in ln.text)
+    assert ret.source_line is None
+
+
+def test_spirv_execute_preserves_stage_and_profile_flags(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: list[CommandSpec] = []
+
+    def _fake_run(
+        spec: CommandSpec,
+        source_text: str,
+        *,
+        timeout_ms: int,
+        max_output_bytes: int,
+        cancel_event: object = None,
+    ) -> RunResult:
+        captured.append(spec)
+        for flag in ("-o", "-Fo"):
+            if flag in spec.argv:
+                Path(spec.argv[spec.argv.index(flag) + 1]).write_bytes(b"spv")
+        return RunResult(exit_code=0, stdout="", stderr="", raw_bytes=0)
+
+    monkeypatch.setattr(spirv_mod, "run_command_spec", _fake_run)
+
+    # glslangValidator preserves -S frag
+    gl = SpirvAdapter(
+        frontend_override="/usr/bin/glslangValidator",
+        disassembler_override="/usr/bin/spirv-dis",
+    )
+    gl_req = CompileRequest(source_text="void main() {}", source_path="s.frag", extra_args=("-Od",))
+    gl_spec = gl.build_command(gl_req, project_args=("-S", "frag"))
+    assert gl.execute(gl_req, gl_spec).exit_code == 0
+    assert "-S" in captured[0].argv and "frag" in captured[0].argv
+    assert "-Od" in captured[0].argv
+
+    # dxc preserves -T ps_6_0
+    captured.clear()
+    dxc = SpirvAdapter(
+        frontend_override="/usr/bin/dxc",
+        disassembler_override="/usr/bin/spirv-dis",
+    )
+    dxc_req = CompileRequest(source_text="void main() {}", source_path="s.hlsl")
+    dxc_spec = dxc.build_command(dxc_req, project_args=("-T", "ps_6_0"))
+    assert dxc.execute(dxc_req, dxc_spec).exit_code == 0
+    assert "-T" in captured[0].argv and "ps_6_0" in captured[0].argv
+    assert "cs_6_0" not in captured[0].argv
+
+    # clspv forwards project_args
+    captured.clear()
+    cl = SpirvAdapter(
+        frontend_override="/usr/bin/clspv",
+        disassembler_override="/usr/bin/spirv-dis",
+    )
+    cl_req = CompileRequest(source_text="kernel void k() {}", source_path="k.cl")
+    cl_spec = cl.build_command(cl_req, project_args=("-O2",))
+    assert cl.execute(cl_req, cl_spec).exit_code == 0
+    assert "-O2" in captured[0].argv
+
+
 def test_spirv_registry_aliases() -> None:
     reg = CompilerRegistry(user_config_path=Path(os.devnull), load_plugins=False)
     for alias in ("spirv", "spv", "spirv-dis", "glslang", "vulkan", "glsl", "hlsl", "opencl"):
         adapter = reg.get(alias)
         assert adapter is not None and adapter.id == "spirv"
+    reg2 = CompilerRegistry(
+        user_config_path=Path(os.devnull), load_defaults=False, load_plugins=False
+    )
+    reg2.register(
+        SpirvAdapter(
+            frontend_override="/usr/bin/glslangValidator",
+            disassembler_override="/usr/bin/spirv-dis",
+        )
+    )
+    for name in ("a.comp", "b.glsl", "c.vert", "d.frag", "e.hlsl", "f.cl"):
+        resolved = reg2.resolve("auto", source_path=name)
+        assert resolved is not None and resolved.id == "spirv"
 
 
 @pytest.mark.skipif(

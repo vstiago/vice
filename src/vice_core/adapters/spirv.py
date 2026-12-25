@@ -170,16 +170,7 @@ class SpirvAdapter:
             out_idx = argv.index(out_flag)
         except ValueError:
             return tuple(fallback)
-        if fe_kind.startswith("dxc"):
-            start = 3
-            if start + 1 < out_idx and argv[start] == "-T":
-                start += 2
-        elif fe_kind.startswith("clspv"):
-            start = 2
-        else:
-            start = 3
-            if start + 1 < out_idx and argv[start] == "-S":
-                start += 2
+        start = 2 if fe_kind.startswith("clspv") else 3
         return tuple(argv[start:out_idx]) if start <= out_idx else tuple(fallback)
 
     def execute(

@@ -771,7 +771,7 @@ LUAJIT_POLICY = FlagPolicy(
     patterns=_re(r"-O[0-3]?", r"-j(?:on|off)"),
 )
 
-_AMDGPU_ARCH_RE = r"gfx[0-9]{3,4}[a-z0-9:+-]*"
+_AMDGPU_ARCH_RE = r"gfx[0-9]{2,4}[a-z0-9]?(?::[a-z0-9+-]+)*"
 
 AMDGPU_POLICY = FlagPolicy(
     name="amdgpu",

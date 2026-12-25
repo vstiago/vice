@@ -50,6 +50,13 @@ def test_parse_amdgpu_dwarf5_and_comments() -> None:
     assert "//" not in insns[1].text
 
 
+def test_parse_amdgpu_exits_debug_section_on_shorthand() -> None:
+    raw = '.section .debug_info,"",@progbits\n  .long 42\n.text\n  s_endpgm\n'
+    parsed = parse_amdgpu_assembly(raw, primary_file="k.hip")
+    insns = [ln.text.strip() for ln in parsed.lines if ln.kind == "instruction"]
+    assert insns == ["s_endpgm"]
+
+
 def test_amdgpu_build_command_and_policy() -> None:
     adapter = AmdgpuAdapter(executable_override="/usr/bin/clang++")
     req = CompileRequest(source_text="__global__ void k() {}", source_path="k.hip")
@@ -60,9 +67,35 @@ def test_amdgpu_build_command_and_policy() -> None:
     assert "--cuda-device-only" in spec.argv
     assert "-S" in spec.argv
 
+    # hipcc must NOT inject -x hip
+    hipcc = AmdgpuAdapter(executable_override="/usr/bin/hipcc")
+    hip_spec = hipcc.build_command(req)
+    assert "-x" not in hip_spec.argv
+
     pol = adapter.flag_policy()
-    check_args(["-O3", "--offload-arch=gfx1100", "-mwavefrontsize64", "-D", "N=4"], pol)
-    for bad in (["-o", "evil"], ["--hip-path=/tmp"], ["@args.rsp"], ["-fplugin=x.so"]):
+    check_args(
+        [
+            "-O3",
+            "--offload-arch=gfx1100",
+            "--offload-arch=gfx90a",
+            "--offload-arch=gfx90c:xnack+",
+            "-mcpu=gfx90a",
+            "-mwavefrontsize64",
+            "-D",
+            "N=4",
+            "-I",
+            "include",
+        ],
+        pol,
+    )
+    for bad in (
+        ["-o", "evil"],
+        ["--hip-path=/tmp"],
+        ["@args.rsp"],
+        ["-fplugin=x.so"],
+        ["-I", "/etc"],
+        ["-I", "../escape"],
+    ):
         with pytest.raises(FlagPolicyError):
             check_args(bad, pol)
 
@@ -72,6 +105,15 @@ def test_amdgpu_registry_aliases() -> None:
     for alias in ("amdgpu", "hip", "rocm", "amdgcn", "hipcc"):
         adapter = reg.get(alias)
         assert adapter is not None and adapter.id == "amdgpu"
+    amd = reg.get("amdgpu")
+    assert amd is not None and "hip" in amd.languages
+    # Force detect available via monkeypatch equivalent on a fresh instance
+    reg2 = CompilerRegistry(
+        user_config_path=Path(os.devnull), load_defaults=False, load_plugins=False
+    )
+    reg2.register(AmdgpuAdapter(executable_override="/usr/bin/hipcc"))
+    resolved = reg2.resolve("auto", source_path="kernel.hip")
+    assert resolved is not None and resolved.id == "amdgpu"
 
 
 @pytest.mark.skipif(shutil.which("hipcc") is None, reason="hipcc not installed")

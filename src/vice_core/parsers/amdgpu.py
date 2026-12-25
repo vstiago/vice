@@ -86,15 +86,19 @@ def parse_amdgpu_assembly(
                 skip_until = None
             continue
 
-        if stripped.startswith(".section"):
+        first_tok = stripped.split(None, 1)[0]
+        if first_tok == ".section":
             if _DEBUG_SECTION_RE.match(stripped):
                 in_debug_section = True
                 continue
             in_debug_section = False
+        elif first_tok in (".text", ".data", ".rodata", ".bss", ".previous", ".popsection"):
+            in_debug_section = False
+            if filter_directives:
+                continue
         if in_debug_section:
             continue
 
-        first_tok = stripped.split(None, 1)[0]
         if filter_directives and first_tok in _SKIP_BLOCK_STARTS:
             skip_until = _SKIP_BLOCK_STARTS[first_tok]
             continue

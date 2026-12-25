@@ -15,8 +15,16 @@ def test_amdgpu_opcode_lookup_and_suffix_fallback() -> None:
     assert info_dpp is not None and info_dpp.mnemonic == "v_mul_f32"
     info_sdwa = explain_opcode("v_fma_f32_sdwa", arch="amdgpu")
     assert info_sdwa is not None and info_sdwa.mnemonic == "v_fma_f32"
+    info_vop3 = explain_opcode("v_add_f32_vop3", arch="amdgpu")
+    assert info_vop3 is not None and info_vop3.mnemonic == "v_add_f32"
+    info_vop3p = explain_opcode("v_fma_f32_vop3p", arch="amdgpu")
+    assert info_vop3p is not None and info_vop3p.mnemonic == "v_fma_f32"
+    info_auto = explain_opcode("v_add_f32_e32 v0, v1, v2", arch="auto")
+    assert info_auto is not None and info_auto.arch == "amdgpu"
     wait = explain_opcode("s_waitcnt vmcnt(0)", arch="auto")
     assert wait is not None and wait.arch == "amdgpu"
+    assert explain_opcode("definitely_not_an_opcode_xyz", arch="amdgpu") is None
+    assert explain_opcode("OpDoesNotExistXYZ", arch="spirv") is None
 
 
 def test_spirv_opcode_lookup_and_assignment_extraction() -> None:
