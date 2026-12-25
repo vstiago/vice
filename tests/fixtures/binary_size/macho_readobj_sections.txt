@@ -1,0 +1,20 @@
+File: app.macho
+Format: Mach-O 64-bit x86-64
+Sections [
+  Section {
+    Index: 0
+    Name: __text (5F 5F 74 65 78 74)
+    Segment: __TEXT
+    Address: 0x100003f00
+    Size: 0x480
+    Type: Regular (0x0)
+  }
+  Section {
+    Index: 1
+    Name: __cstring
+    Segment: __TEXT
+    Address: 0x100004380
+    Size: 0x90
+    Type: CStringLiterals (0x2)
+  }
+]
