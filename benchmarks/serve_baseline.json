@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "meta": {
+    "os": "Linux",
+    "arch": "x86_64",
+    "python_version": "3.12.16",
+    "iterations": 20,
+    "cold_iterations": 3
+  },
+  "benchmarks": {
+    "cold_start": {
+      "iterations": 3,
+      "p50_ms": 628.175,
+      "p95_ms": 672.042,
+      "min_ms": 609.571,
+      "max_ms": 672.042
+    },
+    "health": {
+      "iterations": 20,
+      "p50_ms": 8.732,
+      "p95_ms": 15.811,
+      "min_ms": 7.947,
+      "max_ms": 15.901
+    },
+    "compile_python": {
+      "iterations": 20,
+      "p50_ms": 3.367,
+      "p95_ms": 3.612,
+      "min_ms": 3.177,
+      "max_ms": 3.839
+    },
+    "diff": {
+      "iterations": 20,
+      "p50_ms": 1.624,
+      "p95_ms": 1.783,
+      "min_ms": 1.511,
+      "max_ms": 1.87
+    },
+    "cfg_layout": {
+      "iterations": 20,
+      "p50_ms": 0.643,
+      "p95_ms": 0.811,
+      "min_ms": 0.567,
+      "max_ms": 4.76
+    },
+    "mca_heatmap": {
+      "iterations": 20,
+      "p50_ms": 0.205,
+      "p95_ms": 0.399,
+      "min_ms": 0.188,
+      "max_ms": 0.613
+    },
+    "source_cost": {
+      "iterations": 20,
+      "p50_ms": 1.616,
+      "p95_ms": 1.856,
+      "min_ms": 1.519,
+      "max_ms": 6.444
+    },
+    "parse_only": {
+      "iterations": 20,
+      "p50_ms": 8.803,
+      "p95_ms": 9.725,
+      "min_ms": 8.504,
+      "max_ms": 10.897
+    }
+  }
+}

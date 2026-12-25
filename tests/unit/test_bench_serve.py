@@ -79,3 +79,86 @@ def test_run_benchmarks_and_cli_formats(tmp_path: Path, capsys: pytest.CaptureFi
 
     assert mod.main(["--iterations", "0"]) == 2
     assert "iterations must be >= 1" in capsys.readouterr().err
+
+
+def test_check_against_baseline_and_cli_gate(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    mod = _load_bench_module()
+    base = {
+        "schema_version": 1,
+        "benchmarks": {
+            "health": {"p50_ms": 1.0, "p95_ms": 2.0},
+            "diff": {"p50_ms": 10.0, "p95_ms": 12.0},
+        },
+    }
+    good = {
+        "benchmarks": {
+            "health": {"p50_ms": 12.0, "p95_ms": 14.0},
+            "diff": {"p50_ms": 14.0, "p95_ms": 17.0},
+        }
+    }
+    ok, lines = mod.check_against_baseline(
+        good, base, metric="p50", tolerance_pct=50.0, min_floor_ms=15.0
+    )
+    assert ok is True
+    assert any("OK" in line for line in lines)
+
+    bad = {
+        "benchmarks": {
+            "health": {"p50_ms": 1.2, "p95_ms": 2.0},
+            "diff": {"p50_ms": 25.0, "p95_ms": 30.0},
+        }
+    }
+    ok, lines = mod.check_against_baseline(
+        bad, base, metric="p50", tolerance_pct=50.0, min_floor_ms=5.0
+    )
+    assert ok is False
+    assert any("REGRESSION" in line and "diff" in line for line in lines)
+
+    missing = {"benchmarks": {"health": {"p50_ms": 1.0, "p95_ms": 1.0}}}
+    ok, lines = mod.check_against_baseline(missing, base)
+    assert ok is False
+    assert any("missing" in line and "diff" in line for line in lines)
+
+    # CLI exit code 2 for missing/invalid baseline.
+    assert mod.main(["--check", str(tmp_path / "does_not_exist.json")]) == 2
+    assert "Failed to read baseline" in capsys.readouterr().err
+
+    bad_json = tmp_path / "bad.json"
+    bad_json.write_text('{"oops": true}', encoding="utf-8")
+    assert mod.main(["--check", str(bad_json)]) == 2
+    assert "Invalid baseline schema" in capsys.readouterr().err
+
+    # CLI exit code 1 against impossibly tight synthetic baseline.
+    tight = tmp_path / "tight.json"
+    tight.write_text(
+        json.dumps({"schema_version": 1, "benchmarks": {"cold_start": {"p50_ms": 0.001}}}),
+        encoding="utf-8",
+    )
+    rc = mod.main(
+        [
+            "--iterations",
+            "1",
+            "--cold-iterations",
+            "1",
+            "--check",
+            str(tight),
+            "--tolerance",
+            "0",
+            "--min-floor-ms",
+            "0",
+        ]
+    )
+    assert rc == 1
+    assert "REGRESSION" in capsys.readouterr().err
+
+    # CLI exit code 0 against generous baseline.
+    loose = tmp_path / "loose.json"
+    loose.write_text(
+        json.dumps({"schema_version": 1, "benchmarks": {"health": {"p50_ms": 500.0}}}),
+        encoding="utf-8",
+    )
+    rc = mod.main(["--iterations", "1", "--cold-iterations", "1", "--check", str(loose)])
+    assert rc == 0
+    assert "OK" in capsys.readouterr().out

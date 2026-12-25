@@ -207,6 +207,28 @@ MCP compiler flags pass through a per-compiler **allowlist** (unknown flags are 
 
 ---
 
+## Performance & Latency Budget
+
+`scripts/bench_serve.py` is a stdlib-only offline benchmark harness that drives `vice serve` over binary NDJSON stdio using fixtures under `tests/fixtures/` (no external compilers required). CI gates pull requests against [benchmarks/serve_baseline.json](benchmarks/serve_baseline.json) with `--metric p50 --tolerance 200 --min-floor-ms 50`.
+
+| Benchmark | Iterations | p50 (ms) | p95 (ms) | Notes |
+|---|---:|---:|---:|---|
+| `cold_start` | 3 | 628.2 | 672.0 | Spawn `vice serve` → first `health` reply |
+| `health` | 20 | 8.7 | 15.8 | Warm worker `health` RPC |
+| `compile_python` | 20 | 3.4 | 3.6 | End-to-end `python-dis` compile RPC |
+| `diff` | 20 | 1.6 | 1.8 | Semantic diff RPC on ELF GAS fixture |
+| `cfg_layout` | 20 | 0.6 | 0.8 | CFG jump-arrow layout RPC |
+| `mca_heatmap` | 20 | 0.2 | 0.4 | `llvm-mca` metric parser RPC |
+| `source_cost` | 20 | 1.6 | 1.9 | Source-line cost aggregation RPC |
+| `parse_only` | 20 | 8.8 | 9.7 | In-process GAS + opt-remarks YAML parse |
+
+```bash
+python scripts/bench_serve.py --iterations 20 --cold-iterations 3 --format markdown
+python scripts/bench_serve.py --check benchmarks/serve_baseline.json --metric p50 --tolerance 200 --min-floor-ms 50
+```
+
+---
+
 ## Adding Custom Compilers (`compilers.toml`)
 
 Define custom compilers, cross-compilers, or other languages in your **user-owned** `compilers.toml`:

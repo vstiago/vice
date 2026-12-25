@@ -370,6 +370,64 @@ def format_report_markdown(report: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def load_baseline(path: Path) -> dict[str, Any]:
+    """Load and validate a baseline JSON report created by ``bench_serve.py``."""
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"Failed to read baseline {path}: {exc}") from exc
+    if not isinstance(raw, dict) or not isinstance(raw.get("benchmarks"), dict):
+        raise ValueError(f"Invalid baseline schema in {path}: expected object with 'benchmarks'")
+    return raw
+
+
+def check_against_baseline(
+    report: dict[str, Any],
+    baseline: dict[str, Any],
+    *,
+    metric: str = "p50",
+    tolerance_pct: float = 50.0,
+    min_floor_ms: float = 15.0,
+) -> tuple[bool, list[str]]:
+    """Compare ``report`` against ``baseline`` and return ``(ok, lines)``."""
+    if metric not in ("p50", "p95"):
+        raise ValueError(f"metric must be 'p50' or 'p95', got {metric!r}")
+    if tolerance_pct < 0 or min_floor_ms < 0:
+        raise ValueError("tolerance_pct and min_floor_ms must be >= 0")
+
+    key = f"{metric}_ms"
+    current_map = report.get("benchmarks", {})
+    base_map = baseline.get("benchmarks", {})
+    ok = True
+    lines = [
+        f"Latency budget check (metric={metric}, tolerance={tolerance_pct:.1f}%, "
+        f"min_floor={min_floor_ms:.1f}ms)",
+        f"{'Benchmark':<18} {'Base':>9} {'Current':>9} {'Limit':>9}  Status",
+        "-" * 60,
+    ]
+    for name, base_stats in base_map.items():
+        if not isinstance(base_stats, dict) or not isinstance(base_stats.get(key), (int, float)):
+            ok = False
+            lines.append(f"{name:<18} {'?':>9} {'?':>9} {'?':>9}  FAIL (invalid baseline entry)")
+            continue
+        base_val = float(base_stats[key])
+        limit = max(base_val * (1.0 + tolerance_pct / 100.0), base_val + min_floor_ms)
+        cur_stats = current_map.get(name)
+        if not isinstance(cur_stats, dict) or not isinstance(cur_stats.get(key), (int, float)):
+            ok = False
+            lines.append(
+                f"{name:<18} {base_val:>9.3f} {'missing':>9} {limit:>9.3f}  FAIL (missing)"
+            )
+            continue
+        cur_val = float(cur_stats[key])
+        passed = cur_val <= limit
+        if not passed:
+            ok = False
+        status = "OK" if passed else "REGRESSION"
+        lines.append(f"{name:<18} {base_val:>9.3f} {cur_val:>9.3f} {limit:>9.3f}  {status}")
+    return ok, lines
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Benchmark vice serve latency offline.")
     parser.add_argument(
@@ -385,6 +443,30 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Output format (default: text).",
     )
     parser.add_argument("--output", type=Path, default=None, help="Optional path to write output.")
+    parser.add_argument(
+        "--check",
+        type=Path,
+        default=None,
+        help="Optional baseline JSON path to check for latency regressions.",
+    )
+    parser.add_argument(
+        "--tolerance",
+        type=float,
+        default=50.0,
+        help="Allowed percentage regression above baseline (default: 50.0).",
+    )
+    parser.add_argument(
+        "--min-floor-ms",
+        type=float,
+        default=15.0,
+        help="Minimum absolute headroom in ms above baseline to avoid jitter flakes (default: 15.0).",
+    )
+    parser.add_argument(
+        "--metric",
+        choices=("p50", "p95"),
+        default="p50",
+        help="Percentile metric checked against baseline (default: p50).",
+    )
     return parser
 
 
@@ -393,6 +475,18 @@ def main(argv: list[str] | None = None) -> int:
     if args.iterations < 1 or args.cold_iterations < 1:
         print("bench_serve: iterations must be >= 1", file=sys.stderr)
         return 2
+    if args.tolerance < 0 or args.min_floor_ms < 0:
+        print("bench_serve: tolerance and min-floor-ms must be >= 0", file=sys.stderr)
+        return 2
+
+    baseline: dict[str, Any] | None = None
+    if args.check is not None:
+        try:
+            baseline = load_baseline(args.check)
+        except ValueError as exc:
+            print(f"bench_serve: {exc}", file=sys.stderr)
+            return 2
+
     report = run_benchmarks(iterations=args.iterations, cold_iterations=args.cold_iterations)
     if args.format == "json":
         text = json.dumps(report, indent=2) + "\n"
@@ -406,6 +500,18 @@ def main(argv: list[str] | None = None) -> int:
         args.output.write_text(text, encoding="utf-8")
     else:
         sys.stdout.write(text)
+
+    if baseline is not None:
+        ok, check_lines = check_against_baseline(
+            report,
+            baseline,
+            metric=args.metric,
+            tolerance_pct=args.tolerance,
+            min_floor_ms=args.min_floor_ms,
+        )
+        stream = sys.stdout if ok else sys.stderr
+        stream.write("\n" + "\n".join(check_lines) + "\n")
+        return 0 if ok else 1
     return 0
 
 
