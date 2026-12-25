@@ -2300,5 +2300,329 @@
       "details": "Computes vd[i] = vs1[i] * vs2[i] + vd[i] across all active vector lanes.",
       "effect": "vd[i] <- vs1[i] * vs2[i] + vd[i]"
     }
+  },
+  "amdgpu": {
+    "s_load_b32": {
+      "mnemonic": "s_load_b32",
+      "arch": "amdgpu",
+      "category": "scalar-memory",
+      "summary": "Load 32-bit uniform value via scalar cache (SMEM).",
+      "details": "Issues a scalar memory read using a 64-bit SGPR base pointer plus offset.",
+      "effect": "sdst <- smem32[sbase + offset]"
+    },
+    "s_load_b64": {
+      "mnemonic": "s_load_b64",
+      "arch": "amdgpu",
+      "category": "scalar-memory",
+      "summary": "Load 64-bit uniform value via scalar cache (SMEM).",
+      "details": "Issues an 8-byte scalar memory read into a pair of consecutive SGPRs.",
+      "effect": "sdst[0:1] <- smem64[sbase + offset]"
+    },
+    "s_load_b128": {
+      "mnemonic": "s_load_b128",
+      "arch": "amdgpu",
+      "category": "scalar-memory",
+      "summary": "Load 128-bit uniform value via scalar cache (SMEM).",
+      "details": "Loads four consecutive SGPRs (common for kernel argument blocks).",
+      "effect": "sdst[0:3] <- smem128[sbase + offset]"
+    },
+    "s_waitcnt": {
+      "mnemonic": "s_waitcnt",
+      "arch": "amdgpu",
+      "category": "synchronization",
+      "summary": "Wait for outstanding memory/LDS/export counters.",
+      "details": "Stalls wavefront issue until vmcnt, lgkmcnt, and expcnt drop to or below specified thresholds.",
+      "effect": "wait until counters <= imm"
+    },
+    "s_endpgm": {
+      "mnemonic": "s_endpgm",
+      "arch": "amdgpu",
+      "category": "control-flow",
+      "summary": "Terminate wavefront execution and release resources.",
+      "details": "Marks the end of an AMDGPU shader or compute kernel wavefront.",
+      "effect": "wavefront exits"
+    },
+    "s_barrier": {
+      "mnemonic": "s_barrier",
+      "arch": "amdgpu",
+      "category": "synchronization",
+      "summary": "Synchronize all wavefronts in a workgroup.",
+      "details": "Blocks wavefront progress until every wavefront in the workgroup reaches the barrier.",
+      "effect": "workgroup barrier"
+    },
+    "s_mov_b32": {
+      "mnemonic": "s_mov_b32",
+      "arch": "amdgpu",
+      "category": "scalar-alu",
+      "summary": "Copy 32-bit scalar value into SGPR.",
+      "details": "Moves an SGPR or inline/literal constant into destination SGPR.",
+      "effect": "sdst <- ssrc0"
+    },
+    "s_add_u32": {
+      "mnemonic": "s_add_u32",
+      "arch": "amdgpu",
+      "category": "scalar-alu",
+      "summary": "32-bit unsigned scalar addition.",
+      "details": "Adds two scalar operands and updates SCC on unsigned carry-out.",
+      "effect": "sdst <- ssrc0 + ssrc1; SCC <- carry"
+    },
+    "s_branch": {
+      "mnemonic": "s_branch",
+      "arch": "amdgpu",
+      "category": "control-flow",
+      "summary": "Unconditional PC-relative scalar branch.",
+      "details": "Transfers wavefront control flow to the signed immediate word offset.",
+      "effect": "PC <- PC + 4 + sext(imm16)*4"
+    },
+    "s_cbranch_scc0": {
+      "mnemonic": "s_cbranch_scc0",
+      "arch": "amdgpu",
+      "category": "control-flow",
+      "summary": "Conditional branch if SCC == 0.",
+      "details": "Branches when the scalar condition code flag is zero.",
+      "effect": "if SCC == 0: PC <- target"
+    },
+    "s_cbranch_execz": {
+      "mnemonic": "s_cbranch_execz",
+      "arch": "amdgpu",
+      "category": "control-flow",
+      "summary": "Conditional branch if EXEC mask is all zeros.",
+      "details": "Used to skip divergent blocks when no lanes are active.",
+      "effect": "if EXEC == 0: PC <- target"
+    },
+    "v_add_f32": {
+      "mnemonic": "v_add_f32",
+      "arch": "amdgpu",
+      "category": "vector-alu",
+      "summary": "Per-lane 32-bit floating-point addition.",
+      "details": "Adds two FP32 operands across all active wavefront lanes (supports _e32/_e64/_dpp/_sdwa encodings).",
+      "effect": "vdst[i] <- src0[i] + src1[i]"
+    },
+    "v_mul_f32": {
+      "mnemonic": "v_mul_f32",
+      "arch": "amdgpu",
+      "category": "vector-alu",
+      "summary": "Per-lane 32-bit floating-point multiplication.",
+      "details": "Multiplies two FP32 operands across active lanes.",
+      "effect": "vdst[i] <- src0[i] * src1[i]"
+    },
+    "v_fma_f32": {
+      "mnemonic": "v_fma_f32",
+      "arch": "amdgpu",
+      "category": "vector-alu",
+      "summary": "Per-lane fused multiply-add (FP32).",
+      "details": "Computes src0 * src1 + src2 with a single rounding step across active lanes.",
+      "effect": "vdst[i] <- fma(src0[i], src1[i], src2[i])"
+    },
+    "v_add_co_u32": {
+      "mnemonic": "v_add_co_u32",
+      "arch": "amdgpu",
+      "category": "vector-alu",
+      "summary": "Per-lane 32-bit unsigned add with carry-out mask.",
+      "details": "Adds two 32-bit values and writes per-lane carry bits into VCC or an SGPR pair.",
+      "effect": "vdst[i] <- src0[i] + src1[i]; carry[i] -> sdst"
+    },
+    "v_lshlrev_b32": {
+      "mnemonic": "v_lshlrev_b32",
+      "arch": "amdgpu",
+      "category": "vector-alu",
+      "summary": "Per-lane logical shift left (reversed operand order).",
+      "details": "Shifts src1 left by the low 5 bits of src0 across active lanes.",
+      "effect": "vdst[i] <- src1[i] << (src0[i] & 31)"
+    },
+    "global_load_b32": {
+      "mnemonic": "global_load_b32",
+      "arch": "amdgpu",
+      "category": "vector-memory",
+      "summary": "Per-lane 32-bit global memory load (FLAT/GLOBAL).",
+      "details": "Loads one 32-bit dword per active lane from global address space.",
+      "effect": "vdst[i] <- mem32[addr[i] + offset]"
+    },
+    "global_store_b32": {
+      "mnemonic": "global_store_b32",
+      "arch": "amdgpu",
+      "category": "vector-memory",
+      "summary": "Per-lane 32-bit global memory store (FLAT/GLOBAL).",
+      "details": "Stores one 32-bit dword per active lane to global address space.",
+      "effect": "mem32[addr[i] + offset] <- vdata[i]"
+    },
+    "ds_read_b32": {
+      "mnemonic": "ds_read_b32",
+      "arch": "amdgpu",
+      "category": "lds",
+      "summary": "Read 32-bit dword from Local Data Share (LDS).",
+      "details": "Issues a per-lane read from on-chip shared memory; increments lgkmcnt.",
+      "effect": "vdst[i] <- lds32[addr[i] + offset]"
+    },
+    "ds_write_b32": {
+      "mnemonic": "ds_write_b32",
+      "arch": "amdgpu",
+      "category": "lds",
+      "summary": "Write 32-bit dword to Local Data Share (LDS).",
+      "details": "Issues a per-lane write to on-chip shared memory; increments lgkmcnt.",
+      "effect": "lds32[addr[i] + offset] <- data[i]"
+    }
+  },
+  "spirv": {
+    "OpLoad": {
+      "mnemonic": "OpLoad",
+      "arch": "spirv",
+      "category": "memory",
+      "summary": "Load a value through a pointer.",
+      "details": "Reads an object of Result Type from the memory location referenced by Pointer.",
+      "effect": "res <- *ptr"
+    },
+    "OpStore": {
+      "mnemonic": "OpStore",
+      "arch": "spirv",
+      "category": "memory",
+      "summary": "Store a value through a pointer.",
+      "details": "Writes Object to the memory location referenced by Pointer.",
+      "effect": "*ptr <- obj"
+    },
+    "OpAccessChain": {
+      "mnemonic": "OpAccessChain",
+      "arch": "spirv",
+      "category": "memory",
+      "summary": "Create a pointer into a composite object.",
+      "details": "Computes a pointer to an element inside a struct, array, matrix, or vector.",
+      "effect": "res <- &base[indices...]"
+    },
+    "OpFAdd": {
+      "mnemonic": "OpFAdd",
+      "arch": "spirv",
+      "category": "arithmetic",
+      "summary": "Floating-point addition.",
+      "details": "Computes component-wise floating-point sum of scalar or vector operands.",
+      "effect": "res <- a + b"
+    },
+    "OpFSub": {
+      "mnemonic": "OpFSub",
+      "arch": "spirv",
+      "category": "arithmetic",
+      "summary": "Floating-point subtraction.",
+      "details": "Computes component-wise floating-point difference.",
+      "effect": "res <- a - b"
+    },
+    "OpFMul": {
+      "mnemonic": "OpFMul",
+      "arch": "spirv",
+      "category": "arithmetic",
+      "summary": "Floating-point multiplication.",
+      "details": "Computes component-wise floating-point product.",
+      "effect": "res <- a * b"
+    },
+    "OpIAdd": {
+      "mnemonic": "OpIAdd",
+      "arch": "spirv",
+      "category": "arithmetic",
+      "summary": "Integer addition (two's complement).",
+      "details": "Computes component-wise wrapping integer sum.",
+      "effect": "res <- a + b (mod 2^N)"
+    },
+    "OpIMul": {
+      "mnemonic": "OpIMul",
+      "arch": "spirv",
+      "category": "arithmetic",
+      "summary": "Integer multiplication.",
+      "details": "Computes component-wise low-half integer product.",
+      "effect": "res <- a * b (mod 2^N)"
+    },
+    "OpDot": {
+      "mnemonic": "OpDot",
+      "arch": "spirv",
+      "category": "vector",
+      "summary": "Floating-point vector dot product.",
+      "details": "Computes the inner product of two floating-point vectors.",
+      "effect": "res <- sum(a[i] * b[i])"
+    },
+    "OpCompositeExtract": {
+      "mnemonic": "OpCompositeExtract",
+      "arch": "spirv",
+      "category": "composite",
+      "summary": "Extract a member from a composite value.",
+      "details": "Extracts an element using constant literal indices.",
+      "effect": "res <- composite[lit...]"
+    },
+    "OpCompositeConstruct": {
+      "mnemonic": "OpCompositeConstruct",
+      "arch": "spirv",
+      "category": "composite",
+      "summary": "Construct a new composite value.",
+      "details": "Assembles a vector, matrix, array, or struct from constituent values.",
+      "effect": "res <- {constituents...}"
+    },
+    "OpFunction": {
+      "mnemonic": "OpFunction",
+      "arch": "spirv",
+      "category": "function",
+      "summary": "Begin a function definition.",
+      "details": "Declares a SPIR-V function with return type, control mask, and function type.",
+      "effect": "starts function body"
+    },
+    "OpFunctionCall": {
+      "mnemonic": "OpFunctionCall",
+      "arch": "spirv",
+      "category": "function",
+      "summary": "Call another SPIR-V function.",
+      "details": "Invokes the target function with the provided argument IDs.",
+      "effect": "res <- fn(args...)"
+    },
+    "OpBranch": {
+      "mnemonic": "OpBranch",
+      "arch": "spirv",
+      "category": "control-flow",
+      "summary": "Unconditional branch to a basic block label.",
+      "details": "Terminates the current block and transfers execution to Target Label.",
+      "effect": "goto label"
+    },
+    "OpBranchConditional": {
+      "mnemonic": "OpBranchConditional",
+      "arch": "spirv",
+      "category": "control-flow",
+      "summary": "Conditional branch to True or False label.",
+      "details": "Terminates the current block and jumps based on boolean Condition.",
+      "effect": "if cond: goto true_lbl else goto false_lbl"
+    },
+    "OpSelectionMerge": {
+      "mnemonic": "OpSelectionMerge",
+      "arch": "spirv",
+      "category": "control-flow",
+      "summary": "Declare structured selection merge block.",
+      "details": "Identifies the reconvergence block for structured if/switch control flow.",
+      "effect": "merge block metadata"
+    },
+    "OpLoopMerge": {
+      "mnemonic": "OpLoopMerge",
+      "arch": "spirv",
+      "category": "control-flow",
+      "summary": "Declare structured loop merge and continue blocks.",
+      "details": "Identifies loop exit (merge) and continue target blocks.",
+      "effect": "loop structure metadata"
+    },
+    "OpReturn": {
+      "mnemonic": "OpReturn",
+      "arch": "spirv",
+      "category": "control-flow",
+      "summary": "Return from a void function.",
+      "details": "Terminates the current basic block and returns control to the caller.",
+      "effect": "return"
+    },
+    "OpReturnValue": {
+      "mnemonic": "OpReturnValue",
+      "arch": "spirv",
+      "category": "control-flow",
+      "summary": "Return a value from a function.",
+      "details": "Terminates the current basic block and returns Value to the caller.",
+      "effect": "return value"
+    },
+    "OpControlBarrier": {
+      "mnemonic": "OpControlBarrier",
+      "arch": "spirv",
+      "category": "synchronization",
+      "summary": "Synchronize execution across an invocation scope.",
+      "details": "Waits for invocations in Execution scope and optionally applies memory semantics.",
+      "effect": "barrier(exec_scope, mem_scope, semantics)"
+    }
   }
 }

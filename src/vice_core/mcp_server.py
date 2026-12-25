@@ -219,19 +219,30 @@ TOOLS_SPEC: tuple[dict[str, Any], ...] = (
     {
         "name": "explain_opcode",
         "description": (
-            "Look up offline ISA documentation for an x86-64, ARM64, Python bytecode, JVM bytecode, "
-            "or WebAssembly instruction mnemonic or full assembly line."
+            "Look up offline ISA documentation for an x86-64, ARM64, RISC-V, PTX, AMDGPU, "
+            "SPIR-V, Python bytecode, JVM bytecode, or WebAssembly instruction mnemonic or full line."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "mnemonic": {
                     "type": "string",
-                    "description": "Opcode mnemonic (e.g. 'cmovg', 'csel', 'i32.mul') or full line",
+                    "description": "Opcode mnemonic (e.g. 'cmovg', 'csel', 'v_add_f32_e32', 'OpFAdd') or full line",
                 },
                 "arch": {
                     "type": "string",
-                    "enum": ["auto", "x86-64", "arm64", "ptx", "riscv", "python", "jvm", "wasm"],
+                    "enum": [
+                        "auto",
+                        "x86-64",
+                        "arm64",
+                        "ptx",
+                        "amdgpu",
+                        "spirv",
+                        "riscv",
+                        "python",
+                        "jvm",
+                        "wasm",
+                    ],
                     "default": "auto",
                 },
                 "compiler_id": {"type": "string"},
