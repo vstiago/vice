@@ -349,6 +349,68 @@ def _cmd_inspect(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_profile(args: argparse.Namespace) -> int:
+    from vice_core.binary_inspect import BinaryInspectError, disassemble_binary_symbol
+    from vice_core.profile import (
+        ProfileSecurityError,
+        format_profile_markdown,
+        format_profile_text,
+        load_profile_file,
+        map_profile_samples,
+    )
+
+    ws_root = Path(args.workspace_root).resolve() if args.workspace_root else Path.cwd().resolve()
+    try:
+        parsed = load_profile_file(args.profile_file, workspace_root=ws_root, fmt=args.input_format)
+    except (ProfileSecurityError, ValueError) as exc:
+        print(f"vice profile: {exc}", file=sys.stderr)
+        return 2
+
+    from vice_core.schema import AsmLine
+
+    asm_lines: tuple[AsmLine, ...] = ()
+    files: tuple[str, ...] = ()
+    if args.binary:
+        bin_path = Path(args.binary)
+        if not bin_path.is_absolute():
+            bin_path = ws_root / bin_path
+        try:
+            bin_resolved = bin_path.resolve()
+            bin_resolved.relative_to(ws_root)
+        except ValueError:
+            print("vice profile: binary path escapes workspace root", file=sys.stderr)
+            return 2
+        try:
+            dis = disassemble_binary_symbol(
+                bin_resolved,
+                args.symbol or "*",
+                workspace_root=ws_root,
+                confine_root=ws_root,
+            )
+            if dis.ok:
+                asm_lines = dis.lines
+                files = dis.files
+        except BinaryInspectError as exc:
+            print(f"vice profile: {exc}", file=sys.stderr)
+            return 2
+
+    report = map_profile_samples(
+        parsed,
+        asm_lines=asm_lines,
+        files=files,
+        symbol_filter=args.symbol,
+        top_n=max(1, min(args.top, 200)),
+    )
+    if args.format == "json":
+        indent = 2 if args.pretty else None
+        sys.stdout.write(json.dumps(report.to_dict(), ensure_ascii=False, indent=indent) + "\n")
+    elif args.format == "markdown":
+        sys.stdout.write(format_profile_markdown(report))
+    else:
+        sys.stdout.write(format_profile_text(report))
+    return 0 if report.ok else 1
+
+
 def _cmd_cost(args: argparse.Namespace) -> int:
     from vice_core.parsers.llvm_mca import McaInstructionMetric, parse_llvm_mca_metrics
     from vice_core.source_cost import (
@@ -757,6 +819,26 @@ def build_parser() -> argparse.ArgumentParser:
     p_matrix.add_argument("--format", choices=("text", "json", "markdown"), default="text")
     p_matrix.add_argument("--pretty", action="store_true")
     p_matrix.set_defaults(handler=_cmd_matrix)
+
+    p_profile = sub.add_parser(
+        "profile",
+        help="Map read-only perf script/annotate or CSV samples onto asm/source lines",
+    )
+    p_profile.add_argument("profile_file", help="Path to profile file inside workspace root")
+    p_profile.add_argument("--binary", default=None, help="Optional binary inside workspace root")
+    p_profile.add_argument("--symbol", default=None, help="Optional symbol filter")
+    p_profile.add_argument(
+        "--workspace-root", default=None, help="Workspace root directory (default: cwd)"
+    )
+    p_profile.add_argument(
+        "--input-format",
+        choices=("auto", "perf_script", "perf_annotate", "csv"),
+        default="auto",
+    )
+    p_profile.add_argument("--top", type=int, default=25, help="Maximum hotspots (default: 25)")
+    p_profile.add_argument("--format", choices=("text", "json", "markdown"), default="text")
+    p_profile.add_argument("--pretty", action="store_true")
+    p_profile.set_defaults(handler=_cmd_profile)
 
     return parser
 

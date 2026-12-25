@@ -981,6 +981,109 @@ class RpcServer:
         self._send_result(out, req_id, res.to_dict())
         return True
 
+    def _handle_profile_overlay(
+        self, out: BinaryIO, req_id: int | str | None, params: Mapping[str, Any]
+    ) -> bool:
+        from vice_core.binary_inspect import BinaryInspectError, disassemble_binary_symbol
+        from vice_core.profile import ProfileSecurityError, load_profile_file, map_profile_samples
+
+        raw_path = params.get("path")
+        if not isinstance(raw_path, str) or not raw_path.strip():
+            self._send_error(
+                out, req_id, ERR_INVALID_PARAMS, "profile_overlay requires a non-empty 'path'"
+            )
+            return True
+        raw_ws = params.get("workspace_root")
+        if raw_ws is not None and (not isinstance(raw_ws, str) or not raw_ws.strip()):
+            self._send_error(
+                out,
+                req_id,
+                ERR_INVALID_PARAMS,
+                "profile_overlay 'workspace_root' must be a non-empty string",
+            )
+            return True
+        ws_root = raw_ws.strip() if isinstance(raw_ws, str) else str(Path.cwd())
+        sym_raw = params.get("symbol")
+        if sym_raw is not None and not isinstance(sym_raw, str):
+            self._send_error(
+                out, req_id, ERR_INVALID_PARAMS, "profile_overlay 'symbol' must be a string"
+            )
+            return True
+        symbol = sym_raw.strip() if isinstance(sym_raw, str) and sym_raw.strip() else None
+        bin_raw = params.get("binary_path")
+        if bin_raw is not None and not isinstance(bin_raw, str):
+            self._send_error(
+                out, req_id, ERR_INVALID_PARAMS, "profile_overlay 'binary_path' must be a string"
+            )
+            return True
+        top_raw = params.get("top_n", 25)
+        if isinstance(top_raw, bool) or not isinstance(top_raw, int) or top_raw < 1:
+            self._send_error(
+                out, req_id, ERR_INVALID_PARAMS, "profile_overlay 'top_n' must be a positive int"
+            )
+            return True
+        fmt_raw = params.get("format", "auto")
+        if fmt_raw not in ("auto", "perf_script", "perf_annotate", "csv"):
+            self._send_error(
+                out,
+                req_id,
+                ERR_INVALID_PARAMS,
+                "profile_overlay 'format' must be 'auto', 'perf_script', 'perf_annotate', or 'csv'",
+            )
+            return True
+
+        try:
+            parsed_prof = load_profile_file(
+                raw_path.strip(),
+                workspace_root=ws_root,
+                fmt=fmt_raw,
+            )
+        except (ProfileSecurityError, ValueError) as exc:
+            self._send_error(out, req_id, ERR_INVALID_PARAMS, str(exc))
+            return True
+
+        asm_lines: tuple[AsmLine, ...] = ()
+        files: tuple[str, ...] = ()
+        if isinstance(bin_raw, str) and bin_raw.strip():
+            # Confine optional binary_path to workspace_root as well.
+            bin_candidate = Path(bin_raw.strip())
+            if not bin_candidate.is_absolute():
+                bin_candidate = Path(ws_root) / bin_candidate
+            try:
+                bin_resolved = bin_candidate.resolve()
+                bin_resolved.relative_to(Path(ws_root).resolve())
+            except ValueError:
+                self._send_error(
+                    out,
+                    req_id,
+                    ERR_INVALID_PARAMS,
+                    "profile_overlay 'binary_path' escapes workspace root",
+                )
+                return True
+            try:
+                dis = disassemble_binary_symbol(
+                    bin_resolved,
+                    symbol or "*",
+                    workspace_root=ws_root,
+                    confine_root=ws_root,
+                )
+                if dis.ok:
+                    asm_lines = dis.lines
+                    files = dis.files
+            except BinaryInspectError as exc:
+                self._send_error(out, req_id, ERR_INVALID_PARAMS, str(exc))
+                return True
+
+        report = map_profile_samples(
+            parsed_prof,
+            asm_lines=asm_lines,
+            files=files,
+            symbol_filter=symbol,
+            top_n=min(top_raw, 200),
+        )
+        self._send_result(out, req_id, report.to_dict())
+        return True
+
     def _handle_shutdown(
         self, out: BinaryIO, req_id: int | str | None, _params: Mapping[str, Any]
     ) -> bool:
@@ -1013,6 +1116,7 @@ class RpcServer:
             "compile_matrix": self._handle_compile_matrix,
             "git_snapshot": self._handle_git_snapshot,
             "inspect_binary": self._handle_inspect_binary,
+            "profile_overlay": self._handle_profile_overlay,
             "shutdown": self._handle_shutdown,
         }
         handler = handlers.get(method)

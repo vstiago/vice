@@ -47,6 +47,7 @@ def test_mcp_initialize_list_tools_and_list_compilers(tmp_path: Path) -> None:
         "analyze_performance",
         "explain_opcode",
         "inspect_binary",
+        "profile_hotspots",
         "list_compilers",
     ]
 

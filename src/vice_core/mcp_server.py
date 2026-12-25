@@ -273,6 +273,41 @@ TOOLS_SPEC: tuple[dict[str, Any], ...] = (
         },
     },
     {
+        "name": "profile_hotspots",
+        "description": (
+            "Read-only ingestion of perf script, perf annotate, perf.data (via `perf script -i`), "
+            "or generic CSV profile samples strictly confined to the workspace root."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {
+                    "type": "string",
+                    "description": "Path to profile file inside workspace root",
+                },
+                "binary_path": {
+                    "type": "string",
+                    "description": "Optional binary inside workspace root for asm/source mapping",
+                },
+                "symbol": {
+                    "type": "string",
+                    "description": "Optional symbol name filter",
+                },
+                "format": {
+                    "type": "string",
+                    "enum": ["auto", "perf_script", "perf_annotate", "csv"],
+                    "default": "auto",
+                },
+                "top_n": {
+                    "type": "integer",
+                    "default": 20,
+                    "description": "Maximum hotspots to return (capped at 100)",
+                },
+            },
+            "required": ["path"],
+        },
+    },
+    {
         "name": "list_compilers",
         "description": "List all detected built-in, user compilers.toml, and entry-point plugin compilers.",
         "inputSchema": {
@@ -703,6 +738,78 @@ class McpServer:
                 "content": [{"type": "text", "text": json.dumps(bin_payload, indent=2)}],
                 "structuredContent": bin_payload,
                 "isError": not bin_res.ok,
+            }
+
+        if name == "profile_hotspots":
+            from vice_core.binary_inspect import BinaryInspectError, disassemble_binary_symbol
+            from vice_core.profile import (
+                ProfileSecurityError,
+                load_profile_file,
+                map_profile_samples,
+            )
+
+            raw_path = arguments.get("path")
+            if not isinstance(raw_path, str) or not raw_path.strip() or "\x00" in raw_path:
+                raise ValueError("profile_hotspots requires a non-empty string 'path'")
+            fmt = arguments.get("format", "auto")
+            if fmt not in ("auto", "perf_script", "perf_annotate", "csv"):
+                raise ValueError("Invalid profile format")
+            sym_raw = arguments.get("symbol")
+            if sym_raw is not None and not isinstance(sym_raw, str):
+                raise ValueError("symbol must be a string")
+            symbol = sym_raw.strip() if isinstance(sym_raw, str) and sym_raw.strip() else None
+            top_raw = arguments.get("top_n", 20)
+            if not isinstance(top_raw, int) or isinstance(top_raw, bool) or top_raw < 1:
+                raise ValueError("top_n must be a positive integer")
+            capped_top = max(1, min(top_raw, 100))
+
+            ws_root = self._workspace_root or Path.cwd().resolve()
+            try:
+                parsed_prof = load_profile_file(
+                    raw_path.strip(),
+                    workspace_root=ws_root,
+                    fmt=fmt,
+                )
+            except (ProfileSecurityError, ValueError) as exc:
+                raise ValueError(str(exc)) from exc
+
+            from vice_core.schema import AsmLine
+
+            asm_lines: tuple[AsmLine, ...] = ()
+            files: tuple[str, ...] = ()
+            bin_raw = arguments.get("binary_path")
+            if bin_raw is not None:
+                if not isinstance(bin_raw, str) or not bin_raw.strip():
+                    raise ValueError("binary_path must be a non-empty string")
+                confined_bin = self._as_source_path(bin_raw)
+                if confined_bin is None:
+                    raise ValueError("binary_path escapes workspace root")
+                try:
+                    dis = disassemble_binary_symbol(
+                        confined_bin,
+                        symbol or "*",
+                        max_lines=2000,
+                        workspace_root=ws_root,
+                        confine_root=ws_root,
+                    )
+                    if dis.ok:
+                        asm_lines = dis.lines
+                        files = dis.files
+                except BinaryInspectError as exc:
+                    raise ValueError(str(exc)) from exc
+
+            prof_report = map_profile_samples(
+                parsed_prof,
+                asm_lines=asm_lines,
+                files=files,
+                symbol_filter=symbol,
+                top_n=capped_top,
+            )
+            prof_payload = prof_report.to_dict()
+            return {
+                "content": [{"type": "text", "text": json.dumps(prof_payload, indent=2)}],
+                "structuredContent": prof_payload,
+                "isError": not prof_report.ok,
             }
 
         raise KeyError(f"Unknown MCP tool: {name!r}")

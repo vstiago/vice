@@ -1,0 +1,6 @@
+# perf script -F ip,sym,symoff,period
+       401000 compute+0x0 100
+       401004 compute+0x4 500
+       401007 compute+0x7 250
+app 1234 10.001234:    150 cycles:     40100a compute+0xa (/src/app/app.elf)
+       402000 [unknown] 50
