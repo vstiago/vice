@@ -534,12 +534,26 @@
   </div>
   <div class="entry-body"><p>Toggle <code>// inlined from &lt;file&gt;:&lt;line&gt;</code> virtual-text annotations on assembly lines mapped to header/inlined files (<code>source_file_id &gt; 0</code>).</p></div>
 </article>
-<article class="doc-entry cmd-entry" id="viceinspectbin" data-search=":viceinspectbin {file} [symbol] :viceinspectbin         inspect a compiled binary or object file (`.o`/`.so`/elf/mach-o/pe).         without `{symbol}`, lists defined function symbols (press `&lt;cr&gt;` to         disassemble). with `{symbol}`, disassembles that symbol directly.">
+<article class="doc-entry cmd-entry" id="viceinspectbin" data-search=":viceinspectbin {file} [symbol] :viceinspectbin         inspect a compiled binary or object file (`.o`/`.so`/elf/mach-o/pe).         without `{symbol}`, lists defined function symbols (press `&lt;cr&gt;` to         disassemble). with `{symbol}`, disassembles that symbol directly with         dwarf v4/v5 or pdb source line mapping (plus `objdump -d -l` fallback)         and bidirectional highlights when the primary source buffer is open.         cli flags: `vice inspect --workspace-root &lt;dir&gt; --no-debug-lines`.">
   <div class="entry-head">
     <code class="entry-sig">:ViceInspectBin <span class="vimdoc-arg">{file}</span> [symbol]</code>
     <a class="vimdoc-tag" href="#viceinspectbin">*:ViceInspectBin*</a>
   </div>
-  <div class="entry-body"><p>Inspect a compiled binary or object file (<code>.o</code>/<code>.so</code>/ELF/Mach-O/PE). Without <code>{symbol}</code>, lists defined function symbols (press <code>&lt;CR&gt;</code> to disassemble). With <code>{symbol}</code>, disassembles that symbol directly.</p></div>
+  <div class="entry-body"><p>Inspect a compiled binary or object file (<code>.o</code>/<code>.so</code>/ELF/Mach-O/PE). Without <code>{symbol}</code>, lists defined function symbols (press <code>&lt;CR&gt;</code> to disassemble). With <code>{symbol}</code>, disassembles that symbol directly with DWARF v4/v5 or PDB source line mapping (plus <code>objdump -d -l</code> fallback) and bidirectional highlights when the primary source buffer is open. CLI flags: <code>vice inspect --workspace-root &lt;dir&gt; --no-debug-lines</code>.</p></div>
+</article>
+<article class="doc-entry cmd-entry" id="viceprofile" data-search=":viceprofile [file] [symbol] :viceprofile         overlay read-only profiling hotspots (`perf script`, `perf annotate         --stdio`, or sample csv) onto source and disassembly lines with         `viceheatcool`/`viceheatwarm`/`viceheathot` highlights and an in-place         `&#x27;vice profile&#x27;` quickfix list. never invokes `perf record`. symlinks         and paths escaping the workspace root are rejected.">
+  <div class="entry-head">
+    <code class="entry-sig">:ViceProfile [file] [symbol]</code>
+    <a class="vimdoc-tag" href="#viceprofile">*:ViceProfile*</a>
+  </div>
+  <div class="entry-body"><p>Overlay read-only profiling hotspots (<code>perf script</code>, <code>perf annotate --stdio</code>, or sample CSV) onto source and disassembly lines with <code>ViceHeatCool</code>/<code>ViceHeatWarm</code>/<code>ViceHeatHot</code> highlights and an in-place <code>&#x27;vice profile&#x27;</code> quickfix list. Never invokes <code>perf record</code>. Symlinks and paths escaping the workspace root are rejected.</p></div>
+</article>
+<article class="doc-entry cmd-entry" id="vicesize" data-search=":vicesize {binary} :vicesize         open a foldable `section -&gt; namespace -&gt; symbol` size attribution tree         for `{binary}` (via `llvm-size -a`/`llvm-readobj --sections` and         `llvm-nm`/`nm -s`). press `za` to fold/unfold, `&lt;cr&gt;` on any symbol to         disassemble via `:viceinspectbin`, and `q` to close.">
+  <div class="entry-head">
+    <code class="entry-sig">:ViceSize <span class="vimdoc-arg">{binary}</span></code>
+    <a class="vimdoc-tag" href="#vicesize">*:ViceSize*</a>
+  </div>
+  <div class="entry-body"><p>Open a foldable <code>Section -&gt; Namespace -&gt; Symbol</code> size attribution tree for <code>{binary}</code> (via <code>llvm-size -A</code>/<code>llvm-readobj --sections</code> and <code>llvm-nm</code>/<code>nm -S</code>). Press <code>za</code> to fold/unfold, <code>&lt;CR&gt;</code> on any symbol to disassemble via <code>:ViceInspectBin</code>, and <code>q</code> to close.</p></div>
 </article>
 <article class="doc-entry cmd-entry" id="vicetrust" data-search=":vicetrust [path] :vicetrust         trust a repository `.vice.toml` or `compile_commands.json` file by         recording its canonical path and sha-256 hash in user state storage.         if the file later changes on disk, trust is automatically revoked.">
   <div class="entry-head">
@@ -588,6 +602,7 @@ xmap &lt;leader&gt;vx &lt;Plug&gt;(ViceContext)</code></pre>
 &lt;Plug&gt;(ViceToggleMetrics)
 &lt;Plug&gt;(ViceToggleJumps)
 &lt;Plug&gt;(ViceMcaHeatmap)
+&lt;Plug&gt;(ViceSourceHeat)
 &lt;Plug&gt;(ViceShowInlined)
 &lt;Plug&gt;(ViceRemarks)
 &lt;Plug&gt;(ViceRemarkNext)
@@ -596,7 +611,10 @@ xmap &lt;leader&gt;vx &lt;Plug&gt;(ViceContext)</code></pre>
 &lt;Plug&gt;(ViceSnapshot)
 &lt;Plug&gt;(VicePasses)
 &lt;Plug&gt;(VicePreprocess)
+&lt;Plug&gt;(ViceMatrix)
 &lt;Plug&gt;(ViceInspectBin)
+&lt;Plug&gt;(ViceProfile)
+&lt;Plug&gt;(ViceSize)
 &lt;Plug&gt;(ViceCompilers)
 &lt;Plug&gt;(ViceTrust)
 &lt;Plug&gt;(ViceCheckHealth)
@@ -771,6 +789,15 @@ virtual-text properties) uses signs plus echo-on-cursor instead.</code></pre>
 <p><code>g:vice_context_max_remarks</code> (default: <code>10</code>)     <a class="vimdoc-tag" id="g-vice_context_max_remarks" href="#g-vice_context_max_remarks">*g:vice_context_max_remarks*</a></p>
 <pre class="vimdoc-code"><code>Maximum remarks per mirror in `:ViceContext` (missed first). The
 JSON bundle also carries `remarks_summary` counts for the range.</code></pre>
+<p><code>g:vice_termdebug_highlight</code> (default: <code>1</code>)     <a class="vimdoc-tag" id="g-vice_termdebug_highlight" href="#g-vice_termdebug_highlight">*g:vice_termdebug_highlight*</a></p>
+<pre class="vimdoc-code"><code>Classic Vim only: mirror `:Termdebug` `debugPC` signs onto mapped
+assembly/disassembly lines (`ViceDebugPC` highlight). Zero-cost no-op
+when `:Termdebug` is inactive.</code></pre>
+<p><code>g:vice_dap_highlight</code> (default: <code>1</code>)                 <a class="vimdoc-tag" id="g-vice_dap_highlight" href="#g-vice_dap_highlight">*g:vice_dap_highlight*</a></p>
+<pre class="vimdoc-code"><code>Neovim only: attach optional zero-dependency `lua/vice/dap.lua`
+listeners when `nvim-dap` is installed to highlight stopped frame PC
+lines (`ViceDebugPC`, including stripped `:ViceInspectBin` panes via
+`instructionPointerReference`).</code></pre>
 </section>
 
         <section class="doc-section" id="vice-lua">
@@ -798,10 +825,11 @@ JSON bundle also carries `remarks_summary` counts for the range.</code></pre>
   remarks = &quot;off&quot;,           -- default mode for new mirrors
   remarks_default = &quot;missed&quot;,
   remarks_virtual_text = true,
-  remarks_max_width = 72,
+  remarks_max_width = 100,
   remarks_list = &quot;quickfix&quot;, -- &quot;quickfix&quot;, &quot;loclist&quot;, or &quot;none&quot;
   remark_mappings = true,
   context_max_remarks = 10,
+  dap_highlight = true,      -- optional nvim-dap PC listener
   keymaps = {
     open = &quot;&lt;leader&gt;vo&quot;,
     compare = &quot;&lt;leader&gt;vc&quot;,
@@ -812,6 +840,8 @@ JSON bundle also carries `remarks_summary` counts for the range.</code></pre>
     source_heat = &quot;&lt;leader&gt;vh&quot;,
     toggle_inlined = &quot;&lt;leader&gt;vi&quot;,
     inspect_bin = &quot;&lt;leader&gt;vb&quot;,
+    profile = &quot;&lt;leader&gt;vP&quot;,
+    size = &quot;&lt;leader&gt;vS&quot;,
     trust = &quot;&lt;leader&gt;vt&quot;,
     explain = &quot;&lt;leader&gt;ve&quot;,
     snapshot = &quot;&lt;leader&gt;vs&quot;,
@@ -822,7 +852,7 @@ JSON bundle also carries `remarks_summary` counts for the range.</code></pre>
     remarks = &quot;&lt;leader&gt;vr&quot;,
   },
 })</code></pre>
-<p>Unknown option or keymap keys emit a warning via <code>vim.notify</code>. Available Lua functions: <code>open()</code>, <code>compare()</code>, <code>close()</code>, <code>set_flags()</code>, <code>toggle_highlights()</code>, <code>toggle_syntax()</code>, <code>toggle_demangle()</code>, <code>toggle_metrics()</code>, <code>toggle_jumps()</code>, <code>mca_heatmap()</code>, <code>source_heat()</code>, <code>toggle_inlined()</code>, <code>toggle_reg_highlight()</code>, <code>remarks()</code> (alias <code>toggle_remarks()</code>), <code>remark_next()</code>, <code>remark_prev()</code>, <code>explain()</code>, <code>snapshot()</code>, <code>passes()</code>, <code>preprocess()</code>, <code>matrix()</code>, <code>inspect_bin()</code>, <code>trust()</code>, <code>list_compilers()</code>, <code>check_health()</code>, and <code>context()</code>.</p>
+<p>Unknown option or keymap keys emit a warning via <code>vim.notify</code>. Available Lua functions: <code>open()</code>, <code>compare()</code>, <code>close()</code>, <code>set_flags()</code>, <code>toggle_highlights()</code>, <code>toggle_syntax()</code>, <code>toggle_demangle()</code>, <code>toggle_metrics()</code>, <code>toggle_jumps()</code>, <code>mca_heatmap()</code>, <code>source_heat()</code>, <code>toggle_inlined()</code>, <code>toggle_reg_highlight()</code>, <code>remarks()</code> (alias <code>toggle_remarks()</code>), <code>remark_next()</code>, <code>remark_prev()</code>, <code>explain()</code>, <code>snapshot()</code>, <code>passes()</code>, <code>preprocess()</code>, <code>matrix()</code>, <code>inspect_bin()</code>, <code>profile()</code>, <code>size()</code>, <code>trust()</code>, <code>list_compilers()</code>, <code>check_health()</code>, and <code>context()</code>.</p>
 </section>
 
         <section class="doc-section" id="vice-security">

@@ -168,7 +168,23 @@ engine asynchronously over binary NDJSON JSON-RPC 2.0.
 :ViceInspectBin {file} [symbol]                              *:ViceInspectBin*
         Inspect a compiled binary or object file (`.o`/`.so`/ELF/Mach-O/PE).
         Without `{symbol}`, lists defined function symbols (press `<CR>` to
-        disassemble). With `{symbol}`, disassembles that symbol directly.
+        disassemble). With `{symbol}`, disassembles that symbol directly with
+        DWARF v4/v5 or PDB source line mapping (plus `objdump -d -l` fallback)
+        and bidirectional highlights when the primary source buffer is open.
+        CLI flags: `vice inspect --workspace-root <dir> --no-debug-lines`.
+
+:ViceProfile [file] [symbol]                                    *:ViceProfile*
+        Overlay read-only profiling hotspots (`perf script`, `perf annotate
+        --stdio`, or sample CSV) onto source and disassembly lines with
+        `ViceHeatCool`/`ViceHeatWarm`/`ViceHeatHot` highlights and an in-place
+        `'vice profile'` quickfix list. Never invokes `perf record`. Symlinks
+        and paths escaping the workspace root are rejected.
+
+:ViceSize {binary}                                                 *:ViceSize*
+        Open a foldable `Section -> Namespace -> Symbol` size attribution tree
+        for `{binary}` (via `llvm-size -A`/`llvm-readobj --sections` and
+        `llvm-nm`/`nm -S`). Press `za` to fold/unfold, `<CR>` on any symbol to
+        disassemble via `:ViceInspectBin`, and `q` to close.
 
 :ViceTrust [path]                                                 *:ViceTrust*
         Trust a repository `.vice.toml` or `compile_commands.json` file by
@@ -213,6 +229,7 @@ Available `<Plug>` targets:
     <Plug>(ViceToggleMetrics)
     <Plug>(ViceToggleJumps)
     <Plug>(ViceMcaHeatmap)
+    <Plug>(ViceSourceHeat)
     <Plug>(ViceShowInlined)
     <Plug>(ViceRemarks)
     <Plug>(ViceRemarkNext)
@@ -221,7 +238,10 @@ Available `<Plug>` targets:
     <Plug>(ViceSnapshot)
     <Plug>(VicePasses)
     <Plug>(VicePreprocess)
+    <Plug>(ViceMatrix)
     <Plug>(ViceInspectBin)
+    <Plug>(ViceProfile)
+    <Plug>(ViceSize)
     <Plug>(ViceCompilers)
     <Plug>(ViceTrust)
     <Plug>(ViceCheckHealth)
@@ -352,6 +372,17 @@ Vim users set global variables; Neovim users may call
         Maximum remarks per mirror in `:ViceContext` (missed first). The
         JSON bundle also carries `remarks_summary` counts for the range.
 
+`g:vice_termdebug_highlight` (default: `1`)     *g:vice_termdebug_highlight*
+        Classic Vim only: mirror `:Termdebug` `debugPC` signs onto mapped
+        assembly/disassembly lines (`ViceDebugPC` highlight). Zero-cost no-op
+        when `:Termdebug` is inactive.
+
+`g:vice_dap_highlight` (default: `1`)                 *g:vice_dap_highlight*
+        Neovim only: attach optional zero-dependency `lua/vice/dap.lua`
+        listeners when `nvim-dap` is installed to highlight stopped frame PC
+        lines (`ViceDebugPC`, including stripped `:ViceInspectBin` panes via
+        `instructionPointerReference`).
+
 ==============================================================================
 5. NEOVIM LUA API                                                  *vice-lua*
 
@@ -375,10 +406,11 @@ Neovim users can configure and invoke `vice` from Lua: >lua
       remarks = "off",           -- default mode for new mirrors
       remarks_default = "missed",
       remarks_virtual_text = true,
-      remarks_max_width = 72,
+      remarks_max_width = 100,
       remarks_list = "quickfix", -- "quickfix", "loclist", or "none"
       remark_mappings = true,
       context_max_remarks = 10,
+      dap_highlight = true,      -- optional nvim-dap PC listener
       keymaps = {
         open = "<leader>vo",
         compare = "<leader>vc",
@@ -389,6 +421,8 @@ Neovim users can configure and invoke `vice` from Lua: >lua
         source_heat = "<leader>vh",
         toggle_inlined = "<leader>vi",
         inspect_bin = "<leader>vb",
+        profile = "<leader>vP",
+        size = "<leader>vS",
         trust = "<leader>vt",
         explain = "<leader>ve",
         snapshot = "<leader>vs",
@@ -406,8 +440,8 @@ Available Lua functions: `open()`, `compare()`, `close()`, `set_flags()`,
 `toggle_metrics()`, `toggle_jumps()`, `mca_heatmap()`, `source_heat()`,
 `toggle_inlined()`, `toggle_reg_highlight()`, `remarks()` (alias `toggle_remarks()`),
 `remark_next()`, `remark_prev()`, `explain()`, `snapshot()`,
-`passes()`, `preprocess()`, `matrix()`, `inspect_bin()`, `trust()`, `list_compilers()`,
-`check_health()`, and `context()`.
+`passes()`, `preprocess()`, `matrix()`, `inspect_bin()`, `profile()`, `size()`,
+`trust()`, `list_compilers()`, `check_health()`, and `context()`.
 
 ==============================================================================
 6. CUSTOM COMPILERS & SECURITY                                 *vice-security*

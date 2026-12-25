@@ -426,4 +426,38 @@ Verify `vice serve` stays within its offline latency budget:
 python scripts/bench_serve.py --check benchmarks/serve_baseline.json --metric p50 --tolerance 200 --min-floor-ms 50
 ```
 
+---
 
+## 11. DWARF/PDB Source Mapping, Profiles, Binary Size & Debugger PC (v0.7.0+)
+
+### Source-Mapped Linked Binary Inspection (`:ViceInspectBin` / `vice inspect`)
+Disassemble linked release/LTO binaries with automatic DWARF v4/v5 (`llvm-dwarfdump`) or PDB (`llvm-pdbutil`) source line mapping (plus `objdump -d -l` fallback):
+```vim
+:ViceInspectBin build/app hot_loop
+```
+```bash
+vice inspect build/app hot_loop --workspace-root . --format json
+vice inspect build/app hot_loop --no-debug-lines
+```
+
+### Read-Only Profile Overlays (`:ViceProfile` / `vice profile`)
+Overlay `perf script`, `perf annotate --stdio`, or sample CSV files onto source/disassembly lines without ever invoking `perf record`:
+```vim
+:ViceProfile perf.data hot_loop
+```
+```bash
+vice profile perf.data --binary build/app --symbol hot_loop --workspace-root . --format markdown
+```
+
+### Binary Size Attribution & CI Growth Gate (`:ViceSize` / `vice size`)
+Inspect foldable `Section -> Namespace -> Symbol` byte totals (press `<CR>` on any symbol to disassemble via `:ViceInspectBin`):
+```vim
+:ViceSize build/app
+```
+```bash
+vice size build/base.elf --diff build/head.elf --fail-on-growth 5 --format markdown
+```
+
+### Debugger PC Highlight in Mirror Panes
+- **Neovim (`nvim-dap`)**: Enabled automatically when `nvim-dap` is installed (`require("vice").setup({ dap_highlight = true })`; zero hard dependency). Stops highlight the mapped mirror/disassembly line (including stripped `:ViceInspectBin` panes via `instructionPointerReference`).
+- **Classic Vim (`:Termdebug`)**: Hooks `User TermdebugStopPost` and `CursorMoved` to mirror `debugPC` signs automatically (`let g:vice_termdebug_highlight = 1`).

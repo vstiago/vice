@@ -39,10 +39,10 @@
     "description": "Fast, local-first live Compiler Explorer for Vim (8.2+/9+), Neovim (0.10+), and VS Code with 18 built-in compiler and bytecode adapters (including CUDA PTX/SASS & MLIR), 286 offline opcodes across 7 ISAs, CFG jump arrows, MCA heatmaps, CI codegen regression guard, and zero-dependency MCP v3 server.",
     "applicationCategory": "DeveloperApplication",
     "operatingSystem": "Linux, Windows, macOS",
-    "softwareVersion": "0.6.0",
+    "softwareVersion": "0.7.0",
     "url": "https://vstiago.github.io/vice/",
     "codeRepository": "https://github.com/vstiago/vice",
-    "downloadUrl": "https://github.com/vstiago/vice/releases/tag/v0.6.0",
+    "downloadUrl": "https://github.com/vstiago/vice/releases/tag/v0.7.0",
     "license": "https://opensource.org/licenses/MIT",
     "image": "https://vstiago.github.io/vice/assets/og-card.png",
     "author": {
@@ -502,7 +502,7 @@
       <a class="brand" href="#">
         <span class="brand-mark">v</span>
         <span>vice</span>
-        <span class="version-pill">v0.6.0</span>
+        <span class="version-pill">v0.7.0</span>
       </a>
       <nav class="links" aria-label="Primary">
         <a href="#demos">Demos</a>
@@ -659,7 +659,7 @@
           <article class="card">
             <span class="card-tag tag-purple">Interactive UX</span>
             <h3>Deep Codegen Inspection</h3>
-            <p>Press <code>K</code> for 286 offline opcodes across 7 ISAs, toggle CFG jump arrows (<code>:ViceToggleJumps</code>), MCA heatmaps (<code>:ViceMcaHeatmap</code>), and inlined callsites (<code>:ViceShowInlined</code> / <code>gD</code>), diff against Git (<code>:ViceSnapshot git HEAD~1</code>), inspect binaries (<code>:ViceInspectBin</code>), and step through LLVM/MLIR passes (<code>:VicePasses</code>).</p>
+            <p>Press <code>K</code> for 286 offline opcodes across 7 ISAs, toggle CFG jump arrows (<code>:ViceToggleJumps</code>), MCA heatmaps (<code>:ViceMcaHeatmap</code>), and inlined callsites (<code>:ViceShowInlined</code> / <code>gD</code>), diff against Git (<code>:ViceSnapshot git HEAD~1</code>), inspect DWARF/PDB-mapped binaries (<code>:ViceInspectBin</code>), overlay profiles (<code>:ViceProfile</code>), explore size trees (<code>:ViceSize</code>), and step through LLVM/MLIR passes (<code>:VicePasses</code>).</p>
           </article>
 
           <article class="card">
@@ -671,19 +671,19 @@
           <article class="card">
             <span class="card-tag tag-red">Security Hardened</span>
             <h3>Strict Trust Boundaries</h3>
-            <p>Custom compilers load only from user-owned <code>compilers.toml</code>. Project flags, <code>compile_commands.json</code>, <code>@file.rsp</code>, and Java classpaths require <code>:ViceTrust</code> (SHA-256 + symlink refusal). Per-adapter MCP allowlists, <code>javac -proc:none</code>, SQLite authorizer, and process-tree kill.</p>
+            <p>Custom compilers load only from user-owned <code>compilers.toml</code>. Project flags, <code>compile_commands.json</code>, <code>@file.rsp</code>, and Java classpaths require <code>:ViceTrust</code> (SHA-256 + symlink refusal). Per-adapter MCP allowlists, read-only workspace-confined profiles/size/PDBs, <code>javac -proc:none</code>, SQLite authorizer, and process-tree kill.</p>
           </article>
 
           <article class="card">
             <span class="card-tag tag-amber">CI Guard</span>
-            <h3>Codegen Regression Checks</h3>
-            <p>Run <code>vice diff base.cpp head.cpp --mca --fail-on-regression 5 --format markdown</code> in CI to track instruction, branch, SIMD, memory-op, and LLVM-MCA RThroughput deltas directly in pull requests.</p>
+            <h3>Codegen &amp; Size Checks</h3>
+            <p>Run <code>vice diff base.cpp head.cpp --mca --fail-on-regression 5</code> or <code>vice size base.elf --diff head.elf --fail-on-growth 5</code> in CI to track instruction, SIMD, MCA RThroughput, and binary-size deltas in pull requests.</p>
           </article>
 
           <article class="card">
             <span class="card-tag tag-cyan">AI &amp; MCP v3</span>
             <h3>Zero-Dep MCP Server</h3>
-            <p>Export focused source + exact mapped assembly via <code>:ViceContext</code>, or connect AI coding agents directly to <code>vice mcp</code> (<code>compile_code</code>, <code>compare_compilers</code>, <code>compare_implementations</code>, <code>analyze_performance</code>, <code>explain_opcode</code>, <code>list_compilers</code>, <code>inspect_binary</code>).</p>
+            <p>Export focused source + exact mapped assembly via <code>:ViceContext</code>, or connect AI coding agents directly to <code>vice mcp</code> (9 tools: <code>compile_code</code>, <code>compare_compilers</code>, <code>compare_implementations</code>, <code>analyze_performance</code>, <code>explain_opcode</code>, <code>list_compilers</code>, <code>inspect_binary</code>, <code>profile_hotspots</code>, <code>binary_size</code>).</p>
           </article>
         </div>
       </div>
@@ -782,10 +782,14 @@ vice compile math.cpp --compiler clang --args="-O2" --format json
 # CI codegen regression check (two files or against any Git ref)
 vice diff --git HEAD~1 math.cpp --compiler clang --args="-O2" --mca --fail-on-regression 5 --format markdown
 
-# Inspect symbols or disassemble a function from a compiled binary
-vice inspect build/libfoo.so hot_loop
+# Inspect symbols or disassemble a function with DWARF/PDB source mapping
+vice inspect build/libfoo.so hot_loop --workspace-root .
 
-# Start zero-dep MCP v3 server (7 tools, confines source_path to workspace root)
+# Overlay read-only profile hotspots & gate binary size growth in CI
+vice profile perf.data --binary build/libfoo.so --workspace-root .
+vice size build/base.elf --diff build/head.elf --fail-on-growth 5 --format markdown
+
+# Start zero-dep MCP v3 server (9 tools, confines paths to workspace root)
 vice mcp --workspace-root .</code></pre>
           </div>
         </div>
@@ -838,7 +842,15 @@ vice mcp --workspace-root .</code></pre>
               </tr>
               <tr>
                 <td><code>:ViceInspectBin {file} [symbol]</code></td>
-                <td>List defined symbols in a compiled binary (<code>.o</code>/<code>.so</code>/ELF/Mach-O/PE) and disassemble on <code>&lt;CR&gt;</code>.</td>
+                <td>List symbols in a compiled binary (<code>.o</code>/<code>.so</code>/ELF/Mach-O/PE) and disassemble with DWARF/PDB source mapping.</td>
+              </tr>
+              <tr>
+                <td><code>:ViceProfile [file] [symbol]</code></td>
+                <td>Read-only hot-line heat &amp; hotspot quickfix overlay from <code>perf script</code>, <code>perf annotate</code>, or CSV.</td>
+              </tr>
+              <tr>
+                <td><code>:ViceSize {binary}</code></td>
+                <td>Foldable <code>Section &rarr; Namespace &rarr; Symbol</code> size tree; press <code>&lt;CR&gt;</code> to inspect any symbol.</td>
               </tr>
               <tr>
                 <td><code>:ViceExplain [mnemonic]</code> (<code>K</code>)</td>
