@@ -13,6 +13,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from vice_core.adapters.amdgpu import AmdgpuAdapter
 from vice_core.adapters.base import CompilerAdapter, CompilerDescriptor
 from vice_core.adapters.c_cpp import ClangAdapter, GccAdapter, infer_c_cpp_language
 from vice_core.adapters.cuda import CudaPtxAdapter, CudaSassAdapter
@@ -71,6 +72,7 @@ _FILETYPE_TO_LANG: dict[str, str] = {
     "cc": "cpp",
     "cuda": "cuda",
     "cu": "cuda",
+    "hip": "hip",
     "mlir": "mlir",
     "python": "python",
     "py": "python",
@@ -97,6 +99,7 @@ _EXT_TO_LANG: dict[str, str] = {
     ".h": "cpp",
     ".cu": "cuda",
     ".cuh": "cuda",
+    ".hip": "hip",
     ".mlir": "mlir",
     ".py": "python",
     ".pyi": "python",
@@ -168,6 +171,7 @@ class CompilerRegistry:
             self.register(MlirAdapter(adapter_id="mlir"))
             self.register(NodeV8Adapter())
             self.register(LuaJitAdapter())
+            self.register(AmdgpuAdapter(adapter_id="amdgpu", demangler=demangler))
             self._aliases["clang++"] = "clang"
             self._aliases["g++"] = "gcc"
             self._aliases["ir"] = "llvm-ir"
@@ -197,6 +201,10 @@ class CompilerRegistry:
             self._aliases["v8"] = "node-v8"
             self._aliases["ignition"] = "node-v8"
             self._aliases["lua"] = "luajit"
+            self._aliases["hip"] = "amdgpu"
+            self._aliases["rocm"] = "amdgpu"
+            self._aliases["amdgcn"] = "amdgpu"
+            self._aliases["hipcc"] = "amdgpu"
             if load_plugins:
                 plugin_adapters, plugin_errors = discover_plugin_adapters()
                 self._plugin_errors.extend(plugin_errors)

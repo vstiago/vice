@@ -771,6 +771,35 @@ LUAJIT_POLICY = FlagPolicy(
     patterns=_re(r"-O[0-3]?", r"-j(?:on|off)"),
 )
 
+_AMDGPU_ARCH_RE = r"gfx[0-9]{3,4}[a-z0-9:+-]*"
+
+AMDGPU_POLICY = FlagPolicy(
+    name="amdgpu",
+    style="gnu",
+    exact=frozenset(
+        {
+            "-g",
+            "-ffast-math",
+            "-fno-fast-math",
+            "-mwavefrontsize64",
+            "-mno-wavefrontsize64",
+        }
+    ),
+    patterns=_re(
+        r"-O[0-3s]?",
+        r"-std=(c|c\+\+|gnu\+\+)[0-9a-z]{2,4}",
+        rf"-offload-arch={_AMDGPU_ARCH_RE}",
+        rf"-mcpu={_AMDGPU_ARCH_RE}",
+    ),
+    value_flags=(
+        ValueFlag("-offload-arch", regex_value(_AMDGPU_ARCH_RE), joiners=("=",)),
+        ValueFlag("-mcpu", regex_value(_AMDGPU_ARCH_RE), joiners=("=",)),
+        ValueFlag("-D", is_macro_definition),
+        ValueFlag("-U", is_macro_name),
+        ValueFlag("-I", is_project_relative_path),
+    ),
+)
+
 
 # ---------------------------------------------------------------------------
 # Project-flag denylists
