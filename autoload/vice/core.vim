@@ -845,20 +845,31 @@ function! vice#core#inspect_bin(fargs) abort
   if !vice#rpc#ensure_started()
     return 0
   endif
+  let l:src_bufnr = bufnr('%')
+  let l:src_path = expand('%:p')
+  if empty(l:src_path) && exists('b:vice_inspect_src_bufnr') && bufexists(b:vice_inspect_src_bufnr)
+    let l:src_bufnr = b:vice_inspect_src_bufnr
+    let l:src_path = fnamemodify(bufname(l:src_bufnr), ':p')
+  endif
   let l:path = fnamemodify(a:fargs[0], ':p')
   let l:symbol = len(a:fargs) >= 2 ? join(a:fargs[1:], ' ') : ''
   let l:params = {
         \ 'path': l:path,
         \ 'syntax': get(g:, 'vice_syntax', 'intel'),
         \ 'demangle': get(g:, 'vice_demangle', 1) ? v:true : v:false,
+        \ 'workspace_root': getcwd(),
+        \ 'debug_lines': v:true,
         \ }
+  if !empty(l:src_path) && filereadable(l:src_path)
+    let l:params.source_path = l:src_path
+  endif
   if !empty(l:symbol)
     let l:params.symbol = l:symbol
   endif
   return vice#rpc#request(
         \ 'inspect_binary',
         \ l:params,
-        \ {err, res -> s:on_inspect_bin_response(l:path, err, res)}
+        \ {err, res -> s:on_inspect_bin_response(l:path, l:src_bufnr, err, res)}
         \ )
 endfunction
 
@@ -872,7 +883,52 @@ function! s:inspect_bin_select_symbol() abort
   call vice#core#inspect_bin([l:bin, l:syms[l:idx].name])
 endfunction
 
-function! s:on_inspect_bin_response(path, err, res) abort
+function! s:apply_inspect_bin_highlights(src_bufnr, dst_bufnr, res) abort
+  let l:mappings = get(a:res, 'mappings', {})
+  let l:s2a = type(l:mappings) == v:t_dict ? get(l:mappings, 'source_to_asm', {}) : {}
+  if empty(l:s2a) || !bufexists(a:src_bufnr) || !bufexists(a:dst_bufnr)
+    return
+  endif
+  let l:files = get(a:res, 'files', [])
+  let l:primary = !empty(l:files) ? fnamemodify(l:files[0], ':t') : ''
+  let l:src_tail = fnamemodify(bufname(a:src_bufnr), ':t')
+  if empty(l:primary) || empty(l:src_tail) || tolower(l:primary) !=# tolower(l:src_tail)
+    return
+  endif
+  let l:sorted_lines = sort(map(keys(l:s2a), {_, k -> str2nr(k)}), 'n')
+  let l:src_items = []
+  let l:dst_items = []
+  let l:cidx = 1
+  for l:sline in l:sorted_lines
+    call add(l:src_items, [l:sline, l:cidx])
+    for l:alnum in get(l:s2a, string(l:sline), [])
+      call add(l:dst_items, [l:alnum, l:cidx])
+    endfor
+    let l:cidx += 1
+  endfor
+  call vice#compat#clear_highlights(a:src_bufnr)
+  call vice#compat#highlight_lines(a:src_bufnr, l:src_items)
+  call vice#compat#clear_highlights(a:dst_bufnr)
+  call vice#compat#highlight_lines(a:dst_bufnr, l:dst_items)
+  let b:vice_inspect_src_bufnr = a:src_bufnr
+  execute 'augroup ViceInspect_' . a:dst_bufnr
+    autocmd!
+    execute 'autocmd BufWipeout <buffer=' . a:dst_bufnr . '> call s:on_inspect_buf_wipe(' . a:src_bufnr . ', ' . a:dst_bufnr . ')'
+  augroup END
+endfunction
+
+function! s:on_inspect_buf_wipe(src_bufnr, dst_bufnr) abort
+  if bufexists(a:src_bufnr)
+    call vice#compat#clear_highlights(a:src_bufnr)
+  endif
+  let l:grp = 'ViceInspect_' . a:dst_bufnr
+  if exists('#' . l:grp)
+    silent! execute 'autocmd! ' . l:grp
+    silent! execute 'augroup! ' . l:grp
+  endif
+endfunction
+
+function! s:on_inspect_bin_response(path, src_bufnr, err, res) abort
   if type(a:err) == v:t_dict
     call vice#compat#notify('Binary inspect failed: ' . get(a:err, 'message', ''), 'error')
     return
@@ -898,6 +954,7 @@ function! s:on_inspect_bin_response(path, err, res) abort
     endfor
     call setline(1, l:out)
     let b:vice_inspect_bin_path = a:path
+    let b:vice_inspect_src_bufnr = a:src_bufnr
     let b:vice_inspect_symbols = l:syms
     let b:vice_status = 'inspect-bin:' . l:base
     setlocal nomodifiable
@@ -914,5 +971,6 @@ function! s:on_inspect_bin_response(path, err, res) abort
     nnoremap <buffer> <silent> K  :<C-u>call vice#view#explain_opcode('')<CR>
     nnoremap <buffer> <silent> gd :<C-u>call vice#view#jump_to_label()<CR>
     nnoremap <buffer> <silent> q  :<C-u>bwipeout!<CR>
+    call s:apply_inspect_bin_highlights(a:src_bufnr, l:buf, a:res)
   endif
 endfunction

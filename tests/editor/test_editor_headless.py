@@ -1648,3 +1648,49 @@ qa!
     assert res["err_best"] == 0 and res["err_worst"] == 0, res
     assert res["err_hl"] == 0 and res["err_modified"] == 0, res
     assert res["wiped_state_empty"] == 1, res
+
+
+@pytest.mark.parametrize("editor", ["nvim", "vim"])
+def test_headless_editor_vice_inspect_bin_sync(editor: str, tmp_path: Path) -> None:
+    """Source-mapped :ViceInspectBin applies bidirectional highlights and clears on wipe."""
+    out_json = tmp_path / f"{editor}_inspect_sync.json"
+    script_path = tmp_path / f"run_{editor}_inspect_sync.vim"
+    script_path.write_text(
+        _FAKE_WORKER_PRELUDE
+        + r"""
+let s:res = {}
+execute 'edit ' . fnameescape($VICE_TEST_SRC)
+let s:src = bufnr('%')
+
+function! s:hl_count(bufnr) abort
+  if has('nvim')
+    return len(nvim_buf_get_extmarks(a:bufnr, nvim_create_namespace('vice_highlights'), 0, -1, {}))
+  endif
+  return len(sign_getplaced(a:bufnr, {'group': 'vice_hl'})[0].signs)
+endfunction
+
+ViceInspectBin fake.elf sum_loop
+call s:wait('bufnr("%") != s:src && get(b:, "vice_status", "") =~# "^inspect-bin:"', 5000)
+let s:dst = bufnr('%')
+let s:res.dst_lines = getbufline(s:dst, 1, '$')
+let s:res.src_hl = s:hl_count(s:src)
+let s:res.dst_hl = s:hl_count(s:dst)
+
+execute 'bwipeout! ' . s:dst
+let s:res.src_hl_after = s:hl_count(s:src)
+
+call writefile([json_encode(s:res)], $VICE_TEST_OUT)
+qa!
+""",
+        encoding="utf-8",
+    )
+    res = _run_editor_script(
+        editor,
+        script_path,
+        out_json,
+        source_file=REMARKS_SRC,
+        extra_env={"VICE_FAKE_COMPILE_FIXTURE": str(REMARKS_COMPILE_FIXTURE)},
+    )
+    assert res["src_hl"] == 2 and res["dst_hl"] == 2, res
+    assert res["src_hl_after"] == 0, res
+    assert any("xor eax, eax" in line for line in res["dst_lines"]), res

@@ -223,6 +223,54 @@ def main() -> int:
                     },
                 )
             )
+        elif method == "inspect_binary":
+            i_params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
+            src_path = str(i_params.get("source_path") or "/src/app/loops.c")
+            _write(
+                _result(
+                    req_id,
+                    {
+                        "ok": True,
+                        "path": str(i_params.get("path") or "/src/app/a.out"),
+                        "mode": "disasm",
+                        "symbol": str(i_params.get("symbol") or "sum_loop"),
+                        "symbols": [],
+                        "files": [src_path],
+                        "lines": [
+                            {
+                                "asm_line": 1,
+                                "text": "sum_loop:",
+                                "kind": "label",
+                                "source_file_id": None,
+                                "source_line": None,
+                            },
+                            {
+                                "asm_line": 2,
+                                "text": "  1000: 31 c0  xor eax, eax",
+                                "kind": "instruction",
+                                "source_file_id": 0,
+                                "source_line": 3,
+                            },
+                            {
+                                "asm_line": 3,
+                                "text": "  1002: 03 07  add eax, [rdi]",
+                                "kind": "instruction",
+                                "source_file_id": 0,
+                                "source_line": 5,
+                            },
+                        ],
+                        "mappings": {
+                            "source_to_asm": {"3": [2], "5": [3]},
+                            "asm_to_source": {
+                                "2": {"file_id": 0, "line": 3},
+                                "3": {"file_id": 0, "line": 5},
+                            },
+                        },
+                        "truncated": False,
+                        "error": None,
+                    },
+                )
+            )
         elif method == "shutdown":
             _write(_result(req_id, {"ok": True}))
             return 0

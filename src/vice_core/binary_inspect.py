@@ -18,11 +18,19 @@ from pathlib import Path
 from typing import Any, Literal
 
 from vice_core.demangle import Demangler, get_default_demangler, is_mangled
+from vice_core.parsers.debug_lines import (
+    DebugLineTable,
+    parse_dwarfdump_debug_line,
+    parse_objdump_line_numbers,
+    parse_pdbutil_lines,
+    select_primary_file,
+)
 from vice_core.parsers.objdump import parse_objdump_disassembly
 from vice_core.process_utils import creation_flags, find_llvm_tool
-from vice_core.schema import AsmLine
+from vice_core.schema import AsmLine, LineMappings
 
 InspectMode = Literal["symbols", "disasm"]
+_ASM_ADDR_PREFIX_RE = re.compile(r"^\s*([0-9a-fA-F]+):")
 
 # Matches `0000000000000000 000000000000002a T _Z6squarei` or `00000000 T main`
 _NM_LINE_RE = re.compile(
@@ -66,20 +74,26 @@ class BinaryInspectResult:
     symbols: tuple[BinarySymbol, ...] = ()
     lines: tuple[AsmLine, ...] = ()
     symbol: str | None = None
+    files: tuple[str, ...] = ()
+    mappings: LineMappings | None = None
     truncated: bool = False
     error: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             "ok": self.ok,
             "path": self.path,
             "mode": self.mode,
             "symbol": self.symbol,
             "symbols": [s.to_dict() for s in self.symbols],
             "lines": [ln.to_dict() for ln in self.lines],
+            "files": list(self.files),
             "truncated": self.truncated,
             "error": self.error,
         }
+        if self.mappings is not None:
+            payload["mappings"] = self.mappings.to_dict()
+        return payload
 
 
 def validate_symbol_name(symbol: str) -> str:
@@ -208,6 +222,126 @@ def list_binary_symbols(
     )
 
 
+def _run_tool_capture(argv: list[str], timeout_ms: int) -> str:
+    try:
+        proc = subprocess.run(  # noqa: S603
+            argv,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=max(1.0, timeout_ms / 1000.0),
+            check=False,
+            creationflags=creation_flags(),
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    if proc.returncode != 0:
+        return ""
+    return proc.stdout
+
+
+def load_debug_line_table(
+    bin_path: str | Path,
+    *,
+    timeout_ms: int = 15_000,
+    dwarfdump_override: str | None = None,
+    pdbutil_override: str | None = None,
+) -> DebugLineTable:
+    """Extract a DWARF or PDB line table from ``bin_path`` (best-effort, read-only)."""
+    target = Path(bin_path).resolve()
+    if not target.is_file():
+        return DebugLineTable()
+
+    dd_exe = dwarfdump_override or find_llvm_tool(("llvm-dwarfdump",))
+    if dd_exe is not None and target.suffix.lower() != ".pdb":
+        out = _run_tool_capture([dd_exe, "--debug-line", str(target)], timeout_ms)
+        if out:
+            table = parse_dwarfdump_debug_line(out)
+            if table:
+                return table
+
+    pdb_path = target if target.suffix.lower() == ".pdb" else target.with_suffix(".pdb")
+    if pdb_path.is_file():
+        pdb_exe = pdbutil_override or find_llvm_tool(("llvm-pdbutil",))
+        if pdb_exe is not None:
+            out = _run_tool_capture([pdb_exe, "dump", "--l", str(pdb_path)], timeout_ms)
+            if out:
+                table = parse_pdbutil_lines(out)
+                if table:
+                    return table
+
+    return DebugLineTable()
+
+
+def enrich_asm_with_debug_lines(
+    lines: tuple[AsmLine, ...],
+    files: tuple[str, ...],
+    debug_table: DebugLineTable,
+    *,
+    workspace_root: str | Path | None = None,
+    source_path: str | None = None,
+) -> tuple[tuple[AsmLine, ...], tuple[str, ...], LineMappings]:
+    """Enrich unmapped disassembly lines using ``debug_table`` and normalize ``files[0]``."""
+    file_list = list(files)
+    file_to_id: dict[str, int] = {f: i for i, f in enumerate(file_list)}
+    resolved_rows: list[tuple[AsmLine, str | None, int | None, int | None]] = []
+
+    for ln in lines:
+        fpath: str | None = None
+        sline = ln.source_line
+        scol = ln.source_col
+        if ln.source_file_id is not None and 0 <= ln.source_file_id < len(file_list):
+            fpath = file_list[ln.source_file_id]
+        elif ln.kind == "instruction" and debug_table:
+            addr_m = _ASM_ADDR_PREFIX_RE.match(ln.text)
+            if addr_m:
+                entry = debug_table.lookup(int(addr_m.group(1), 16))
+                if entry is not None:
+                    fpath = entry.file
+                    sline = entry.line
+                    scol = entry.column
+                    if fpath not in file_to_id:
+                        file_to_id[fpath] = len(file_list)
+                        file_list.append(fpath)
+        resolved_rows.append((ln, fpath, sline, scol))
+
+    if not file_list:
+        return lines, (), LineMappings.from_lines(lines)
+
+    primary = select_primary_file(
+        file_list,
+        workspace_root=workspace_root,
+        source_path=source_path,
+    )
+    ordered_files: list[str] = []
+    if primary is not None:
+        ordered_files.append(primary)
+    for f in file_list:
+        if f not in ordered_files:
+            ordered_files.append(f)
+    new_id_map = {f: i for i, f in enumerate(ordered_files)}
+
+    new_lines: list[AsmLine] = []
+    for ln, fpath, sline, scol in resolved_rows:
+        fid = new_id_map.get(fpath) if fpath is not None else None
+        out_line = sline if fid is not None else None
+        out_col = scol if fid is not None else None
+        new_lines.append(
+            AsmLine(
+                asm_line=ln.asm_line,
+                text=ln.text,
+                kind=ln.kind,
+                source_file_id=fid,
+                source_line=out_line,
+                source_col=out_col,
+            )
+        )
+    lines_tuple = tuple(new_lines)
+    return lines_tuple, tuple(ordered_files), LineMappings.from_lines(lines_tuple)
+
+
 def disassemble_binary_symbol(
     bin_path: str | Path,
     symbol: str | None = None,
@@ -216,7 +350,12 @@ def disassemble_binary_symbol(
     demangle: bool = True,
     max_lines: int = 10_000,
     timeout_ms: int = 15_000,
+    source_path: str | None = None,
+    workspace_root: str | Path | None = None,
+    debug_lines: bool = True,
     objdump_override: str | None = None,
+    dwarfdump_override: str | None = None,
+    pdbutil_override: str | None = None,
 ) -> BinaryInspectResult:
     """Disassemble a single symbol (or full binary when ``symbol='*'``) via objdump."""
     target = Path(bin_path).resolve()
@@ -290,15 +429,37 @@ def disassemble_binary_symbol(
 
     parsed = parse_objdump_disassembly(
         proc.stdout,
-        source_path=str(target),
+        source_path=source_path or str(target),
         demangle=demangle,
         max_lines=max_lines,
     )
+    out_lines = parsed.lines
+    out_files = parsed.files
+    out_mappings = parsed.mappings
+    if debug_lines:
+        table = load_debug_line_table(
+            target,
+            timeout_ms=timeout_ms,
+            dwarfdump_override=dwarfdump_override,
+            pdbutil_override=pdbutil_override,
+        )
+        if not table:
+            table = parse_objdump_line_numbers(proc.stdout)
+        out_lines, out_files, out_mappings = enrich_asm_with_debug_lines(
+            out_lines,
+            out_files,
+            table,
+            workspace_root=workspace_root,
+            source_path=source_path,
+        )
+
     return BinaryInspectResult(
         ok=True,
         path=str(target),
         mode="disasm",
         symbol=symbol,
-        lines=parsed.lines,
+        lines=out_lines,
+        files=out_files,
+        mappings=out_mappings,
         truncated=parsed.truncated,
     )
