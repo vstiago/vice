@@ -27,6 +27,7 @@ from vice_core.adapters.mlir import MlirAdapter
 from vice_core.adapters.msvc import MsvcAdapter
 from vice_core.adapters.node_v8 import NodeV8Adapter
 from vice_core.adapters.objdump import ObjdumpAdapter
+from vice_core.adapters.ocaml import OcamlAdapter
 from vice_core.adapters.preprocess import PreprocessAdapter
 from vice_core.adapters.python_ast import PythonAstAdapter
 from vice_core.adapters.python_dis import PythonDisAdapter
@@ -88,6 +89,7 @@ _FILETYPE_TO_LANG: dict[str, str] = {
     "golang": "go",
     "zig": "zig",
     "swift": "swift",
+    "ocaml": "ocaml",
     "sql": "sql",
     "javascript": "javascript",
     "js": "javascript",
@@ -120,6 +122,8 @@ _EXT_TO_LANG: dict[str, str] = {
     ".go": "go",
     ".zig": "zig",
     ".swift": "swift",
+    ".ml": "ocaml",
+    ".mli": "ocaml",
     ".sql": "sql",
     ".js": "javascript",
     ".mjs": "javascript",
@@ -187,6 +191,7 @@ class CompilerRegistry:
             self.register(AmdgpuAdapter(adapter_id="amdgpu", demangler=demangler))
             self.register(SpirvAdapter(adapter_id="spirv"))
             self.register(SwiftAdapter(adapter_id="swift", demangler=demangler))
+            self.register(OcamlAdapter(adapter_id="ocaml"))
             self._aliases["clang++"] = "clang"
             self._aliases["g++"] = "gcc"
             self._aliases["ir"] = "llvm-ir"
@@ -228,6 +233,7 @@ class CompilerRegistry:
             self._aliases["hlsl"] = "spirv"
             self._aliases["opencl"] = "spirv"
             self._aliases["swiftc"] = "swift"
+            self._aliases["ocamlopt"] = "ocaml"
             if load_plugins:
                 plugin_adapters, plugin_errors = discover_plugin_adapters()
                 self._plugin_errors.extend(plugin_errors)

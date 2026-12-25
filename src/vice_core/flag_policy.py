@@ -847,6 +847,27 @@ SWIFT_POLICY = FlagPolicy(
     ),
 )
 
+OCAML_POLICY = FlagPolicy(
+    name="ocaml",
+    style="gnu",
+    exact=frozenset(
+        {
+            "-g",
+            "-O2",
+            "-O3",
+            "-Oclassic",
+            "-unbox-closures",
+            "-nodynlink",
+            "-compact",
+            "-noassert",
+        }
+    ),
+    value_flags=(
+        ValueFlag("-inline", regex_value(r"[0-9]{1,5}"), joiners=()),
+        ValueFlag("-inline-max-depth", regex_value(r"[0-9]{1,3}"), joiners=()),
+    ),
+)
+
 
 # ---------------------------------------------------------------------------
 # Project-flag denylists
