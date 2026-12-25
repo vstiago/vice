@@ -6,7 +6,7 @@ let s:termdebug_lnum = -1
 
 function! s:norm_addr(addr) abort
   if type(a:addr) == v:t_number
-    return printf('%x', a:addr)
+    return a:addr < 0 ? '' : printf('%x', a:addr)
   endif
   if type(a:addr) != v:t_string
     return ''
@@ -16,6 +16,9 @@ function! s:norm_addr(addr) abort
     return ''
   endif
   let l:s = substitute(l:s, '^0x', '', '')
+  if l:s !~# '^[0-9a-f]\+$'
+    return ''
+  endif
   let l:s = substitute(l:s, '^0\+', '', '')
   return empty(l:s) ? '0' : l:s
 endfunction
@@ -67,17 +70,41 @@ function! s:track_dst(src_bufnr, dst_bufnr, asm_lines) abort
     autocmd!
     execute 'autocmd BufWipeout <buffer=' . a:dst_bufnr . '> call vice#debug#on_buf_wipe(' . a:dst_bufnr . ')'
   augroup END
+  if bufexists(a:src_bufnr)
+    execute 'augroup ViceDebugPCSrc_' . a:src_bufnr
+      autocmd!
+      execute 'autocmd BufWipeout <buffer=' . a:src_bufnr . '> call vice#debug#clear_pc(' . a:src_bufnr . ')'
+    augroup END
+  endif
 endfunction
 
 function! s:untrack_dst(dst_bufnr) abort
   let l:key = string(a:dst_bufnr)
+  let l:src = -1
   if has_key(s:active_dst, l:key)
+    let l:src = get(s:active_dst[l:key], 'src_bufnr', -1)
     call remove(s:active_dst, l:key)
   endif
   let l:grp = 'ViceDebugPC_' . a:dst_bufnr
   if exists('#' . l:grp)
     silent! execute 'autocmd! ' . l:grp
     silent! execute 'augroup! ' . l:grp
+  endif
+  if l:src != -1
+    let l:still_used = 0
+    for l:entry in values(s:active_dst)
+      if get(l:entry, 'src_bufnr', -1) == l:src
+        let l:still_used = 1
+        break
+      endif
+    endfor
+    if !l:still_used
+      let l:sgrp = 'ViceDebugPCSrc_' . l:src
+      if exists('#' . l:sgrp)
+        silent! execute 'autocmd! ' . l:sgrp
+        silent! execute 'augroup! ' . l:sgrp
+      endif
+    endif
   endif
 endfunction
 
@@ -109,6 +136,16 @@ function! vice#debug#clear_pc(...) abort
   endif
 endfunction
 
+function! s:has_inspect_asm_buf() abort
+  for l:info in getbufinfo({'bufloaded': 1})
+    if getbufvar(l:info.bufnr, 'vice_inspect_src_bufnr', -1) != -1
+          \ && getbufvar(l:info.bufnr, '&filetype', '') ==# 'asm'
+      return 1
+    endif
+  endfor
+  return 0
+endfunction
+
 function! vice#debug#set_pc(src_bufnr, src_lnum, ...) abort
   let l:addr_raw = a:0 > 0 ? a:1 : ''
   let l:addr_norm = s:norm_addr(l:addr_raw)
@@ -135,14 +172,20 @@ function! vice#debug#set_pc(src_bufnr, src_lnum, ...) abort
     endfor
   endif
 
-  " Also highlight matching :ViceInspectBin disassembly buffers for this source buffer.
+  " Also highlight matching :ViceInspectBin disassembly buffers (including stripped binaries by addr).
   for l:info in getbufinfo({'bufloaded': 1})
     let l:dst = l:info.bufnr
     if getbufvar(l:dst, 'vice_inspect_src_bufnr', -1) != a:src_bufnr
       continue
     endif
+    if getbufvar(l:dst, '&filetype', '') !=# 'asm'
+      continue
+    endif
     let l:mappings = getbufvar(l:dst, 'vice_inspect_mappings', {})
-    if type(l:mappings) != v:t_dict || empty(l:mappings)
+    if type(l:mappings) != v:t_dict
+      let l:mappings = {}
+    endif
+    if empty(l:mappings) && empty(l:addr_norm)
       continue
     endif
     let l:lines = s:mapped_asm_lines(l:dst, l:mappings, l:src_lnum, l:addr_norm)
@@ -158,9 +201,19 @@ endfunction
 
 function! vice#debug#sync_termdebug_pc() abort
   if !get(g:, 'vice_termdebug_highlight', 1)
+    if s:termdebug_src != -1
+      call vice#debug#clear_pc(s:termdebug_src)
+    endif
     return 0
   endif
   if !exists('*sign_getdefined') || !exists('*sign_getplaced')
+    return 0
+  endif
+  " Fast path when no vice mirror or inspect disassembly buffers exist.
+  if empty(vice#core#all_sessions()) && !s:has_inspect_asm_buf()
+    if s:termdebug_src != -1
+      call vice#debug#clear_pc(s:termdebug_src)
+    endif
     return 0
   endif
   " Zero-cost fast path when :Termdebug has not defined its debugPC sign.

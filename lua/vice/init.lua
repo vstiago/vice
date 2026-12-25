@@ -74,9 +74,15 @@ function M.setup(opts)
 
   local ok_dap, vice_dap = pcall(require, "vice.dap")
   if ok_dap then
-    if opts.dap_highlight == false then
+    if
+      opts.dap_highlight == false
+      or (opts.dap_highlight == nil and vim.g.vice_dap_highlight == 0)
+    then
       vice_dap.detach()
-    else
+    elseif
+      opts.dap_highlight == true
+      or (opts.dap_highlight == nil and vim.g.vice_dap_highlight ~= 0)
+    then
       vice_dap.attach()
     end
   end

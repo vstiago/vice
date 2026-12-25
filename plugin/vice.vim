@@ -190,10 +190,12 @@ augroup ViceHighlights
   autocmd OptionSet background call vice#compat#define_default_highlights(1)
 augroup END
 
-augroup ViceTermdebugPC
-  autocmd!
-  autocmd User TermdebugStopPost call vice#debug#sync_termdebug_pc()
-  autocmd CursorMoved * call vice#debug#sync_termdebug_pc()
-augroup END
+if !has('nvim')
+  augroup ViceTermdebugPC
+    autocmd!
+    autocmd User TermdebugStopPost call vice#debug#sync_termdebug_pc()
+    autocmd CursorMoved * call vice#debug#sync_termdebug_pc()
+  augroup END
+endif
 
 call vice#compat#define_default_highlights()
