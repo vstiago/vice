@@ -253,7 +253,9 @@ def diff_binary_sizes(
     base_total = base.total_section_bytes or base.total_symbol_bytes
     cand_total = candidate.total_section_bytes or candidate.total_symbol_bytes
     delta = cand_total - base_total
-    growth_pct = (delta / base_total) * 100.0 if base_total > 0 else (100.0 if cand_total > 0 else 0.0)
+    growth_pct = (
+        (delta / base_total) * 100.0 if base_total > 0 else (100.0 if cand_total > 0 else 0.0)
+    )
 
     regressed = False
     if fail_on_growth_pct is not None and growth_pct > fail_on_growth_pct:
