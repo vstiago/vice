@@ -121,9 +121,124 @@ jobs:
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1
 
+  build-vscode:
+    name: Verify & Package VS Code Extension
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: editors/vscode/package-lock.json
+
+      - name: Verify VS Code extension version matches tag
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          ext_ver="$(node -p "require('./editors/vscode/package.json').version")"
+          echo "tag=${TAG} vscode-ext=${ext_ver}"
+          if [ "${TAG}" != "v${ext_ver}" ]; then
+            echo "::error::Tag ${TAG} does not match v${ext_ver} (editors/vscode/package.json)"
+            exit 1
+          fi
+
+      - name: Install, typecheck & test VS Code extension
+        working-directory: editors/vscode
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+
+      - name: Package VSIX
+        working-directory: editors/vscode
+        env:
+          TAG: ${{ github.ref_name }}
+        run: npx --yes @vscode/vsce@3 package --no-dependencies -o "vice-vscode-${TAG#v}.vsix"
+
+      - name: Upload VSIX artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: vscode-vsix
+          path: editors/vscode/*.vsix
+          if-no-files-found: error
+
+  publish-vscode-marketplace:
+    name: Publish VS Code Extension to Marketplace
+    needs: build-vscode
+    # Opt-in: set repository variable VSCODE_PUBLISH=true and secret VSCE_PAT.
+    if: vars.VSCODE_PUBLISH == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: vscode-marketplace
+      url: https://marketplace.visualstudio.com/items?itemName=vstiago.vice-vscode
+    permissions:
+      contents: read
+
+    steps:
+      - name: Download VSIX artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: vscode-vsix
+          path: vsix/
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Publish to VS Code Marketplace
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+        run: |
+          if [ -z "$VSCE_PAT" ]; then
+            echo "::error::VSCE_PAT secret is required when VSCODE_PUBLISH=true"
+            exit 1
+          fi
+          npx --yes @vscode/vsce@3 publish --packagePath vsix/*.vsix
+
+  publish-openvsx:
+    name: Publish VS Code Extension to Open VSX
+    needs: build-vscode
+    # Opt-in: set repository variable OPENVSX_PUBLISH=true and secret OVSX_PAT.
+    if: vars.OPENVSX_PUBLISH == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: open-vsx
+      url: https://open-vsx.org/extension/vstiago/vice-vscode
+    permissions:
+      contents: read
+
+    steps:
+      - name: Download VSIX artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: vscode-vsix
+          path: vsix/
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Publish to Open VSX
+        env:
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+        run: |
+          if [ -z "$OVSX_PAT" ]; then
+            echo "::error::OVSX_PAT secret is required when OPENVSX_PUBLISH=true"
+            exit 1
+          fi
+          npx --yes ovsx@0.10 publish vsix/*.vsix
+
   github-release:
     name: Create GitHub Release
-    needs: build
+    needs: [build, build-vscode]
     runs-on: ubuntu-latest
     permissions:
       contents: write # create/update the GitHub Release and upload assets
@@ -135,6 +250,12 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           name: dist
+          path: dist/
+
+      - name: Download VSIX artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: vscode-vsix
           path: dist/
 
       - name: Download release notes

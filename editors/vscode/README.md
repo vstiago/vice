@@ -22,6 +22,12 @@ pip install vice-core
 - **Optimization Remarks (`Vice: Toggle Remarks`)**: Collects structured Clang/GCC/rustc optimization remarks (`vice.remarks` / `vice.remarksDefault`) and renders them as italic after-line decorations (missed > passed > analysis, `(+N)` for more) with the full list on hover.
 - **Diagnostics & Workspace Trust**: Maps compiler errors/warnings to VS Code Problems and exposes `Vice: Trust Project Config`.
 
+## Installation
+
+- **VS Code Marketplace**: search for `vstiago.vice-vscode` (published on tagged releases when `VSCODE_PUBLISH=true`).
+- **Open VSX** (VSCodium & compatible editors): search for `vstiago.vice-vscode` (published on tagged releases when `OPENVSX_PUBLISH=true`).
+- **GitHub Releases**: download `vice-vscode-<version>.vsix` and install via `code --install-extension vice-vscode-<version>.vsix`.
+
 ## Development
 
 ```bash
@@ -30,3 +36,10 @@ npm install
 npm run typecheck
 npm test
 ```
+
+## Release Publishing
+
+`.github/workflows/release.yml` packages the `.vsix` on every `v*.*.*` tag after verifying its `package.json` version matches `vice-core` (`__version__`) and attaches it to the GitHub Release. Registry uploads are opt-in:
+
+- Set repository variable `VSCODE_PUBLISH=true` and environment secret `VSCE_PAT` (environment `vscode-marketplace`) to publish to the VS Code Marketplace.
+- Set repository variable `OPENVSX_PUBLISH=true` and environment secret `OVSX_PAT` (environment `open-vsx`) to publish to Open VSX.
