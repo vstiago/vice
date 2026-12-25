@@ -1,0 +1,23 @@
+; SPIR-V
+; Version: 1.5
+; Generator: Khronos Glslang Reference Front End; 11
+               OpCapability Shader
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint GLCompute %main "main" %id
+               OpExecutionMode %main LocalSize 64 1 1
+          %1 = OpString "saxpy.comp"
+               OpSource GLSL 450 %1
+       %void = OpTypeVoid
+          %3 = OpTypeFunction %void
+      %float = OpTypeFloat 32
+       %main = OpFunction %void None %3
+          %5 = OpLabel
+               OpLine %1 4 0
+         %10 = OpLoad %float %a
+         %11 = OpLoad %float %b
+               OpLine %1 5 0
+         %12 = OpFAdd %float %10 %11
+               OpStore %out %12
+               OpNoLine
+               OpReturn
+               OpFunctionEnd

@@ -19,6 +19,8 @@ _PY_DIS_PREFIX_RE = re.compile(r"^\s*(?:>>\s*)?\d+\s+")
 _JAVAP_PREFIX_RE = re.compile(r"^\s*\d+:\s+")
 _MCA_PREFIX_RE = re.compile(r"^\s*\d+\s+\d+\s+[\d.]+\s+(?:[*\sU]*)\s+")
 _PTX_PRED_PREFIX_RE = re.compile(r"^\s*@!?%[A-Za-z0-9_]+\s+|^\s*@!?P\d+\s+")
+_SPIRV_ASSIGN_RE = re.compile(r"^\s*%[A-Za-z0-9_]+\s*=\s*")
+_AMDGPU_SUFFIX_RE = re.compile(r"_(?:e32|e64|dpp|sdwa|vop3|vop3p)$", re.IGNORECASE)
 
 _ATT_EXACT_ALIASES: dict[str, str] = {
     "movzbl": "movzx",
@@ -126,6 +128,7 @@ def extract_mnemonic_from_line(line_text: str) -> str | None:
     text = _JAVAP_PREFIX_RE.sub("", text)
     text = _PY_DIS_PREFIX_RE.sub("", text)
     text = _PTX_PRED_PREFIX_RE.sub("", text)
+    text = _SPIRV_ASSIGN_RE.sub("", text)
     text = text.lstrip("(").strip()
     if not text:
         return None
@@ -199,6 +202,28 @@ def _lookup_riscv(raw: str, riscv: dict[str, OpcodeInfo]) -> OpcodeInfo | None:
     return None
 
 
+def _lookup_amdgpu(raw: str, amdgpu: dict[str, OpcodeInfo]) -> OpcodeInfo | None:
+    """Match AMDGPU GCN/RDNA mnemonics with ``_e32``/``_e64``/``_dpp``/``_sdwa`` fallback."""
+    key = raw.lower()
+    if key in amdgpu:
+        return amdgpu[key]
+    base = _AMDGPU_SUFFIX_RE.sub("", key)
+    if base != key and base in amdgpu:
+        return amdgpu[base]
+    return None
+
+
+def _lookup_spirv(raw: str, spirv: dict[str, OpcodeInfo]) -> OpcodeInfo | None:
+    """Match SPIR-V ``Op*`` mnemonics case-insensitively."""
+    if raw in spirv:
+        return spirv[raw]
+    low = raw.lower()
+    for name, info in spirv.items():
+        if name.lower() == low:
+            return info
+    return None
+
+
 def explain_opcode(
     mnemonic_or_line: str,
     *,
@@ -222,6 +247,8 @@ def explain_opcode(
     wasm = tables.get("wasm", {})
     ptx = tables.get("ptx", {})
     riscv = tables.get("riscv", {})
+    amdgpu = tables.get("amdgpu", {})
+    spirv = tables.get("spirv", {})
 
     effective_arch = arch.strip().lower()
     if effective_arch == "auto" and target:
@@ -236,6 +263,10 @@ def explain_opcode(
             effective_arch = "jvm"
         elif tgt.startswith(("nvptx", "ptx", "sm_")):
             effective_arch = "ptx"
+        elif tgt.startswith(("amdgcn", "amdgpu", "gfx")):
+            effective_arch = "amdgpu"
+        elif tgt.startswith(("spirv", "spv")):
+            effective_arch = "spirv"
         elif tgt.startswith("riscv"):
             effective_arch = "riscv"
     if effective_arch == "auto" and compiler_id:
@@ -248,6 +279,10 @@ def explain_opcode(
             effective_arch = "wasm"
         elif cid in ("cuda-ptx", "cuda-sass", "cuda", "ptx", "nvcc", "sass"):
             effective_arch = "ptx"
+        elif cid in ("amdgpu", "hip", "rocm", "amdgcn", "hipcc"):
+            effective_arch = "amdgpu"
+        elif cid in ("spirv", "spv", "spirv-dis", "glslang", "vulkan", "glsl", "hlsl", "opencl"):
+            effective_arch = "spirv"
         elif "riscv" in cid:
             effective_arch = "riscv"
         elif "arm64" in cid or "aarch64" in cid:
@@ -263,14 +298,20 @@ def explain_opcode(
         return _lookup_arm64(token, arm64)
     if effective_arch in ("ptx", "cuda", "nvptx"):
         return _lookup_ptx(token, ptx)
+    if effective_arch in ("amdgpu", "amdgcn", "hip", "rocm"):
+        return _lookup_amdgpu(token, amdgpu)
+    if effective_arch in ("spirv", "spv"):
+        return _lookup_spirv(token, spirv)
     if effective_arch in ("riscv", "riscv64", "riscv32", "rv64", "rv32"):
         return _lookup_riscv(token, riscv)
     if effective_arch in ("x86", "x86-64", "x86_64"):
         return _lookup_x86(token, x86)
 
-    # Auto cross-ISA order: Python UPPER_CASE -> WASM/PTX dotted -> x86 -> JVM -> ARM64 -> RISC-V
+    # Auto cross-ISA order: Python UPPER_CASE -> SPIR-V Op* -> WASM/PTX dotted -> others
     if token.isupper() and token in python:
         return python[token]
+    if token.startswith("Op") and (found_spv := _lookup_spirv(token, spirv)):
+        return found_spv
     if "." in token:
         if token.lower() in wasm:
             return wasm[token.lower()]
@@ -282,6 +323,8 @@ def explain_opcode(
         _lookup_x86(token, x86)
         or _lookup_jvm(token, jvm)
         or _lookup_arm64(token, arm64)
+        or _lookup_amdgpu(token, amdgpu)
+        or _lookup_spirv(token, spirv)
         or _lookup_riscv(token, riscv)
         or _lookup_ptx(token, ptx)
         or python.get(token.upper())
