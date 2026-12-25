@@ -121,7 +121,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc g++ clang llvm default-jdk-headless luajit glslang-tools spirv-tools ocaml-nox nim
+          sudo apt-get install -y gcc g++ clang llvm default-jdk-headless luajit glslang-tools spirv-tools ocaml nim
 
       - name: Set up Rust (Linux)
         if: runner.os == 'Linux'
