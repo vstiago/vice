@@ -80,11 +80,14 @@ def test_cli_inspect_json_and_rpc_validation(
     assert payload["mappings"]["source_to_asm"]["10"] == [2, 3]
     assert payload["mappings"]["source_to_asm"]["11"] == [4]
 
-    # RPC validation rejects non-string source_path / workspace_root.
+    # RPC validation rejects non-string source_path / workspace_root, string bools, and bad syntax.
     srv = RpcServer()
     for bad in (
         {"path": str(bin_file), "symbol": "compute", "source_path": 123},
         {"path": str(bin_file), "symbol": "compute", "workspace_root": ["bad"]},
+        {"path": str(bin_file), "symbol": "compute", "debug_lines": "false"},
+        {"path": str(bin_file), "symbol": "compute", "demangle": "false"},
+        {"path": str(bin_file), "symbol": "compute", "syntax": "mips"},
     ):
         err_out = io.BytesIO()
         srv.handle_line(
@@ -95,3 +98,73 @@ def test_cli_inspect_json_and_rpc_validation(
             err_out,
         )
         assert json.loads(err_out.getvalue().decode("utf-8"))["error"]["code"] == -32602
+
+    # --no-debug-lines skips dwarfdump/pdbutil completely.
+    called_tools: list[str] = []
+
+    def track_run(argv: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
+        called_tools.append(Path(argv[0]).name)
+        return subprocess.CompletedProcess(argv, 0, stdout=objdump_out, stderr="")
+
+    monkeypatch.setattr(binary_inspect.subprocess, "run", track_run)
+    rc2 = cli.main(["inspect", str(bin_file), "compute", "--no-debug-lines", "--format", "json"])
+    assert rc2 == 0
+    capsys.readouterr()
+    assert not any("dwarfdump" in t or "pdbutil" in t for t in called_tools)
+
+
+def test_load_debug_line_table_and_mcp_block_symlinked_sibling_pdb(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from vice_core.mcp_server import McpServer
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    exe = ws / "app.exe"
+    exe.write_bytes(b"MZ")
+    secret_pdb = outside / "secret.pdb"
+    secret_pdb.write_bytes(b"PDB")
+    sym_pdb = ws / "app.pdb"
+    try:
+        sym_pdb.symlink_to(secret_pdb)
+    except OSError:
+        pytest.skip("symlinks not permitted in this environment")
+
+    invoked: list[list[str]] = []
+
+    def spy_run(argv: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
+        invoked.append(argv)
+        return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(binary_inspect.subprocess, "run", spy_run)
+    monkeypatch.setattr(binary_inspect, "find_llvm_tool", lambda names: f"/usr/bin/{names[0]}")
+
+    table = binary_inspect.load_debug_line_table(
+        exe,
+        confine_root=ws,
+        pdbutil_override="/usr/bin/llvm-pdbutil",
+        dwarfdump_override="/usr/bin/llvm-dwarfdump",
+    )
+    assert not table
+    assert not any("pdbutil" in argv[0] for argv in invoked)
+
+    mcp = McpServer(workspace_root=ws)
+    mcp_out = io.BytesIO()
+    mcp.handle_line(
+        json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {
+                    "name": "inspect_binary",
+                    "arguments": {"path": str(exe), "symbol": "compute"},
+                },
+            }
+        ).encode("utf-8")
+        + b"\n",
+        mcp_out,
+    )
+    assert not any("pdbutil" in argv[0] for argv in invoked)

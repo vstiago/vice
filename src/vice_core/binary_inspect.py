@@ -242,10 +242,22 @@ def _run_tool_capture(argv: list[str], timeout_ms: int) -> str:
     return proc.stdout
 
 
+def _is_confined_pdb(pdb_path: Path, confine_root: Path | None) -> bool:
+    if not pdb_path.is_file() or pdb_path.is_symlink():
+        return False
+    if confine_root is None:
+        return True
+    try:
+        return pdb_path.resolve().is_relative_to(confine_root.resolve())
+    except (OSError, ValueError):
+        return False
+
+
 def load_debug_line_table(
     bin_path: str | Path,
     *,
     timeout_ms: int = 15_000,
+    confine_root: str | Path | None = None,
     dwarfdump_override: str | None = None,
     pdbutil_override: str | None = None,
 ) -> DebugLineTable:
@@ -253,24 +265,37 @@ def load_debug_line_table(
     target = Path(bin_path).resolve()
     if not target.is_file():
         return DebugLineTable()
+    root_path = Path(confine_root).resolve() if confine_root is not None else None
+    suffix = target.suffix.lower()
+
+    def _try_pdb() -> DebugLineTable:
+        pdb_path = target if suffix == ".pdb" else target.with_suffix(".pdb")
+        if not _is_confined_pdb(pdb_path, root_path):
+            return DebugLineTable()
+        pdb_exe = pdbutil_override or find_llvm_tool(("llvm-pdbutil",))
+        if pdb_exe is not None:
+            out = _run_tool_capture([pdb_exe, "dump", "--l", str(pdb_path.resolve())], timeout_ms)
+            if out:
+                return parse_pdbutil_lines(out)
+        return DebugLineTable()
+
+    if suffix in (".exe", ".dll", ".obj", ".pdb"):
+        pdb_table = _try_pdb()
+        if pdb_table:
+            return pdb_table
 
     dd_exe = dwarfdump_override or find_llvm_tool(("llvm-dwarfdump",))
-    if dd_exe is not None and target.suffix.lower() != ".pdb":
+    if dd_exe is not None and suffix != ".pdb":
         out = _run_tool_capture([dd_exe, "--debug-line", str(target)], timeout_ms)
         if out:
             table = parse_dwarfdump_debug_line(out)
             if table:
                 return table
 
-    pdb_path = target if target.suffix.lower() == ".pdb" else target.with_suffix(".pdb")
-    if pdb_path.is_file():
-        pdb_exe = pdbutil_override or find_llvm_tool(("llvm-pdbutil",))
-        if pdb_exe is not None:
-            out = _run_tool_capture([pdb_exe, "dump", "--l", str(pdb_path)], timeout_ms)
-            if out:
-                table = parse_pdbutil_lines(out)
-                if table:
-                    return table
+    if suffix not in (".exe", ".dll", ".obj", ".pdb"):
+        pdb_table = _try_pdb()
+        if pdb_table:
+            return pdb_table
 
     return DebugLineTable()
 
@@ -352,6 +377,7 @@ def disassemble_binary_symbol(
     timeout_ms: int = 15_000,
     source_path: str | None = None,
     workspace_root: str | Path | None = None,
+    confine_root: str | Path | None = None,
     debug_lines: bool = True,
     objdump_override: str | None = None,
     dwarfdump_override: str | None = None,
@@ -440,6 +466,7 @@ def disassemble_binary_symbol(
         table = load_debug_line_table(
             target,
             timeout_ms=timeout_ms,
+            confine_root=confine_root,
             dwarfdump_override=dwarfdump_override,
             pdbutil_override=pdbutil_override,
         )

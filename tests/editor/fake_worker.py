@@ -225,7 +225,11 @@ def main() -> int:
             )
         elif method == "inspect_binary":
             i_params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
-            src_path = str(i_params.get("source_path") or "/src/app/loops.c")
+            sym = str(i_params.get("symbol") or "sum_loop")
+            if sym == "other_path_sym":
+                src_path = "/other/project/loops.c"
+            else:
+                src_path = str(i_params.get("source_path") or "/src/app/loops.c")
             _write(
                 _result(
                     req_id,
@@ -233,7 +237,7 @@ def main() -> int:
                         "ok": True,
                         "path": str(i_params.get("path") or "/src/app/a.out"),
                         "mode": "disasm",
-                        "symbol": str(i_params.get("symbol") or "sum_loop"),
+                        "symbol": sym,
                         "symbols": [],
                         "files": [src_path],
                         "lines": [

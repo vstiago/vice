@@ -926,8 +926,22 @@ class RpcServer:
             return True
         sym_raw = params.get("symbol")
         symbol = sym_raw.strip() if isinstance(sym_raw, str) and sym_raw.strip() else None
-        syntax = str(params.get("syntax", "intel"))
-        demangle = bool(params.get("demangle", True))
+        raw_syntax = params.get("syntax", "intel")
+        if raw_syntax not in ("intel", "att", "auto"):
+            self._send_error(
+                out,
+                req_id,
+                ERR_INVALID_PARAMS,
+                "inspect_binary 'syntax' must be 'intel', 'att', or 'auto'",
+            )
+            return True
+        syntax = str(raw_syntax)
+        try:
+            demangle = _param_bool(params, "demangle", True)
+            debug_lines = _param_bool(params, "debug_lines", True)
+        except _ParamsError as exc:
+            self._send_error(out, req_id, ERR_INVALID_PARAMS, str(exc))
+            return True
         max_lines_raw = params.get("max_lines", 10_000)
         max_lines = (
             int(max_lines_raw)
@@ -946,7 +960,6 @@ class RpcServer:
                 out, req_id, ERR_INVALID_PARAMS, "inspect_binary 'workspace_root' must be a string"
             )
             return True
-        debug_lines = bool(params.get("debug_lines", True))
 
         try:
             if symbol is None:

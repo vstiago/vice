@@ -28,7 +28,7 @@ _FILE_NAME_RE = re.compile(r'^\s*name:\s*"([^"]*)"\s*$')
 _FILE_DIR_IDX_RE = re.compile(r"^\s*dir_index:\s*(\d+)\s*$")
 _DWARF_ROW_RE = re.compile(
     r"^\s*0x(?P<addr>[0-9a-fA-F]+)\s+(?P<line>\d+)\s+(?P<col>\d+)"
-    r"\s+(?P<file>\d+)\s+\d+\s+\d+\s+\d+(?P<flags>.*)$"
+    r"\s+(?P<file>\d+)\s+\d+\s+\d+(?:\s+\d+)?(?P<flags>(?:\s+[A-Za-z_]\w*)*)\s*$"
 )
 
 # llvm-pdbutil dump --l patterns.
@@ -51,6 +51,7 @@ _OBJDUMP_LOC_RE = re.compile(
 )
 _OBJDUMP_INST_ADDR_RE = re.compile(r"^\s*(?P<addr>[0-9a-fA-F]+):\s+[0-9a-fA-F]{2,8}\s+")
 _OBJDUMP_SEC_RE = re.compile(r"^(?:Disassembly of section |.*file format )")
+_OBJDUMP_FUNC_HDR_RE = re.compile(r"^[0-9a-fA-F]+\s+<.+>:\s*$")
 
 
 def normalize_debug_path(path: str) -> str:
@@ -94,9 +95,10 @@ class DebugLineEntry:
     column: int | None = None
     is_stmt: bool = True
     end_sequence: bool = False
+    section: int | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             "address": f"0x{self.address:x}",
             "file": self.file,
             "line": self.line,
@@ -104,6 +106,9 @@ class DebugLineEntry:
             "is_stmt": self.is_stmt,
             "end_sequence": self.end_sequence,
         }
+        if self.section is not None:
+            payload["section"] = self.section
+        return payload
 
 
 @dataclass(frozen=True)
@@ -115,15 +120,41 @@ class DebugLineTable:
 
     @classmethod
     def from_entries(cls, entries: Sequence[DebugLineEntry]) -> DebugLineTable:
-        # Sort by address; for identical addresses keep non-end_sequence entries last
-        # only when there is a real line mapping after an end_sequence boundary.
-        ordered = tuple(sorted(entries, key=lambda e: (e.address, 0 if e.end_sequence else 1)))
+        # Sort by address; for identical addresses keep end_sequence entries first
+        # so a real line entry starting at the same address wins, and prefer lower
+        # section indices (e.g. COFF section 1 / .text) over later sections.
+        ordered = tuple(
+            sorted(
+                entries,
+                key=lambda e: (
+                    e.address,
+                    0 if e.end_sequence else 1,
+                    e.section if e.section is not None else 0,
+                ),
+            )
+        )
         return cls(entries=ordered, _addresses=tuple(e.address for e in ordered))
 
-    def lookup(self, address: int) -> DebugLineEntry | None:
+    def lookup(self, address: int, *, section: int | None = None) -> DebugLineEntry | None:
         """Return the active source entry covering ``address``, or ``None``."""
         if not self.entries or address < self._addresses[0]:
             return None
+        if section is not None:
+            filtered = [e for e in self.entries if e.section == section and e.address <= address]
+            if not filtered:
+                return None
+            entry = filtered[-1]
+            if entry.end_sequence or entry.line <= 0 or not entry.file:
+                return None
+            return entry
+        has_sections = any(e.section is not None for e in self.entries)
+        if has_sections:
+            sec1 = [e for e in self.entries if e.section in (None, 1) and e.address <= address]
+            if sec1:
+                entry = sec1[-1]
+                if entry.end_sequence or entry.line <= 0 or not entry.file:
+                    return None
+                return entry
         idx = bisect.bisect_right(self._addresses, address) - 1
         entry = self.entries[idx]
         if entry.end_sequence or entry.line <= 0 or not entry.file:
@@ -284,6 +315,8 @@ def parse_pdbutil_lines(raw_text: str) -> DebugLineTable:
 
         seg_m = _PDB_SEG_OFF_RE.match(line)
         if seg_m:
+            seg_s = seg_m.group("seg")
+            sec_num = int(seg_s, 16) if seg_s else None
             addr = int(seg_m.group("off"), 16)
             line_s = seg_m.group("line1") or seg_m.group("line2") or seg_m.group("line3")
             col_s = seg_m.group("col2")
@@ -297,6 +330,7 @@ def parse_pdbutil_lines(raw_text: str) -> DebugLineTable:
                             line=line_no,
                             column=int(col_s) if col_s else None,
                             is_stmt=True,
+                            section=sec_num,
                         )
                     )
             continue
@@ -336,7 +370,7 @@ def parse_objdump_line_numbers(raw_text: str) -> DebugLineTable:
             continue
         if stripped.startswith(";") and stripped.endswith(":"):
             continue
-        if not in_disasm and re.match(r"^[0-9a-fA-F]+\s+<.+>:\s*$", stripped):
+        if not in_disasm and _OBJDUMP_FUNC_HDR_RE.match(stripped):
             in_disasm = True
             cur_line = 0
             continue
@@ -368,8 +402,12 @@ def parse_objdump_line_numbers(raw_text: str) -> DebugLineTable:
 
 def _is_under_root(path_str: str, root_norm: str) -> bool:
     p = normalize_debug_path(path_str)
+    if not p or not root_norm:
+        return False
+    if root_norm == "/":
+        return p.startswith("/")
     r = root_norm.rstrip("/")
-    if not p or not r:
+    if not r:
         return False
     # Case-insensitive check for Windows drive paths.
     if (len(p) >= 2 and p[1] == ":") or (len(r) >= 2 and r[1] == ":"):
@@ -388,7 +426,7 @@ def select_primary_file(
     """Choose the primary source file for a linked binary disassembly.
 
     Priority:
-    1. Exact normalized match with ``source_path``
+    1. Exact normalized match with ``source_path`` (case-sensitive on POSIX)
     2. Basename match with ``source_path`` (preferring files inside ``workspace_root``)
     3. First non-header file inside ``workspace_root``
     4. First file inside ``workspace_root``
@@ -400,8 +438,12 @@ def select_primary_file(
     src_norm = normalize_debug_path(source_path) if source_path else ""
 
     if src_norm:
+        is_win_src = len(src_norm) >= 2 and src_norm[1] == ":"
         for f in files:
-            if normalize_debug_path(f).lower() == src_norm.lower():
+            fn = normalize_debug_path(f)
+            if (is_win_src or (len(fn) >= 2 and fn[1] == ":")) and fn.lower() == src_norm.lower():
+                return f
+            if fn == src_norm:
                 return f
         base = os.path.basename(src_norm).lower()
         base_matches = [

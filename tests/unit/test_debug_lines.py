@@ -73,3 +73,53 @@ def test_normalize_and_select_primary_file() -> None:
         == "/src/app/helper.h"
     )
     assert select_primary_file([]) is None
+    assert select_primary_file(["/a/b.cpp"], workspace_root="/") == "/a/b.cpp"
+
+
+def test_dwarf_llvm17_two_column_rows_and_multi_cu_reset() -> None:
+    raw = """\
+debug_line[0x00000000]:
+Line table prologue:
+         version: 4
+include_directories[  1] = "/src/cu1"
+file_names[  1]:
+           name: "a.cpp"
+      dir_index: 1
+
+Address            Line   Column File   ISA Discriminator Flags
+------------------ ------ ------ ------ --- ------------- -------------
+0x0000000000001000      3      1      1   0             0  is_stmt
+0x0000000000001010      3      1      1   0             0  is_stmt end_sequence
+debug_line[0x00000040]:
+Line table prologue:
+         version: 5
+include_directories[  0] = "/src/cu2"
+file_names[  0]:
+           name: "b.cpp"
+      dir_index: 0
+
+Address            Line   Column File   ISA Discriminator OpIndex Flags
+------------------ ------ ------ ------ --- ------------- ------- -------------
+0x0000000000002000     12      4      0   0             0       0  is_stmt
+"""
+    table = parse_dwarfdump_debug_line(raw)
+    e1 = table.lookup(0x1004)
+    assert e1 is not None and e1.file == "/src/cu1/a.cpp" and e1.line == 3
+    assert table.lookup(0x1010) is None
+    e2 = table.lookup(0x2000)
+    assert e2 is not None and e2.file == "/src/cu2/b.cpp" and e2.line == 12
+
+
+def test_pdb_multi_section_no_offset_collision() -> None:
+    raw = """\
+Mod 0000 | `app.obj`:
+  C:\\src\\app\\a.cpp (MD5: 0123456789ABCDEF0123456789ABCDEF)
+    0001:00000000  line 10  (size = 4)
+  C:\\src\\app\\b.cpp (MD5: FEDCBA9876543210FEDCBA9876543210)
+    0002:00000000  line 20  (size = 4)
+"""
+    table = parse_pdbutil_lines(raw)
+    e_default = table.lookup(0x0)
+    assert e_default is not None and e_default.file == "C:/src/app/a.cpp" and e_default.line == 10
+    e_sec2 = table.lookup(0x0, section=2)
+    assert e_sec2 is not None and e_sec2.file == "C:/src/app/b.cpp" and e_sec2.line == 20

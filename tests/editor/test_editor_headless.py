@@ -1676,8 +1676,24 @@ let s:res.dst_lines = getbufline(s:dst, 1, '$')
 let s:res.src_hl = s:hl_count(s:src)
 let s:res.dst_hl = s:hl_count(s:dst)
 
+" Competing inspect pane takes ownership; wiping the older pane must not clear src highlights.
+execute 'call win_gotoid(' . bufwinid(s:src) . ')'
+ViceInspectBin fake.elf sum_loop
+call s:wait('bufnr("%") != s:dst && bufnr("%") != s:src && get(b:, "vice_status", "") =~# "^inspect-bin:"', 5000)
+let s:dst2 = bufnr('%')
 execute 'bwipeout! ' . s:dst
+let s:res.src_hl_after_old_wipe = s:hl_count(s:src)
+
+execute 'bwipeout! ' . s:dst2
 let s:res.src_hl_after = s:hl_count(s:src)
+
+" Mismatched absolute directory with the same basename must NOT highlight src.
+execute 'call win_gotoid(' . bufwinid(s:src) . ')'
+ViceInspectBin fake.elf other_path_sym
+call s:wait('bufnr("%") != s:src && get(b:, "vice_status", "") =~# "other_path_sym"', 5000)
+let s:dst3 = bufnr('%')
+let s:res.src_hl_mismatch = s:hl_count(s:src)
+let s:res.dst3_hl = s:hl_count(s:dst3)
 
 call writefile([json_encode(s:res)], $VICE_TEST_OUT)
 qa!
@@ -1692,5 +1708,7 @@ qa!
         extra_env={"VICE_FAKE_COMPILE_FIXTURE": str(REMARKS_COMPILE_FIXTURE)},
     )
     assert res["src_hl"] == 2 and res["dst_hl"] == 2, res
+    assert res["src_hl_after_old_wipe"] == 2, res
     assert res["src_hl_after"] == 0, res
+    assert res["src_hl_mismatch"] == 0 and res["dst3_hl"] == 0, res
     assert any("xor eax, eax" in line for line in res["dst_lines"]), res
