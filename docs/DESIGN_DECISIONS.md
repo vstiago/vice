@@ -102,7 +102,7 @@ flowchart LR
 ## ADR-005: Compiler-Agnostic Schema v1, Pure Parsers & Golden Fixtures
 
 - **Status:** Accepted
-- **Context:** `vice` supports 18 built-in backends spanning x86/ARM64/RISC-V assembly, CUDA PTX/SASS, MLIR, LLVM IR, LLVM-MCA, WebAssembly, Python bytecode/AST, Java JVM bytecode, SQLite VDBE, Rust, Go, Zig, MSVC, and C preprocessor output.
+- **Context:** `vice` supports 28 built-in backends spanning x86/ARM64/RISC-V assembly, CUDA PTX/SASS, AMDGPU GCN/RDNA, SPIR-V, MLIR, LLVM IR, LLVM-MCA, WebAssembly, Node/V8 Ignition & LuaJIT bytecode, Python bytecode/AST, Java JVM bytecode, SQLite VDBE, Rust, Go, Zig, Swift, OCaml, Haskell (native & Core), Nim, Odin, MSVC, and C preprocessor output.
 - **Decision:** Every adapter emits a single frozen, runtime-validated `CompilationResult` (Schema v1, `src/vice_core/schema.py`) containing `files[]`, sequential 1-based `lines[]` (`kind`, `source_file_id`, `source_line`), bidirectional `mappings` (`source_to_asm`, `asm_to_source`), structured `diagnostics[]`, and `stats`.
 - **Invariants:**
   - Unmapped lines always use `None` (`null` in JSON)—never magic `0`.
