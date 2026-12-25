@@ -150,7 +150,8 @@ engine asynchronously over binary NDJSON JSON-RPC 2.0.
         Toggle source-side cost heatmap on the source buffer, reusing
         `ViceHeatCool`/`ViceHeatWarm`/`ViceHeatHot` gutter/line highlights and
         showing `[N insns · Bc · Kc]` end-of-line badges (Vim 8.2: signs
-        fallback) plus buffer totals in `b:vice_status`.
+        fallback). Stores the summary badge in `b:vice_source_cost_status` on
+        the source buffer and appends it to `b:vice_status` in mirror panes.
 
 :ViceShowInlined                                            *:ViceShowInlined*
         Toggle `// inlined from <file>:<line>` virtual-text annotations on

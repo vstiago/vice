@@ -1459,80 +1459,100 @@ qa!
 
 @pytest.mark.parametrize("editor", ["nvim", "vim"])
 def test_headless_editor_source_heat(editor: str, tmp_path: Path) -> None:
-    """:ViceSourceHeat renders gutter/line heat, EOL badges (signs on Vim 8.2), and status."""
+    """:ViceSourceHeat end-to-end: RPC, extmarks/signs, b:vice_status, toggle-off & :ViceClose."""
     out_json = tmp_path / f"{editor}_source_heat.json"
     script_path = tmp_path / f"run_{editor}_source_heat.vim"
     script_path.write_text(
-        r"""
-set nocompatible
-execute 'set rtp+=' . fnameescape($VICE_TEST_REPO)
-runtime plugin/vice.vim
-
-enew
-let s:buf = bufnr('%')
-call setline(1, ['int f(int x) {', '  int y = x * 3;', '  return y + 1;', '}'])
+        _FAKE_WORKER_PRELUDE
+        + r"""
 let s:res = {}
+execute 'edit ' . fnameescape($VICE_TEST_SRC)
+let s:src = bufnr('%')
+
+function! s:heat_state() abort
+  let l:out = {'virt': 0, 'signs': 0, 'badge': ''}
+  if has('nvim')
+    let l:marks = nvim_buf_get_extmarks(s:src, nvim_create_namespace('vice_source_heat'), 0, -1, {'details': v:true})
+    let l:out.virt = len(l:marks)
+    for l:m in l:marks
+      if l:m[1] == 4 && has_key(l:m[3], 'virt_text')
+        let l:out.badge = l:m[3].virt_text[0][0]
+      endif
+    endfor
+  else
+    let l:out.signs = len(sign_getplaced(s:src, {'group': 'vice_source_heat'})[0].signs)
+    if has('patch-9.0.0121')
+      for l:ln in range(1, line('$'))
+        for l:p in prop_list(l:ln, {'bufnr': s:src})
+          if l:p.type ==# 'ViceSourceHeatProp'
+            let l:out.virt += 1
+            if l:ln == 5
+              let l:out.badge = l:p.text
+            endif
+          endif
+        endfor
+      endfor
+    endif
+  endif
+  return l:out
+endfunction
 
 let s:res.cmd_ok = exists(':ViceSourceHeat') == 2
 let s:res.plug_ok = !empty(maparg('<Plug>(ViceSourceHeat)', 'n'))
 let s:res.has_virt = has('nvim') || has('patch-9.0.0121')
 
-let s:items = [
-      \ {'line': 2, 'heat': 'hot', 'badge': '[6 insns · 9c]'},
-      \ {'line': 3, 'heat': 'cool', 'badge': '[1 insn · 1c]'},
-      \ ]
-let s:res.display = vice#compat#set_source_heat(s:buf, s:items)
-let s:res.virt_count = 0
-let s:res.sign_count = 0
-let s:res.badge_seen = ''
-if has('nvim')
-  let s:marks = nvim_buf_get_extmarks(s:buf, nvim_create_namespace('vice_source_heat'), 0, -1, {'details': v:true})
-  let s:res.virt_count = len(s:marks)
-  for s:m in s:marks
-    if s:m[1] == 1 && has_key(s:m[3], 'virt_text')
-      let s:res.badge_seen = s:m[3].virt_text[0][0]
-    endif
-  endfor
-else
-  let s:signs = sign_getplaced(s:buf, {'group': 'vice_source_heat'})[0].signs
-  let s:res.sign_count = len(s:signs)
-  if s:res.has_virt
-    for s:ln in range(1, 4)
-      for s:p in prop_list(s:ln, {'bufnr': s:buf})
-        if s:p.type ==# 'ViceSourceHeatProp'
-          let s:res.virt_count += 1
-          if s:ln == 2
-            let s:res.badge_seen = s:p.text
-          endif
-        endif
-      endfor
-    endfor
-  endif
-endif
+let s:pid = vice#core#open('clang', ['-O2'])
+let s:sess = vice#core#get_session(s:src)
+let s:pane = s:sess.mirrors[s:pid]
+call s:wait('type(s:pane.last_result) == v:t_dict', 5000)
 
-call vice#compat#clear_source_heat(s:buf)
-if has('nvim')
-  let s:res.after_clear = len(nvim_buf_get_extmarks(s:buf, nvim_create_namespace('vice_source_heat'), 0, -1, {}))
-else
-  let s:res.after_clear = len(sign_getplaced(s:buf, {'group': 'vice_source_heat'})[0].signs)
-endif
+" 1. Toggle on via :ViceSourceHeat -> calls source_cost RPC & renders marks + status.
+ViceSourceHeat
+call s:wait('!empty(get(s:sess, "source_cost", {}))', 5000)
+let s:res.display = s:sess.source_heat_display
+let s:res.on_state = s:heat_state()
+let s:res.src_status_on = getbufvar(s:src, 'vice_source_cost_status', '')
+let s:res.dst_status_on = getbufvar(s:pane.dst_bufnr, 'vice_status', '')
 
-let s:res.toggle_on = vice#view#toggle_source_heat()
-let s:res.toggle_off = vice#view#toggle_source_heat()
+" 2. Toggle off -> clears marks AND b:vice_source_cost_status / b:vice_status.
+ViceSourceHeat
+let s:res.off_state = s:heat_state()
+let s:res.src_status_off = getbufvar(s:src, 'vice_source_cost_status', '')
+let s:res.dst_status_off = getbufvar(s:pane.dst_bufnr, 'vice_status', '')
+
+" 3. Re-enable, then :ViceClose -> clears marks and stale b:vice_source_cost_status.
+ViceSourceHeat
+call s:wait('!empty(get(s:sess, "source_cost", {}))', 5000)
+ViceClose
+let s:res.closed_state = s:heat_state()
+let s:res.src_status_closed = getbufvar(s:src, 'vice_source_cost_status', '')
 
 call writefile([json_encode(s:res)], $VICE_TEST_OUT)
 qa!
 """,
         encoding="utf-8",
     )
-    res = _run_editor_script(editor, script_path, out_json)
+    res = _run_editor_script(
+        editor,
+        script_path,
+        out_json,
+        source_file=REMARKS_SRC,
+        extra_env={"VICE_FAKE_COMPILE_FIXTURE": str(REMARKS_COMPILE_FIXTURE)},
+    )
     assert res["cmd_ok"] and res["plug_ok"], res
     if res["has_virt"]:
         assert res["display"] == "virtual", res
-        assert res["virt_count"] == 2, res
-        assert "[6 insns · 9c]" in str(res["badge_seen"]), res
+        assert res["on_state"]["virt"] == 2, res
+        assert "[6 insns]" in str(res["on_state"]["badge"]), res
     else:
         assert res["display"] == "signs", res
-        assert res["sign_count"] == 2, res
-    assert res["after_clear"] == 0, res
-    assert res["toggle_on"] == 1 and res["toggle_off"] == 0, res
+        assert res["on_state"]["signs"] == 2, res
+    assert res["src_status_on"] == "[cost: 7 insns]", res
+    assert "[cost: 7 insns]" in str(res["dst_status_on"]), res
+
+    assert res["off_state"]["virt"] == 0 and res["off_state"]["signs"] == 0, res
+    assert res["src_status_off"] == "", res
+    assert "[cost:" not in str(res["dst_status_off"]), res
+
+    assert res["closed_state"]["virt"] == 0 and res["closed_state"]["signs"] == 0, res
+    assert res["src_status_closed"] == "", res

@@ -646,11 +646,15 @@ class RpcServer:
             self._send_error(out, req_id, ERR_INVALID_PARAMS, str(exc))
             return True
         raw_files = params.get("files", [])
-        files = (
-            tuple(str(f) for f in raw_files if isinstance(f, str))
-            if isinstance(raw_files, list)
-            else ()
-        )
+        if not isinstance(raw_files, list) or not all(isinstance(f, str) for f in raw_files):
+            self._send_error(
+                out,
+                req_id,
+                ERR_INVALID_PARAMS,
+                "source_cost 'files' must be a list of strings",
+            )
+            return True
+        files = tuple(raw_files)
         report = aggregate_asm_lines(
             parsed_lines, files=files, mca_metrics=mca_metrics, file_id=file_id
         )

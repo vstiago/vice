@@ -1408,7 +1408,17 @@ function! s:source_cost_badge_summary(res) abort
   return '[cost: ' . l:txt . ']'
 endfunction
 
-function! s:on_source_cost_response(src_bufnr, pane_id, err, res) abort
+function! s:clear_source_cost_state(sess) abort
+  call vice#compat#clear_source_heat(a:sess.src_bufnr)
+  let a:sess.source_cost = {}
+  let a:sess.source_heat_display = 'none'
+  call setbufvar(a:sess.src_bufnr, 'vice_source_cost_status', '')
+  for l:p in values(a:sess.mirrors)
+    call vice#view#update_pane_status(l:p)
+  endfor
+endfunction
+
+function! s:on_source_cost_response(src_bufnr, seq, err, res) abort
   if !bufexists(a:src_bufnr)
     return
   endif
@@ -1416,37 +1426,34 @@ function! s:on_source_cost_response(src_bufnr, pane_id, err, res) abort
   if empty(l:sess)
     return
   endif
+  if a:seq != get(l:sess, 'source_cost_seq', 0)
+    return
+  endif
   if !get(g:, 'vice_show_source_heat', 0)
-    call vice#compat#clear_source_heat(a:src_bufnr)
+    call s:clear_source_cost_state(l:sess)
     return
   endif
   if a:err isnot# v:null || type(a:res) != v:t_dict || !get(a:res, 'ok', 0)
-    call vice#compat#clear_source_heat(a:src_bufnr)
-    let l:sess.source_cost = {}
-    let l:sess.source_heat_display = 'none'
+    call s:clear_source_cost_state(l:sess)
     return
   endif
   let l:sess.source_cost = a:res
   let l:sess.source_heat_display = vice#compat#set_source_heat(a:src_bufnr, get(a:res, 'lines', []))
   let l:badge = s:source_cost_badge_summary(a:res)
   call setbufvar(a:src_bufnr, 'vice_source_cost_status', l:badge)
-  if has_key(l:sess.mirrors, a:pane_id)
-    call vice#view#update_pane_status(l:sess.mirrors[a:pane_id])
-  endif
+  for l:p in values(l:sess.mirrors)
+    call vice#view#update_pane_status(l:p)
+  endfor
 endfunction
 
 function! vice#view#render_source_heat(sess) abort
   if empty(a:sess) || !bufexists(a:sess.src_bufnr)
     return 0
   endif
+  let a:sess.source_cost_seq = get(a:sess, 'source_cost_seq', 0) + 1
+  let l:seq = a:sess.source_cost_seq
   if !get(g:, 'vice_show_source_heat', 0)
-    call vice#compat#clear_source_heat(a:sess.src_bufnr)
-    let a:sess.source_cost = {}
-    let a:sess.source_heat_display = 'none'
-    call setbufvar(a:sess.src_bufnr, 'vice_source_cost_status', '')
-    for l:p in values(a:sess.mirrors)
-      call vice#view#update_pane_status(l:p)
-    endfor
+    call s:clear_source_cost_state(a:sess)
     return 0
   endif
   if !vice#rpc#is_running()
@@ -1465,16 +1472,15 @@ function! vice#view#render_source_heat(sess) abort
     endfor
   endif
   if empty(l:pane)
-    call vice#compat#clear_source_heat(a:sess.src_bufnr)
+    call s:clear_source_cost_state(a:sess)
     return 0
   endif
   let l:src = a:sess.src_bufnr
-  let l:pid = l:pane.pane_id
-  let l:params = {'pane_id': l:pid, 'file_id': 0}
+  let l:params = {'pane_id': l:pane.pane_id, 'file_id': 0}
   return vice#rpc#request(
         \ 'source_cost',
         \ l:params,
-        \ {err, res -> s:on_source_cost_response(l:src, l:pid, err, res)}
+        \ {err, res -> s:on_source_cost_response(l:src, l:seq, err, res)}
         \ )
 endfunction
 

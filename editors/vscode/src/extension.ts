@@ -45,6 +45,7 @@ let statusBar: vscode.StatusBarItem | null = null;
 const panesByAsmUri = new Map<string, PaneState>();
 const panesBySourceUri = new Map<string, PaneState[]>();
 const lastSourceCostByUri = new Map<string, SourceCostReport>();
+const sourceCostSeqByUri = new Map<string, number>();
 const debounceTimers = new Map<string, NodeJS.Timeout>();
 let paneSeq = 1;
 let remarksMode: RemarksMode = "off";
@@ -79,34 +80,50 @@ async function refreshSourceHeat(sourceUri: vscode.Uri, fetchFresh = true): Prom
     return;
   }
   const key = sourceUri.toString();
-  const srcEditor = vscode.window.visibleTextEditors.find(
-    (e) => e.document.uri.toString() === key,
-  );
+  const seq = (sourceCostSeqByUri.get(key) ?? 0) + 1;
+  sourceCostSeqByUri.set(key, seq);
+  const findSrcEditor = () =>
+    vscode.window.visibleTextEditors.find((e) => e.document.uri.toString() === key);
   if (!showSourceHeat) {
     lastSourceCostByUri.delete(key);
-    decorations.applySourceHeat(srcEditor, []);
+    decorations.applySourceHeat(findSrcEditor(), []);
     return;
   }
   const panes = panesBySourceUri.get(key) ?? [];
   const okPane = panes.find((p) => p.lastResult?.ok);
   if (!okPane) {
-    decorations.applySourceHeat(srcEditor, []);
+    lastSourceCostByUri.delete(key);
+    decorations.applySourceHeat(findSrcEditor(), []);
     return;
   }
   let report = lastSourceCostByUri.get(key);
   if (fetchFresh || !report) {
     try {
-      report = await getOrCreateRpc().request<SourceCostReport>("source_cost", {
+      const fresh = await getOrCreateRpc().request<SourceCostReport>("source_cost", {
         pane_id: okPane.paneId,
         file_id: 0,
       });
+      if (
+        !showSourceHeat ||
+        !panesBySourceUri.has(key) ||
+        sourceCostSeqByUri.get(key) !== seq
+      ) {
+        return;
+      }
+      report = fresh;
       lastSourceCostByUri.set(key, report);
     } catch {
-      decorations.applySourceHeat(srcEditor, []);
+      if (sourceCostSeqByUri.get(key) === seq) {
+        lastSourceCostByUri.delete(key);
+        decorations.applySourceHeat(findSrcEditor(), []);
+      }
       return;
     }
   }
-  decorations.applySourceHeat(srcEditor, computeSourceHeatDecorations(report));
+  if (!showSourceHeat || !panesBySourceUri.has(key) || sourceCostSeqByUri.get(key) !== seq) {
+    return;
+  }
+  decorations.applySourceHeat(findSrcEditor(), computeSourceHeatDecorations(report));
 }
 
 function createRpcClient(): ViceRpcClient {
@@ -218,6 +235,7 @@ async function compilePane(pane: PaneState): Promise<void> {
       if (statusBar) {
         statusBar.text = `$(error) vice: ${pane.compilerId} failed`;
       }
+      void refreshSourceHeat(pane.sourceUri, false);
     }
 
     await refreshCompareDiff(pane.sourceUri);
@@ -524,6 +542,7 @@ export function activate(context: vscode.ExtensionContext): void {
       panesByAsmUri.clear();
       panesBySourceUri.clear();
       lastSourceCostByUri.clear();
+      sourceCostSeqByUri.clear();
       diagCollection?.clear();
       statusBar?.hide();
     }),

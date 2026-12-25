@@ -776,6 +776,7 @@ function! s:cleanup_session_only(src_bufnr) abort
     call vice#compat#clear_diagnostics(a:src_bufnr)
     call vice#compat#clear_remarks(a:src_bufnr)
     call vice#compat#clear_source_heat(a:src_bufnr)
+    call setbufvar(a:src_bufnr, 'vice_source_cost_status', '')
     call vice#view#clear_remarks_list(a:src_bufnr)
     call vice#view#remove_remark_mappings(a:src_bufnr)
   endif

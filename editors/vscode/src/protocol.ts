@@ -377,7 +377,8 @@ export function computeSourceHeatDecorations(
       continue;
     }
     const heat: HeatLevel = item.heat === "hot" || item.heat === "warm" ? item.heat : "cool";
-    const parts = [`${item.instruction_count} insns`];
+    const unit = item.instruction_count === 1 ? "insn" : "insns";
+    const parts = [`${item.instruction_count} ${unit}`];
     if (item.byte_count) {
       parts.push(`${item.byte_count} bytes`);
     }
