@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import shutil
 import subprocess
 from pathlib import Path
 
@@ -87,7 +86,7 @@ def test_swift_build_command_policy_and_registry() -> None:
     assert resolved is not None and resolved.id == "swift"
 
 
-@pytest.mark.skipif(shutil.which("swiftc") is None, reason="swiftc not installed")
+@pytest.mark.requires_tool("swiftc")
 def test_swift_live() -> None:
     from vice_core.runner import run_command_spec
 

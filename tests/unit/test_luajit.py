@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import shutil
 from pathlib import Path
 
 import pytest
@@ -95,7 +94,7 @@ def test_luajit_flag_policy_blocks_exec_flags() -> None:
     check_args(["-O2", "-joff"], pol)
 
 
-@pytest.mark.skipif(shutil.which("luajit") is None, reason="luajit not installed")
+@pytest.mark.requires_tool("luajit")
 def test_luajit_live() -> None:
     adapter = LuaJitAdapter()
     req = CompileRequest(

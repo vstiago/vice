@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import shutil
 from pathlib import Path
 
 import pytest
@@ -94,7 +93,7 @@ def test_ocaml_policy_and_registry() -> None:
         assert resolved is not None and resolved.id == "ocaml"
 
 
-@pytest.mark.skipif(shutil.which("ocamlopt") is None, reason="ocamlopt not installed")
+@pytest.mark.requires_tool("ocamlopt")
 def test_ocaml_live() -> None:
     adapter = OcamlAdapter()
     req = CompileRequest(

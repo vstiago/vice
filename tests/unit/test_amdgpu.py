@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import shutil
 from pathlib import Path
 
 import pytest
@@ -116,7 +115,7 @@ def test_amdgpu_registry_aliases() -> None:
     assert resolved is not None and resolved.id == "amdgpu"
 
 
-@pytest.mark.skipif(shutil.which("hipcc") is None, reason="hipcc not installed")
+@pytest.mark.requires_tool("hipcc")
 def test_amdgpu_live_hipcc() -> None:
     from vice_core.runner import run_command_spec
 

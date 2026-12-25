@@ -160,7 +160,7 @@ def list_binary_symbols(
     *,
     demangle: bool = True,
     max_symbols: int = 2000,
-    timeout_ms: int = 10_000,
+    timeout_ms: int = 15_000,
     nm_override: str | None = None,
 ) -> BinaryInspectResult:
     """List defined function symbols in a compiled binary via ``llvm-nm`` / ``nm``."""

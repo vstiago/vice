@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import shutil
 from pathlib import Path
 
 import pytest
@@ -181,10 +180,7 @@ def test_spirv_registry_aliases() -> None:
         assert resolved is not None and resolved.id == "spirv"
 
 
-@pytest.mark.skipif(
-    shutil.which("glslangValidator") is None or shutil.which("spirv-dis") is None,
-    reason="glslangValidator/spirv-dis not installed",
-)
+@pytest.mark.requires_tool("glslangValidator", "spirv-dis")
 def test_spirv_live() -> None:
     adapter = SpirvAdapter()
     req = CompileRequest(

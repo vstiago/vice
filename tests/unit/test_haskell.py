@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import shutil
 from pathlib import Path
 
 import pytest
@@ -154,7 +153,7 @@ def test_ghc_asm_code_banner_ghc9() -> None:
     assert len(insns) == 2
 
 
-@pytest.mark.skipif(shutil.which("ghc") is None, reason="ghc not installed")
+@pytest.mark.requires_tool("ghc")
 def test_haskell_live() -> None:
     adapter = HaskellAsmAdapter()
     req = CompileRequest(

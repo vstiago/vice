@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import shutil
 from pathlib import Path
 
 import pytest
@@ -72,6 +71,7 @@ def test_nim_execute_forwards_project_args_and_reads_cache(
     assert res.exit_code == 0 and "add__math_u1" in res.stdout
     assert "STDLIB_WRONG" not in res.stdout
     assert "-d:danger" in captured[0].argv and "--mm:orc" in captured[0].argv
+    assert "--noLinking" in captured[0].argv and "--compileOnly" not in captured[0].argv
 
 
 def test_nim_odin_policies_and_registry() -> None:
@@ -112,20 +112,22 @@ def test_nim_odin_policies_and_registry() -> None:
     assert (r := reg2.resolve("auto", source_path="b.odin")) is not None and r.id == "odin"
 
 
-@pytest.mark.skipif(shutil.which("nim") is None, reason="nim not installed")
+@pytest.mark.requires_tool("nim")
 def test_nim_live() -> None:
     adapter = NimAdapter()
     req = CompileRequest(
-        source_text="proc add*(a, b: int): int = a + b\n",
+        source_text="proc add*(a, b: int): int {.exportc.} = a + b\n",
         source_path="add.nim",
         timeout_ms=60_000,
     )
     res = adapter.execute(req, adapter.build_command(req))
     assert res.exit_code == 0, res.stderr
-    assert any(ln.kind == "instruction" for ln in adapter.parse_assembly(res.stdout, req).lines)
+    assert any(ln.kind == "instruction" for ln in adapter.parse_assembly(res.stdout, req).lines), (
+        res.stdout[:500]
+    )
 
 
-@pytest.mark.skipif(shutil.which("odin") is None, reason="odin not installed")
+@pytest.mark.requires_tool("odin")
 def test_odin_live() -> None:
     from vice_core.runner import run_command_spec
 

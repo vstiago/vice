@@ -52,6 +52,12 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
         python-version: ["3.11", "3.12", "3.13"]
         experimental: [false]
+        exclude:
+          # Reduce macOS arm64 runner queue contention; Linux/Windows cover full version range.
+          - os: macos-latest
+            python-version: "3.11"
+          - os: macos-latest
+            python-version: "3.13"
         include:
           # Newest CPython: reported, but allowed to fail until officially supported.
           - os: ubuntu-latest
@@ -91,7 +97,7 @@ jobs:
         include:
           - os: ubuntu-latest
             # Missing tools FAIL instead of skipping (see tests/conftest.py).
-            require: "gcc,clang,clang++,llvm-objdump,llvm-mca,llvm-cxxfilt,rustc,go,zig,javac,javap"
+            require: "gcc,clang,clang++,llvm-objdump,llvm-mca,llvm-cxxfilt,rustc,go,zig,javac,javap,luajit,glslangValidator,spirv-dis,ocamlopt,nim,node"
             pytest-args: "--cov=vice_core --cov-report=term --cov-fail-under=88"
           - os: windows-latest
             require: "cl,clang,clang++,llvm-objdump"
@@ -111,11 +117,11 @@ jobs:
           cache: pip
           cache-dependency-path: pyproject.toml
 
-      - name: Install clang/LLVM, GCC & OpenJDK (Linux)
+      - name: Install toolchains (Linux)
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc g++ clang llvm default-jdk-headless
+          sudo apt-get install -y gcc g++ clang llvm default-jdk-headless luajit glslang-tools spirv-tools ocaml nim
 
       - name: Set up Rust (Linux)
         if: runner.os == 'Linux'
@@ -142,7 +148,7 @@ jobs:
       - name: Toolchain versions
         shell: bash
         run: |
-          for t in gcc clang llvm-objdump llvm-mca rustc go zig javac; do
+          for t in gcc clang llvm-objdump llvm-mca rustc go zig javac luajit glslangValidator spirv-dis ocamlopt nim node; do
             command -v "$t" >/dev/null 2>&1 && echo "$t: $("$t" --version 2>&1 | head -n 1)"
           done
           command -v cl >/dev/null 2>&1 && cl 2>&1 | head -n 1
@@ -171,6 +177,16 @@ jobs:
           - { editor: nvim, version: v0.10.4 }
           - { editor: nvim, version: stable }
           - { editor: nvim, version: nightly }
+        exclude:
+          # Reduce macOS arm64 runner queue contention; Linux/Windows cover full editor matrix.
+          - os: macos-latest
+            cell: { editor: vim, version: v8.2.5171 }
+          - os: macos-latest
+            cell: { editor: vim, version: v9.0.2189 }
+          - os: macos-latest
+            cell: { editor: nvim, version: v0.10.4 }
+          - os: macos-latest
+            cell: { editor: nvim, version: nightly }
 
     steps:
       - uses: actions/checkout@v7

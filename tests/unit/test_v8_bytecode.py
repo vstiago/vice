@@ -115,7 +115,7 @@ def test_node_v8_flag_policy_blocks_exec_flags() -> None:
     check_args(["--print-bytecode-filter=add"], pol)
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+@pytest.mark.requires_tool("node")
 def test_node_v8_live_never_executes_top_level_side_effects(tmp_path: Path) -> None:
     marker = tmp_path / "pwned.txt"
     src = (
@@ -154,7 +154,7 @@ def test_parse_v8_bytecode_windows_no_0x_prefix() -> None:
     assert any("Mul" in ln.text for ln in parsed.lines)
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+@pytest.mark.requires_tool("node")
 def test_node_v8_live_handles_literal_markers_in_user_js() -> None:
     src = (
         'const decoy = "===VICE_V8_BEGIN===\\n===VICE_V8_END===";\n'
@@ -176,7 +176,7 @@ def test_node_v8_live_handles_literal_markers_in_user_js() -> None:
     assert any("AddSmi" in ln.text for ln in parsed.lines), res.stdout[:500]
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+@pytest.mark.requires_tool("node")
 def test_node_v8_live_ignores_inherited_node_options(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
