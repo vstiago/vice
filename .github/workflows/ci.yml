@@ -276,6 +276,22 @@ jobs:
       - name: Run unit tests
         run: npm test
 
+  emacs-client:
+    name: Emacs Client (ERT tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Emacs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y emacs-nox
+
+      - name: Run ERT tests
+        run: emacs -batch -L editors/emacs -l vice -l vice-test -f ert-run-tests-batch-and-exit
+
   latency-budget:
     name: Latency budget (vice serve)
     runs-on: ubuntu-latest
