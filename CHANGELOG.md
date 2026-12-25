@@ -13,7 +13,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   - **VS Code, MCP & `:ViceContext`**: `Vice: Toggle Remarks` after-line decorations, MCP `analyze_performance` returning structured remarks + `remarks_summary` from the shared parser (with `remarks`/`remarks_pattern` arguments; `compile_code` gains `remarks`), and a top-N missed-first remarks section in `:ViceContext` Markdown/JSON (`g:vice_context_max_remarks`) (#261).
 
 ### Changed
-- `:ViceRemarks` no longer injects `-Rpass*` flags into the pane's compiler arguments or shows remarks as `note` diagnostics; a non-mode argument (e.g. `:ViceRemarks loop-vectorize`) is kept as a pass-name filter. MCP `analyze_performance` no longer scrapes `note` diagnostics: `remarks` now holds Schema v1.x `OptRemark` objects and `diagnostics` contains all diagnostics.
+- **BREAKING (MCP `analyze_performance`)**: `remarks` now returns Schema v1.x `OptRemark` objects instead of scraped `note` strings, `diagnostics` contains all diagnostics, and `remarks_pattern` uses `|`-separated literals or `fnmatch` globs (no user regex).
+- `:ViceRemarks` no longer injects `-Rpass*` flags into the pane's compiler arguments or shows remarks as `note` diagnostics; a non-mode argument (e.g. `:ViceRemarks loop-vectorize`) is kept as a pass-name filter.
 
 ### Fixed
 - **Windows Trust-Store Concurrency**: `WorkspaceTrustStore` now serializes in-process writers with a per-file `threading.Lock`, polls `msvcrt` `LK_NBLCK` with millisecond backoff instead of `LK_LOCK`'s 1 s retries, retries transient Windows sharing violations on read/replace, and raises (instead of silently wiping `trust.json`) when the store is unreadable during `trust()`/`revoke()` (#255).

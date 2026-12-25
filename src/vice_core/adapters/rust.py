@@ -12,7 +12,7 @@ from vice_core.demangle import Demangler
 from vice_core.flag_policy import RUSTC_POLICY, FlagPolicy
 from vice_core.parsers.diagnostics import parse_diagnostics as parse_stderr_diagnostics
 from vice_core.parsers.gas import ParsedAssembly, parse_gas_assembly
-from vice_core.parsers.opt_remarks import RawRemark, parse_rustc_remarks
+from vice_core.parsers.opt_remarks import MAX_REMARKS, RawRemark, parse_rustc_remarks
 from vice_core.process_utils import probe_rustc_cached
 from vice_core.schema import CommandSpec, CompileRequest, CompilerInfo, Diagnostic
 
@@ -145,8 +145,8 @@ class RustcAdapter:
 
     def parse_remarks(self, remarks_text: str, stderr: str, req: CompileRequest) -> list[RawRemark]:
         """Parse ``-C remark=all`` notes from rustc stderr."""
-        _ = (remarks_text, req)
-        return parse_rustc_remarks(stderr)
+        _ = remarks_text
+        return parse_rustc_remarks(stderr, mode=req.remarks, limit=MAX_REMARKS + 1)
 
     def compiler_info(self, spec: CommandSpec) -> CompilerInfo:
         exe = spec.argv[0]

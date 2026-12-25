@@ -203,6 +203,118 @@ def test_message_is_clipped() -> None:
     assert len(remark.message) == opt_remarks.MAX_MESSAGE_CHARS
 
 
+def test_yaml_unclosed_flow_mapping_is_linear() -> None:
+    import time
+
+    text = "--- !Passed\nPass: p\nDebugLoc: {\n" + ("  a: 1\n" * 4000) + "...\n"
+    t0 = time.monotonic()
+    assert parse_optimization_records(text) == []
+    assert time.monotonic() - t0 < 0.25
+
+
+def test_whitespace_runs_and_oversized_lines_do_not_backtrack() -> None:
+    import time
+
+    spaces = " " * 20000
+    t0 = time.monotonic()
+    assert opt_remarks.parse_gcc_opt_info(f"a.c:1:1: missed: x{spaces}y\n") == []
+    assert opt_remarks.parse_clang_rpass(f"a.c:1:1: remark: x{spaces}y\n") == []
+    assert opt_remarks.parse_clang_rpass(f"a.c:1:1: remark: x{spaces}[-Rpass=inline]\n") == []
+    assert time.monotonic() - t0 < 0.25
+
+    # Short line with lots of spaces inside MAX_RAW_LINE_CHARS is still fast & parsed.
+    t1 = time.monotonic()
+    (r,) = opt_remarks.parse_clang_rpass(
+        "a.c:1:1: remark: msg" + (" " * 4000) + "[-Rpass-missed=loop-vectorize]\n"
+    )
+    assert time.monotonic() - t1 < 0.1
+    assert (r.kind, r.pass_name, r.message) == ("missed", "loop-vectorize", "msg")
+
+    # Pass name is capped.
+    long_pass = "p" * 300
+    (rp,) = opt_remarks.parse_clang_rpass(f"a.c:1:1: remark: hi [-Rpass={long_pass}]\n")
+    assert len(rp.pass_name) == opt_remarks.MAX_PASS_NAME_CHARS
+
+
+def test_kind_filter_runs_before_cap() -> None:
+    passed_doc = "--- !Passed\nPass: inline\nName: ok\nArgs:\n  - String: inlined\n...\n"
+    missed_doc = "--- !Missed\nPass: loop-vectorize\nName: no\nArgs:\n  - String: nope\n...\n"
+    text = passed_doc * 6000 + missed_doc
+    res = parse_optimization_records(text, mode="missed", limit=5000)
+    assert len(res) == 1
+    assert (res[0].kind, res[0].pass_name) == ("missed", "loop-vectorize")
+
+    gcc_text = ("a.c:1:1: optimized: Inlining f into g.\n" * 6000) + "a.c:2:1: missed: no vec\n"
+    gres = parse_gcc_opt_info(gcc_text, mode="missed", limit=5000)
+    assert [(r.kind, r.line) for r in gres] == [("missed", 2)]
+
+    rpass_text = ("a.c:1:1: remark: ok [-Rpass=inline]\n" * 6000) + (
+        "a.c:2:1: remark: nope [-Rpass-missed=licm]\n"
+    )
+    rres = opt_remarks.parse_clang_rpass(rpass_text, mode="missed", limit=5000)
+    assert [(r.kind, r.pass_name) for r in rres] == [("missed", "licm")]
+
+    rustc_text = ("note: src/lib.rs:1:1 inline (success): ok\n" * 6000) + (
+        "note: src/lib.rs:2:1 loop-vec (missed): no\n"
+    )
+    rsres = opt_remarks.parse_rustc_remarks(rustc_text, mode="missed", limit=5000)
+    assert [(r.kind, r.pass_name) for r in rsres] == [("missed", "loop-vec")]
+
+
+def test_registry_emits_cap_and_stderr_truncation_notes() -> None:
+    from types import SimpleNamespace
+
+    from vice_core.adapters.c_cpp import ClangAdapter
+    from vice_core.registry import _collect_remarks
+    from vice_core.schema import CompileRequest
+
+    adapter = ClangAdapter()
+    passed_docs = "".join(
+        f"--- !Passed\nPass: inline\nName: ok\nDebugLoc: {{ File: a.c, Line: {i + 1}, Column: 1 }}\n"
+        "Args:\n  - String: inlined\n...\n"
+        for i in range(5050)
+    )
+    missed_doc = "--- !Missed\nPass: lv\nName: no\nArgs:\n  - String: nope\n...\n"
+    req_missed = CompileRequest(source_text="int f();", compiler_id="clang", remarks="missed")
+    run_res = SimpleNamespace(
+        remarks_text=passed_docs + missed_doc,
+        stderr="",
+        remarks_truncated=False,
+        truncated=False,
+    )
+    remarks, _files, notes = _collect_remarks(adapter, req_missed, run_res, ("<stdin>",))
+    assert [(r.kind, r.pass_name) for r in remarks] == [("missed", "lv")]
+    assert notes == ()
+
+    req_all = CompileRequest(source_text="int f();", compiler_id="clang", remarks="all")
+    remarks_all, _files, notes_all = _collect_remarks(adapter, req_all, run_res, ("<stdin>",))
+    assert len(remarks_all) == opt_remarks.MAX_REMARKS
+    assert any("capped" in n.message for n in notes_all)
+
+    run_trunc = SimpleNamespace(
+        remarks_text="",
+        stderr="a.c:1:1: remark: nope [-Rpass-missed=lv]\n",
+        remarks_truncated=False,
+        truncated=True,
+    )
+    _r, _f, notes_trunc = _collect_remarks(adapter, req_missed, run_trunc, ("<stdin>",))
+    assert any("truncated" in n.message for n in notes_trunc)
+
+
+def test_strip_rustc_remarks_keeps_real_errors() -> None:
+    stderr = (
+        "warning: unused variable\n"
+        "note: src/lib.rs:3:1 inline (success): inlined\n"
+        "  continuation line\n"
+        "error[E0425]: cannot find value\n"
+    )
+    stripped = opt_remarks.strip_rustc_remarks(stderr)
+    assert "warning: unused variable" in stripped
+    assert "error[E0425]" in stripped
+    assert "inline (success)" not in stripped
+    assert "continuation line" not in stripped
+
+
 # ---------------------------------------------------------------------------
 # Resolution, filtering & summaries
 # ---------------------------------------------------------------------------
@@ -225,6 +337,13 @@ def test_resolve_normalizes_primary_aliases_and_appends_headers() -> None:
     assert [r.file_id for r in remarks] == [0, 0, 0, 0, 1, 1, None, 0]
     assert remarks[6].line is None
     assert len(remarks) == 8
+
+
+def test_resolve_windows_drive_case_insensitive() -> None:
+    raw = [RawRemark("missed", "lv", "nope", "c:\\work\\Main.cpp", 4, 1)]
+    remarks, files = resolve_remarks(raw, ["<stdin>"], source_path="C:\\Work\\main.cpp")
+    assert files == ("<stdin>",)
+    assert remarks[0].file_id == 0
 
 
 def test_resolve_uses_known_files_and_empty_tables() -> None:

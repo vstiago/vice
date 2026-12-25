@@ -40,7 +40,12 @@ from vice_core.config import (
 )
 from vice_core.demangle import Demangler, get_default_demangler, is_mangled
 from vice_core.flag_policy import FlagPolicy, adapter_flag_policy
-from vice_core.parsers.opt_remarks import filter_remarks, resolve_remarks
+from vice_core.parsers.opt_remarks import (
+    MAX_REMARKS,
+    filter_remarks,
+    resolve_remarks,
+    strip_rustc_remarks,
+)
 from vice_core.plugins import PluginLoadError, discover_plugin_adapters
 from vice_core.runner import run_command_spec
 from vice_core.schema import (
@@ -426,12 +431,13 @@ def _collect_remarks(
         )
     raw = parse_fn(getattr(run_res, "remarks_text", ""), run_res.stderr, req)
     raw = filter_remarks(raw, req.remarks)
-    remarks, files = resolve_remarks(raw, files, source_path=req.source_path)
+    cap_hit = len(raw) > MAX_REMARKS
+    remarks, files = resolve_remarks(raw, files, source_path=req.source_path, limit=MAX_REMARKS)
     if req.demangle and remarks:
         remarks = _demangle_remarks(remarks, getattr(adapter, "_demangler", None))
-    notes: tuple[Diagnostic, ...] = ()
+    note_list: list[Diagnostic] = []
     if getattr(run_res, "remarks_truncated", False):
-        notes = (
+        note_list.append(
             Diagnostic(
                 file=str(req.source_path or ""),
                 line=None,
@@ -441,9 +447,38 @@ def _collect_remarks(
                     "Optimization record truncated at max_output_bytes "
                     f"({req.max_output_bytes} bytes); remarks are incomplete"
                 ),
-            ),
+            )
         )
-    return remarks, files, notes
+    if cap_hit:
+        note_list.append(
+            Diagnostic(
+                file=str(req.source_path or ""),
+                line=None,
+                col=None,
+                severity="note",
+                message=(
+                    f"Optimization remarks capped at {MAX_REMARKS} matching {req.remarks!r} "
+                    "entries; refine the mode to see others"
+                ),
+            )
+        )
+    used_stderr_remarks = not getattr(run_res, "remarks_text", "").strip() and (
+        adapter.id == "rust" or "clang" in adapter.id
+    )
+    if getattr(run_res, "truncated", False) and used_stderr_remarks:
+        note_list.append(
+            Diagnostic(
+                file=str(req.source_path or ""),
+                line=None,
+                col=None,
+                severity="note",
+                message=(
+                    "Compiler output truncated at max_output_bytes "
+                    f"({req.max_output_bytes} bytes); stderr remarks may be incomplete"
+                ),
+            )
+        )
+    return remarks, files, tuple(note_list)
 
 
 def _result_from_run(
@@ -507,6 +542,11 @@ def _result_from_run(
 
     parsed_asm = adapter.parse_assembly(run_res.stdout, req)
     remarks, files, remark_notes = _collect_remarks(adapter, req, run_res, parsed_asm.files)
+    raw_stderr = (
+        strip_rustc_remarks(run_res.stderr)
+        if adapter.id == "rust" and req.remarks != "off"
+        else run_res.stderr
+    )
     return CompilationResult(
         request_id=req.request_id,
         buffer_tick=req.buffer_tick,
@@ -520,7 +560,7 @@ def _result_from_run(
         mappings=parsed_asm.mappings,
         diagnostics=(*all_diags, *remark_notes),
         remarks=remarks,
-        raw_stderr=run_res.stderr,
+        raw_stderr=raw_stderr,
         stats=CompileStats(
             compile_ms=run_res.compile_ms,
             instruction_count=parsed_asm.instruction_count,

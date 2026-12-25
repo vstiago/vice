@@ -359,7 +359,7 @@ def test_mcp_analyze_performance_reuses_structured_remarks_offline(
     resp = _mcp_call(
         srv,
         "analyze_performance",
-        {"source_text": "x", "remarks": "missed", "remarks_pattern": "^loop-"},
+        {"source_text": "x", "remarks": "missed", "remarks_pattern": "loop-*|unexist"},
         req_id=2,
     )
     sc = resp["result"]["structuredContent"]  # type: ignore[index]
@@ -369,7 +369,24 @@ def test_mcp_analyze_performance_reuses_structured_remarks_offline(
     ]
     assert sc["remarks_summary"]["total"] == 1
 
-    for bad in ({"remarks": "off"}, {"remarks": "bogus"}, {"remarks_pattern": "(unclosed"}):
+    # Literal substring matching (no regex ReDoS surface).
+    resp_lit = _mcp_call(
+        srv,
+        "analyze_performance",
+        {"source_text": "x", "remarks": "missed", "remarks_pattern": "vectorize"},
+        req_id=20,
+    )
+    sc_lit = resp_lit["result"]["structuredContent"]  # type: ignore[index]
+    assert [r["pass_name"] for r in sc_lit["remarks"]] == ["loop-vectorize", "slp-vectorizer"]
+
+    for bad in (
+        {"remarks": "off"},
+        {"remarks": "bogus"},
+        {"remarks_pattern": ""},
+        {"remarks_pattern": "a|"},
+        {"remarks_pattern": "x" * 257},
+        {"remarks_pattern": "|".join(f"p{i}" for i in range(17))},
+    ):
         err = _mcp_call(srv, "analyze_performance", {"source_text": "x", **bad}, req_id=3)
         assert err["error"]["code"] == -32602, bad  # type: ignore[index]
 

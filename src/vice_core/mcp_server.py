@@ -15,6 +15,7 @@ Runs strictly on Python 3.11+ stdlib over binary UTF-8 NDJSON stdio.
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import re
 import sys
@@ -199,7 +200,11 @@ TOOLS_SPEC: tuple[dict[str, Any], ...] = (
                 },
                 "remarks_pattern": {
                     "type": "string",
-                    "description": "Optional regex filter on remark pass names (e.g. 'loop-vectorize')",
+                    "description": (
+                        "Optional case-insensitive '|'-separated literal substring or "
+                        "fnmatch glob filter on remark pass names "
+                        "(e.g. 'loop-*|inline', max 256 chars, max 16 alternatives)"
+                    ),
                 },
                 "syntax": {
                     "type": "string",
@@ -326,16 +331,36 @@ def _as_safe_mcpu(raw: Any) -> str | None:
     return raw
 
 
-def _as_safe_remarks_pattern(raw: Any) -> re.Pattern[str] | None:
-    """Validate the optional pass-name regex (applied only to short pass names)."""
+_MAX_REMARKS_PATTERN_CHARS = 256
+_MAX_REMARKS_PATTERN_ALTS = 16
+
+
+def _as_safe_remarks_pattern(raw: Any) -> tuple[tuple[str, bool], ...] | None:
+    """Validate optional ``|``-separated literal/glob pass-name filters (no user regex)."""
     if raw is None:
         return None
-    if not isinstance(raw, str) or not raw or len(raw) > 128 or "\n" in raw or "\x00" in raw:
+    if (
+        not isinstance(raw, str)
+        or not raw
+        or len(raw) > _MAX_REMARKS_PATTERN_CHARS
+        or "\n" in raw
+        or "\r" in raw
+        or "\x00" in raw
+    ):
         raise ValueError("Invalid remarks_pattern")
-    try:
-        return re.compile(raw)
-    except re.error as exc:
-        raise ValueError(f"Invalid remarks_pattern: {exc}") from exc
+    parts = [p.strip().lower() for p in raw.split("|")]
+    if len(parts) > _MAX_REMARKS_PATTERN_ALTS or any(not p for p in parts):
+        raise ValueError("Invalid remarks_pattern")
+    return tuple((p, any(ch in p for ch in "*?[")) for p in parts)
+
+
+def _match_remarks_pattern(pass_name: str, compiled: tuple[tuple[str, bool], ...] | None) -> bool:
+    if compiled is None:
+        return True
+    low = pass_name[:128].lower()
+    return any(
+        fnmatch.fnmatchcase(low, pat) if is_glob else (pat in low) for pat, is_glob in compiled
+    )
 
 
 def _as_remarks_mode(raw: Any, *, default: str, allow_off: bool = True) -> RemarksMode:
@@ -597,9 +622,7 @@ class McpServer:
                 extract_mca_metrics([ln.text for ln in mca_res.lines]) if mca_res.ok else None
             )
             metrics = extract_codegen_metrics(comp_res, mca=mca_metrics) if comp_res.ok else None
-            selected = [
-                r for r in comp_res.remarks if pattern is None or pattern.search(r.pass_name)
-            ]
+            selected = [r for r in comp_res.remarks if _match_remarks_pattern(r.pass_name, pattern)]
             perf_payload: dict[str, Any] = {
                 "ok": comp_res.ok,
                 "compiler": comp_res.compiler.to_dict(),

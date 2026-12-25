@@ -23,6 +23,7 @@ from vice_core.flag_policy import GNU_CC_POLICY, FlagPolicy
 from vice_core.parsers.diagnostics import parse_diagnostics as parse_stderr_diagnostics
 from vice_core.parsers.gas import ParsedAssembly, parse_gas_assembly
 from vice_core.parsers.opt_remarks import (
+    MAX_REMARKS,
     RawRemark,
     parse_clang_rpass,
     parse_gcc_opt_info,
@@ -227,12 +228,13 @@ class _GnuStyleAdapter:
 
     def parse_remarks(self, remarks_text: str, stderr: str, req: CompileRequest) -> list[RawRemark]:
         """Parse the optimization record file (falling back to Clang ``-Rpass*`` stderr)."""
-        _ = req
         if self._is_clang():
             if remarks_text.strip():
-                return parse_optimization_records(remarks_text)
-            return parse_clang_rpass(stderr)
-        return parse_gcc_opt_info(remarks_text)
+                return parse_optimization_records(
+                    remarks_text, mode=req.remarks, limit=MAX_REMARKS + 1
+                )
+            return parse_clang_rpass(stderr, mode=req.remarks, limit=MAX_REMARKS + 1)
+        return parse_gcc_opt_info(remarks_text, mode=req.remarks, limit=MAX_REMARKS + 1)
 
     def _no_color_flag(self) -> str:
         return "-fno-color-diagnostics" if "clang" in self._id else "-fdiagnostics-color=never"
