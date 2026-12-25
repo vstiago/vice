@@ -1,6 +1,8 @@
 " autoload/vice/debug.vim — Debugger PC highlight in vice mirror & inspect panes (#291)
 
 let s:active_dst = {}
+let s:termdebug_src = -1
+let s:termdebug_lnum = -1
 
 function! s:norm_addr(addr) abort
   if type(a:addr) == v:t_number
@@ -101,6 +103,10 @@ function! vice#debug#clear_pc(...) abort
     endif
     call s:untrack_dst(l:dst)
   endfor
+  if l:filter_src == -1 || l:filter_src == s:termdebug_src
+    let s:termdebug_src = -1
+    let s:termdebug_lnum = -1
+  endif
 endfunction
 
 function! vice#debug#set_pc(src_bufnr, src_lnum, ...) abort
@@ -147,5 +153,56 @@ function! vice#debug#set_pc(src_bufnr, src_lnum, ...) abort
     endif
   endfor
 
+  return l:applied
+endfunction
+
+function! vice#debug#sync_termdebug_pc() abort
+  if !get(g:, 'vice_termdebug_highlight', 1)
+    return 0
+  endif
+  if !exists('*sign_getdefined') || !exists('*sign_getplaced')
+    return 0
+  endif
+  " Zero-cost fast path when :Termdebug has not defined its debugPC sign.
+  if empty(sign_getdefined('debugPC'))
+    if s:termdebug_src != -1
+      call vice#debug#clear_pc(s:termdebug_src)
+    endif
+    return 0
+  endif
+  let l:found_buf = -1
+  let l:found_lnum = -1
+  for l:entry in sign_getplaced('', {'group': '*'})
+    for l:sign in get(l:entry, 'signs', [])
+      if get(l:sign, 'name', '') ==# 'debugPC'
+        let l:found_buf = get(l:entry, 'bufnr', -1)
+        let l:found_lnum = get(l:sign, 'lnum', -1)
+        break
+      endif
+    endfor
+    if l:found_buf != -1
+      break
+    endif
+  endfor
+  if l:found_buf == -1 || l:found_lnum <= 0
+    if s:termdebug_src != -1
+      call vice#debug#clear_pc(s:termdebug_src)
+    endif
+    return 0
+  endif
+  if l:found_buf == s:termdebug_src && l:found_lnum == s:termdebug_lnum
+    return 1
+  endif
+  if s:termdebug_src != -1 && s:termdebug_src != l:found_buf
+    call vice#debug#clear_pc(s:termdebug_src)
+  endif
+  let l:applied = vice#debug#set_pc(l:found_buf, l:found_lnum)
+  if l:applied > 0
+    let s:termdebug_src = l:found_buf
+    let s:termdebug_lnum = l:found_lnum
+  else
+    let s:termdebug_src = -1
+    let s:termdebug_lnum = -1
+  endif
   return l:applied
 endfunction

@@ -1944,3 +1944,61 @@ qa!
     assert res["pc_lines"] == res["expected_asm"], res
     assert res["hl_after"] == res["hl_before"], res
     assert res["pc_after_continue"] == 0 and res["state_after_continue"] == 1, res
+
+
+def test_headless_vim_termdebug_pc_highlight(tmp_path: Path) -> None:
+    """Classic Vim :Termdebug debugPC sign syncs to ViceDebugPCSign in vice_debug_pc group."""
+    out_json = tmp_path / "vim_termdebug_pc.json"
+    script_path = tmp_path / "run_vim_termdebug_pc.vim"
+    script_path.write_text(
+        _FAKE_WORKER_PRELUDE
+        + r"""
+let s:res = {}
+execute 'edit ' . fnameescape($VICE_TEST_SRC)
+let s:src_buf = bufnr('%')
+ViceOpen
+call s:wait('!empty(vice#core#get_session(s:src_buf)) && type(values(vice#core#get_session(s:src_buf).mirrors)[0].last_result) == v:t_dict', 5000)
+let s:pane = values(vice#core#get_session(s:src_buf).mirrors)[0]
+let s:dst_buf = s:pane.dst_bufnr
+let s:s2a = s:pane.last_result.mappings.source_to_asm
+let s:mapped_src = str2nr(sort(keys(s:s2a), {a, b -> str2nr(a) - str2nr(b)})[0])
+let s:mapped_asm = s:s2a[string(s:mapped_src)]
+let s:res.expected_asm = s:mapped_asm
+
+" Fast path no-op before debugPC is defined.
+let s:res.noop_rc = vice#debug#sync_termdebug_pc()
+
+" Stub :Termdebug debugPC sign on mapped source line and trigger TermdebugStopPost.
+call sign_define('debugPC', {'text': '>>', 'linehl': 'Search'})
+call sign_place(901, 'TermDebug', 'debugPC', s:src_buf, {'lnum': s:mapped_src, 'priority': 110})
+doautocmd User TermdebugStopPost
+let s:placed = sign_getplaced(s:dst_buf, {'group': 'vice_debug_pc'})
+let s:signs_on = !empty(s:placed) ? get(s:placed[0], 'signs', []) : []
+let s:res.sign_count = len(s:signs_on)
+let s:res.sign_names = map(copy(s:signs_on), {_, s -> s.name})
+let s:res.sign_lnums = sort(map(copy(s:signs_on), {_, s -> s.lnum}), {a, b -> a - b})
+
+" Removing debugPC clears mirror highlight on next stop event.
+call sign_unplace('TermDebug', {'buffer': s:src_buf, 'id': 901})
+doautocmd User TermdebugStopPost
+let s:placed_after = sign_getplaced(s:dst_buf, {'group': 'vice_debug_pc'})
+let s:res.sign_count_after = !empty(s:placed_after) ? len(get(s:placed_after[0], 'signs', [])) : 0
+let s:res.state_after_empty = empty(vice#debug#get_state())
+
+call writefile([json_encode(s:res)], $VICE_TEST_OUT)
+qa!
+""",
+        encoding="utf-8",
+    )
+    res = _run_editor_script(
+        "vim",
+        script_path,
+        out_json,
+        source_file=REMARKS_SRC,
+        extra_env={"VICE_FAKE_COMPILE_FIXTURE": str(REMARKS_COMPILE_FIXTURE)},
+    )
+    assert res["noop_rc"] == 0, res
+    assert res["sign_count"] == len(res["expected_asm"]) and res["sign_count"] > 0, res
+    assert all(n == "ViceDebugPCSign" for n in res["sign_names"]), res
+    assert res["sign_lnums"] == sorted(res["expected_asm"]), res
+    assert res["sign_count_after"] == 0 and res["state_after_empty"] == 1, res
