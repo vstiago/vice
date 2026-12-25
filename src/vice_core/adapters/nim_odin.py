@@ -23,7 +23,7 @@ from vice_core.schema import CommandSpec, CompileRequest, CompilerInfo, Diagnost
 
 
 class NimAdapter:
-    """Compiles Nim sources via ``nim c --compileOnly --lineDir:on --passC:-S --passC:-g``."""
+    """Compiles Nim sources via ``nim c --noLinking --lineDir:on --passC:-S --passC:-g``."""
 
     def __init__(
         self,
@@ -77,7 +77,7 @@ class NimAdapter:
         argv = (
             exe,
             "c",
-            "--compileOnly",
+            "--noLinking",
             "--lineDir:on",
             "--passC:-S",
             "--passC:-g",
@@ -122,7 +122,7 @@ class NimAdapter:
                 argv=(
                     exe,
                     "c",
-                    "--compileOnly",
+                    "--noLinking",
                     "--lineDir:on",
                     f"--nimcache:{cache_dir}",
                     "--passC:-S",

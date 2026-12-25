@@ -71,6 +71,7 @@ def test_nim_execute_forwards_project_args_and_reads_cache(
     assert res.exit_code == 0 and "add__math_u1" in res.stdout
     assert "STDLIB_WRONG" not in res.stdout
     assert "-d:danger" in captured[0].argv and "--mm:orc" in captured[0].argv
+    assert "--noLinking" in captured[0].argv and "--compileOnly" not in captured[0].argv
 
 
 def test_nim_odin_policies_and_registry() -> None:
