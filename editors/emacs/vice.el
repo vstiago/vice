@@ -61,6 +61,9 @@
   :type '(repeat string)
   :group 'vice)
 
+(defconst vice--max-rx-bytes (* 16 1024 1024)
+  "Maximum buffered incomplete NDJSON line size before resetting `vice--rx-buffer'.")
+
 (defvar vice--process nil
   "Running `vice serve' subprocess, or nil.")
 
@@ -87,6 +90,12 @@
 
 (defvar-local vice--debounce-timer nil
   "Pending idle timer used to debounce recompilation.")
+
+(defvar-local vice--compile-seq 0
+  "Monotonic per-buffer sequence number rejecting stale compile responses.")
+
+(defvar-local vice--closing nil
+  "Re-entrancy guard preventing recursive `vice-close' during `kill-buffer-hook'.")
 
 (defvar-local vice--sync-overlays nil
   "List of bidirectional sync overlays owned by vice in this buffer.")
@@ -145,14 +154,16 @@ to lists of 1-based assembly line numbers."
                 (vice--make-line-overlay aline color)))))))))
 
 (defun vice--parse-ndjson-chunk (chunk)
-  "Append CHUNK to `vice--rx-buffer' and return complete parsed JSON messages."
+  "Append CHUNK to `vice--rx-buffer' and return complete parsed JSON messages.
+Resets `vice--rx-buffer' if an incomplete line exceeds `vice--max-rx-bytes'."
   (setq vice--rx-buffer (concat vice--rx-buffer chunk))
   (let ((messages nil)
         (nl-pos nil))
     (while (setq nl-pos (string-match "\n" vice--rx-buffer))
       (let ((line (string-trim (substring vice--rx-buffer 0 nl-pos))))
         (setq vice--rx-buffer (substring vice--rx-buffer (1+ nl-pos)))
-        (when (not (string-empty-p line))
+        (when (and (not (string-empty-p line))
+                   (<= (string-bytes line) vice--max-rx-bytes))
           (condition-case nil
               (push (json-parse-string line
                                        :object-type 'alist
@@ -161,15 +172,18 @@ to lists of 1-based assembly line numbers."
                                        :false-object :false)
                     messages)
             (json-error nil)))))
+    (when (> (string-bytes vice--rx-buffer) vice--max-rx-bytes)
+      (setq vice--rx-buffer ""))
     (nreverse messages)))
 
 (defun vice--dispatch-message (msg)
-  "Dispatch a single parsed JSON-RPC 2.0 message MSG."
-  (let* ((id (alist-get 'id msg))
-         (cb (and (integerp id) (gethash id vice--pending))))
-    (when cb
-      (remhash id vice--pending)
-      (funcall cb (alist-get 'result msg) (alist-get 'error msg)))))
+  "Dispatch a single parsed JSON-RPC 2.0 object MSG."
+  (when (and (listp msg) (consp (car-safe msg)))
+    (let* ((id (alist-get 'id msg))
+           (cb (and (integerp id) (gethash id vice--pending))))
+      (when cb
+        (remhash id vice--pending)
+        (funcall cb (alist-get 'result msg) (alist-get 'error msg))))))
 
 (defun vice--process-filter (_proc chunk)
   "Process filter reading NDJSON lines from `vice serve'."
@@ -187,10 +201,9 @@ to lists of 1-based assembly line numbers."
 
 (defun vice--process-sentinel (proc event)
   "Handle termination of `vice serve' process PROC on EVENT."
-  (unless (process-live-p proc)
-    (when (eq proc vice--process)
-      (setq vice--process nil)
-      (setq vice--rx-buffer ""))
+  (when (and (eq proc vice--process) (not (process-live-p proc)))
+    (setq vice--process nil)
+    (setq vice--rx-buffer "")
     (vice--fail-all-pending (format "vice serve exited: %s" (string-trim event)))))
 
 (defun vice--ensure-process ()
@@ -226,11 +239,13 @@ to lists of 1-based assembly line numbers."
   (with-current-buffer src-buf
     (let* ((src-path (or (buffer-file-name src-buf) (buffer-name src-buf)))
            (cid (or vice--compiler-id vice-default-compiler))
+           (pane-id (format "emacs-%s" (buffer-name src-buf)))
            (text (buffer-substring-no-properties (point-min) (point-max)))
            (args (vconcat (or vice--extra-args nil))))
       `((source_text . ,text)
         (source_path . ,src-path)
         (compiler_id . ,cid)
+        (pane_id . ,pane-id)
         (extra_args . ,args)
         (syntax . ,vice-syntax)
         (demangle . ,(if vice-demangle t :false))))))
@@ -257,6 +272,12 @@ to lists of 1-based assembly line numbers."
           (goto-char (min pos (point-max)))))
       (vice--apply-sync-overlays src-buf asm-buf src-to-asm))))
 
+(defun vice--format-explain-result (mnemonic result)
+  "Format `explain_opcode' RPC RESULT for MNEMONIC, handling JSON `:false'."
+  (if (eq (alist-get 'found result) t)
+      (mapconcat #'identity (alist-get 'lines result) " | ")
+    (format "No opcode help found for '%s'" mnemonic)))
+
 (defun vice--schedule-compile (&rest _ignored)
   "Schedule an idle-debounced recompilation for the current source buffer."
   (when (and vice--asm-buffer (buffer-live-p vice--asm-buffer))
@@ -271,7 +292,13 @@ to lists of 1-based assembly line numbers."
                (when (buffer-live-p buf)
                  (with-current-buffer buf
                    (setq vice--debounce-timer nil)
-                   (vice-compile)))))))))
+                   (when (and vice--asm-buffer (buffer-live-p vice--asm-buffer))
+                     (vice-compile))))))))))
+
+(defun vice--on-kill-buffer ()
+  "Clean up vice timers, overlays, and linked pane when a buffer is killed."
+  (unless vice--closing
+    (vice-close t)))
 
 ;;;###autoload
 (defun vice-compile ()
@@ -280,15 +307,21 @@ to lists of 1-based assembly line numbers."
   (let ((src-buf (current-buffer)))
     (unless (and vice--asm-buffer (buffer-live-p vice--asm-buffer))
       (user-error "No active vice pane for this buffer; run M-x vice-open first"))
+    (setq vice--compile-seq (1+ vice--compile-seq))
     (let ((asm-buf vice--asm-buffer)
+          (seq vice--compile-seq)
           (params (vice--build-compile-params src-buf)))
       (vice--rpc-request
        "compile"
        params
        (lambda (result err)
-         (if err
-             (message "vice error: %s" (or (alist-get 'message err) err))
-           (vice--render-result src-buf asm-buf result)))))))
+         (when (and (buffer-live-p src-buf)
+                    (buffer-live-p asm-buf)
+                    (= seq (buffer-local-value 'vice--compile-seq src-buf))
+                    (eq asm-buf (buffer-local-value 'vice--asm-buffer src-buf)))
+           (if err
+               (message "vice error: %s" (or (alist-get 'message err) err))
+             (vice--render-result src-buf asm-buf result))))))))
 
 ;;;###autoload
 (defun vice-open (&optional compiler-id)
@@ -304,10 +337,12 @@ With optional COMPILER-ID, select that compiler adapter."
          (asm-buf (get-buffer-create asm-name)))
     (with-current-buffer asm-buf
       (vice-asm-mode)
-      (setq vice--source-buffer src-buf))
+      (setq vice--source-buffer src-buf)
+      (add-hook 'kill-buffer-hook #'vice--on-kill-buffer nil t))
     (setq vice--compiler-id cid)
     (setq vice--asm-buffer asm-buf)
     (add-hook 'after-change-functions #'vice--schedule-compile nil t)
+    (add-hook 'kill-buffer-hook #'vice--on-kill-buffer nil t)
     (display-buffer-in-side-window asm-buf '((side . right) (slot . 0) (window-width . 0.5)))
     (vice-compile)))
 
@@ -326,29 +361,59 @@ With optional COMPILER-ID, select that compiler adapter."
    (list (let ((sym (thing-at-point 'symbol t)))
            (read-string (if sym (format "Opcode (%s): " sym) "Opcode: ") nil nil sym))))
   (when (and mnemonic (not (string-empty-p mnemonic)))
-    (vice--rpc-request
-     "explain_opcode"
-     `((mnemonic . ,mnemonic) (arch . "auto"))
-     (lambda (result err)
-       (if err
-           (message "vice explain error: %s" (or (alist-get 'message err) err))
-         (if (alist-get 'found result)
-             (message "%s" (mapconcat #'identity (alist-get 'lines result) " | "))
-           (message "No opcode help found for '%s'" mnemonic)))))))
+    (let* ((src-buf (if (derived-mode-p 'vice-asm-mode) vice--source-buffer (current-buffer)))
+           (cid (when (buffer-live-p src-buf)
+                  (buffer-local-value 'vice--compiler-id src-buf)))
+           (params `((mnemonic . ,mnemonic)
+                     (arch . "auto")
+                     ,@(when cid `((compiler_id . ,cid))))))
+      (vice--rpc-request
+       "explain_opcode"
+       params
+       (lambda (result err)
+         (if err
+             (message "vice explain error: %s" (or (alist-get 'message err) err))
+           (message "%s" (vice--format-explain-result mnemonic result))))))))
 
 ;;;###autoload
-(defun vice-close ()
-  "Close the `vice' output pane and clear sync overlays for the current buffer."
+(defun vice-close (&optional from-kill-hook)
+  "Close the `vice' output pane and clear sync overlays.
+Works from either the source buffer or the `*vice: ...*' output buffer.
+When FROM-KILL-HOOK is non-nil, avoids re-killing the buffer being killed."
   (interactive)
-  (when (timerp vice--debounce-timer)
-    (cancel-timer vice--debounce-timer)
-    (setq vice--debounce-timer nil))
-  (remove-hook 'after-change-functions #'vice--schedule-compile t)
-  (vice--clear-overlays (current-buffer))
-  (when (and vice--asm-buffer (buffer-live-p vice--asm-buffer))
-    (vice--clear-overlays vice--asm-buffer)
-    (kill-buffer vice--asm-buffer))
-  (setq vice--asm-buffer nil))
+  (let* ((in-asm (derived-mode-p 'vice-asm-mode))
+         (src-buf (if in-asm vice--source-buffer (current-buffer)))
+         (asm-buf (if in-asm
+                      (current-buffer)
+                    (when (buffer-live-p src-buf)
+                      (buffer-local-value 'vice--asm-buffer src-buf)))))
+    (when (buffer-live-p src-buf)
+      (with-current-buffer src-buf
+        (unless vice--closing
+          (setq vice--closing t)
+          (unwind-protect
+              (progn
+                (setq vice--compile-seq (1+ vice--compile-seq))
+                (when (timerp vice--debounce-timer)
+                  (cancel-timer vice--debounce-timer)
+                  (setq vice--debounce-timer nil))
+                (remove-hook 'after-change-functions #'vice--schedule-compile t)
+                (remove-hook 'kill-buffer-hook #'vice--on-kill-buffer t)
+                (vice--clear-overlays src-buf)
+                (setq vice--asm-buffer nil))
+            (setq vice--closing nil)))))
+    (when (buffer-live-p asm-buf)
+      (with-current-buffer asm-buf
+        (unless vice--closing
+          (setq vice--closing t)
+          (unwind-protect
+              (progn
+                (remove-hook 'kill-buffer-hook #'vice--on-kill-buffer t)
+                (vice--clear-overlays asm-buf)
+                (setq vice--source-buffer nil)
+                (unless (and from-kill-hook (eq asm-buf (current-buffer)))
+                  (kill-buffer asm-buf)))
+            (setq vice--closing nil)))))))
 
 ;;;###autoload
 (defun vice-stop ()

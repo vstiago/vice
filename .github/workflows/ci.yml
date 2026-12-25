@@ -289,8 +289,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y emacs-nox
 
-      - name: Run ERT tests
-        run: emacs -batch -L editors/emacs -l vice -l vice-test -f ert-run-tests-batch-and-exit
+      - name: Byte-compile & run ERT tests
+        run: |
+          emacs -batch -L editors/emacs --eval "(setq byte-compile-error-on-warn t)" -f batch-byte-compile editors/emacs/vice.el editors/emacs/vice-test.el
+          rm -f editors/emacs/*.elc
+          emacs -batch -L editors/emacs -l vice -l vice-test -f ert-run-tests-batch-and-exit
 
   latency-budget:
     name: Latency budget (vice serve)

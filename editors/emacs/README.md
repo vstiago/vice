@@ -35,6 +35,7 @@ Add `editors/emacs/` to your `load-path` and require `vice`:
 - `vice-debounce-seconds` (default `0.4`)
 - `vice-syntax` (default `"intel"`)
 - `vice-demangle` (default `t`)
+- `vice-sync-colors` (16-color bidirectional sync overlay palette)
 
 ## Tests
 
