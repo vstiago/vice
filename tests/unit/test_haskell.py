@@ -141,6 +141,19 @@ def test_haskell_policy_and_registry() -> None:
         assert resolved is not None and resolved.id == "haskell"
 
 
+def test_ghc_asm_code_banner_ghc9() -> None:
+    raw = (
+        "==================== Asm code ====================\n"
+        "\t.text\n"
+        "M_add_info:\n"
+        "\taddq\t%rsi, %rdi\n"
+        "\tjmp\t*0(%rbp)\n"
+    )
+    parsed = parse_ghc_asm(raw, source_path="M.hs")
+    insns = [ln for ln in parsed.lines if ln.kind == "instruction"]
+    assert len(insns) == 2
+
+
 @pytest.mark.skipif(shutil.which("ghc") is None, reason="ghc not installed")
 def test_haskell_live() -> None:
     adapter = HaskellAsmAdapter()
@@ -152,4 +165,4 @@ def test_haskell_live() -> None:
     res = adapter.execute(req, adapter.build_command(req))
     assert res.exit_code == 0, res.stderr
     parsed = adapter.parse_assembly(res.stdout, req)
-    assert any(ln.kind == "instruction" for ln in parsed.lines)
+    assert any(ln.kind == "instruction" for ln in parsed.lines), res.stdout[:500]
