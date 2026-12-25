@@ -1,0 +1,17 @@
+debug_line[0x00000000]:
+Line table prologue:
+    total_length: 0x0000003f
+          format: DWARF32
+         version: 4
+ min_inst_length: 1
+include_directories[  1] = "/src/macos_app"
+file_names[  1]:
+           name: "dot.c"
+      dir_index: 1
+
+Address            Line   Column File   ISA Discriminator OpIndex Flags
+------------------ ------ ------ ------ --- ------------- ------- -------------
+0x0000000100003f40      5      0      1   0             0       0  is_stmt
+0x0000000100003f48      7     12      1   0             0       0  is_stmt prologue_end
+0x0000000100003f54      9      5      1   0             0       0  is_stmt
+0x0000000100003f60      9      5      1   0             0       0  is_stmt end_sequence

@@ -1,0 +1,23 @@
+debug_line[0x00000000]:
+Line table prologue:
+    total_length: 0x00000048
+          format: DWARF32
+         version: 5
+    address_size: 8
+ min_inst_length: 1
+include_directories[  0] = "/src/app"
+include_directories[  1] = "/usr/include"
+file_names[  0]:
+           name: "math.cpp"
+      dir_index: 0
+file_names[  1]:
+           name: "helper.h"
+      dir_index: 0
+
+Address            Line   Column File   ISA Discriminator OpIndex Flags
+------------------ ------ ------ ------ --- ------------- ------- -------------
+0x0000000000001000     10      0      0   0             0       0  is_stmt
+0x0000000000001004     11      5      0   0             0       0  is_stmt prologue_end
+0x000000000000100c      4      9      1   0             0       0  is_stmt
+0x0000000000001014     12      5      0   0             0       0  is_stmt
+0x0000000000001020     12      5      0   0             0       0  is_stmt end_sequence
