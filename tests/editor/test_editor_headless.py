@@ -1536,4 +1536,3 @@ qa!
         assert res["sign_count"] == 2, res
     assert res["after_clear"] == 0, res
     assert res["toggle_on"] == 1 and res["toggle_off"] == 0, res
-

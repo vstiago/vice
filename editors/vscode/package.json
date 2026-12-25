@@ -24,6 +24,7 @@
     "onCommand:vice.trustConfig",
     "onCommand:vice.toggleMetrics",
     "onCommand:vice.toggleRemarks",
+    "onCommand:vice.toggleSourceHeat",
     "onCommand:vice.close"
   ],
   "main": "./dist/extension.js",
@@ -52,6 +53,10 @@
       {
         "command": "vice.toggleRemarks",
         "title": "Vice: Toggle Remarks"
+      },
+      {
+        "command": "vice.toggleSourceHeat",
+        "title": "Vice: Toggle Source Cost Heatmap"
       },
       {
         "command": "vice.close",
@@ -95,6 +100,11 @@
           "type": "boolean",
           "default": false,
           "description": "Show [N insns] CodeLens instruction counts above mapped source lines."
+        },
+        "vice.showSourceHeat": {
+          "type": "boolean",
+          "default": false,
+          "description": "Show per-source-line cost heatmap (gutter/overview-ruler heat and [N insns · Bc · Kc] badges)."
         },
         "vice.remarks": {
           "type": "string",
