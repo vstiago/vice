@@ -393,6 +393,7 @@ Neovim users can configure and invoke `vice` from Lua: >lua
         snapshot = "<leader>vs",
         passes = "<leader>vp",
         preprocess = "<leader>vE",
+        matrix = "<leader>vM",
         context = "<leader>vx",
         remarks = "<leader>vr",
       },
@@ -404,7 +405,7 @@ Available Lua functions: `open()`, `compare()`, `close()`, `set_flags()`,
 `toggle_metrics()`, `toggle_jumps()`, `mca_heatmap()`, `source_heat()`,
 `toggle_inlined()`, `toggle_reg_highlight()`, `remarks()` (alias `toggle_remarks()`),
 `remark_next()`, `remark_prev()`, `explain()`, `snapshot()`,
-`passes()`, `preprocess()`, `inspect_bin()`, `trust()`, `list_compilers()`,
+`passes()`, `preprocess()`, `matrix()`, `inspect_bin()`, `trust()`, `list_compilers()`,
 `check_health()`, and `context()`.
 
 ==============================================================================

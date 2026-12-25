@@ -79,18 +79,21 @@ class _ActiveJob:
     lock: threading.Lock = field(default_factory=threading.Lock)
 
     def attach_process(self, proc: subprocess.Popen[bytes]) -> None:
+        should_kill = False
         with self.lock:
             self.processes.append(proc)
-            if self.cancel_event.is_set():
-                self._kill_one_locked(proc)
+            should_kill = self.cancel_event.is_set()
+        if should_kill:
+            self._kill_one(proc)
 
     def cancel(self) -> None:
         self.cancel_event.set()
         with self.lock:
-            for proc in self.processes:
-                self._kill_one_locked(proc)
+            procs = list(self.processes)
+        for proc in procs:
+            self._kill_one(proc)
 
-    def _kill_one_locked(self, proc: subprocess.Popen[bytes]) -> None:
+    def _kill_one(self, proc: subprocess.Popen[bytes]) -> None:
         if proc.poll() is not None:
             return
         from vice_core.proctree import ProcessTree
@@ -684,7 +687,13 @@ class RpcServer:
                 out, req_id, ERR_INVALID_PARAMS, "compile_matrix requires string 'source_text'"
             )
             return True
-        pane_id = str(params.get("pane_id") or f"matrix_{req_id}")
+        raw_pane = params.get("pane_id")
+        if raw_pane is not None and (not isinstance(raw_pane, str) or not raw_pane.strip()):
+            self._send_error(
+                out, req_id, ERR_INVALID_PARAMS, "compile_matrix 'pane_id' must be non-empty str"
+            )
+            return True
+        pane_id = raw_pane.strip() if isinstance(raw_pane, str) else f"matrix_{req_id}"
         raw_compilers = params.get("compilers")
         raw_extra = params.get("extra_args", [])
         if not isinstance(raw_extra, list) or not all(isinstance(a, str) for a in raw_extra):
@@ -716,11 +725,37 @@ class RpcServer:
 
         preset_name = params.get("preset")
         entries: list[MatrixEntrySpec] = []
-        if isinstance(raw_compilers, list) and raw_compilers:
+        if raw_compilers is not None:
+            if not isinstance(raw_compilers, list) or not raw_compilers:
+                self._send_error(
+                    out,
+                    req_id,
+                    ERR_INVALID_PARAMS,
+                    "compile_matrix 'compilers' must be a non-empty list",
+                )
+                return True
             for item in raw_compilers:
                 if isinstance(item, str) and item.strip():
                     entries.append(MatrixEntrySpec(compiler_id=item.strip(), extra_args=extra_args))
-                elif isinstance(item, dict) and isinstance(item.get("compiler_id"), str):
+                elif isinstance(item, dict):
+                    cid_raw = item.get("compiler_id")
+                    if not isinstance(cid_raw, str) or not cid_raw.strip():
+                        self._send_error(
+                            out,
+                            req_id,
+                            ERR_INVALID_PARAMS,
+                            "matrix entry 'compiler_id' must be a non-empty str",
+                        )
+                        return True
+                    label_raw = item.get("label", "")
+                    if not isinstance(label_raw, str):
+                        self._send_error(
+                            out,
+                            req_id,
+                            ERR_INVALID_PARAMS,
+                            "matrix entry 'label' must be a str",
+                        )
+                        return True
                     i_args = item.get("extra_args", list(extra_args))
                     if not isinstance(i_args, list) or not all(isinstance(a, str) for a in i_args):
                         self._send_error(
@@ -732,9 +767,9 @@ class RpcServer:
                         return True
                     entries.append(
                         MatrixEntrySpec(
-                            compiler_id=item["compiler_id"].strip(),
+                            compiler_id=cid_raw.strip(),
                             extra_args=tuple(i_args),
-                            label=str(item.get("label", "")),
+                            label=label_raw,
                         )
                     )
                 else:
@@ -742,8 +777,22 @@ class RpcServer:
                         out, req_id, ERR_INVALID_PARAMS, "Invalid entry in 'compilers'"
                     )
                     return True
-        elif isinstance(preset_name, str) and preset_name.strip():
-            presets = {p.name: p for p in load_user_matrix_presets()}
+        elif preset_name is not None:
+            if not isinstance(preset_name, str) or not preset_name.strip():
+                self._send_error(
+                    out,
+                    req_id,
+                    ERR_INVALID_PARAMS,
+                    "compile_matrix 'preset' must be a non-empty str",
+                )
+                return True
+            import tomllib
+
+            try:
+                presets = {p.name: p for p in load_user_matrix_presets()}
+            except (OSError, tomllib.TOMLDecodeError, ValueError) as exc:
+                self._send_error(out, req_id, ERR_INVALID_PARAMS, f"Invalid compilers.toml: {exc}")
+                return True
             preset = presets.get(preset_name.strip())
             if preset is None:
                 self._send_error(

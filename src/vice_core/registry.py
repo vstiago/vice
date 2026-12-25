@@ -133,6 +133,7 @@ class CompilerRegistry:
         load_plugins: bool = True,
         demangler: Demangler | None = None,
     ) -> None:
+        self._lock = threading.RLock()
         self._adapters: dict[str, CompilerAdapter] = {}
         self._aliases: dict[str, str] = {}
         self._plugin_errors: list[PluginLoadError] = []
@@ -203,14 +204,18 @@ class CompilerRegistry:
         return tuple(self._config_errors)
 
     def register(self, adapter: CompilerAdapter) -> None:
-        self._adapters[adapter.id] = adapter
+        with self._lock:
+            self._adapters[adapter.id] = adapter
 
     def get(self, compiler_id: str) -> CompilerAdapter | None:
-        canonical = self._aliases.get(compiler_id, compiler_id)
-        return self._adapters.get(canonical)
+        with self._lock:
+            canonical = self._aliases.get(compiler_id, compiler_id)
+            return self._adapters.get(canonical)
 
     def list_compilers(self) -> list[CompilerDescriptor]:
-        return [adapter.detect() for adapter in self._adapters.values()]
+        with self._lock:
+            adapters = list(self._adapters.values())
+        return [adapter.detect() for adapter in adapters]
 
     def resolve(
         self,
@@ -227,6 +232,8 @@ class CompilerRegistry:
         # toolchains (e.g. spawning vswhere/clang/rustc when opening a .py file!).
         target_lang = infer_source_language(filetype=filetype, source_path=source_path)
         probed: dict[str, bool] = {}
+        with self._lock:
+            adapters = list(self._adapters.values())
 
         def _is_available(adapter: CompilerAdapter) -> bool:
             cached = probed.get(adapter.id)
@@ -235,7 +242,7 @@ class CompilerRegistry:
                 probed[adapter.id] = cached
             return cached
 
-        for adapter in self._adapters.values():
+        for adapter in adapters:
             if adapter.id in _AUXILIARY_ANALYSIS_IDS:
                 continue
             langs = adapter.languages
@@ -245,7 +252,7 @@ class CompilerRegistry:
                 return adapter
 
         # Secondary pass: allow auxiliary views matching the language if no primary matched.
-        for adapter in self._adapters.values():
+        for adapter in adapters:
             langs = adapter.languages
             if langs and target_lang not in langs:
                 continue
@@ -253,7 +260,7 @@ class CompilerRegistry:
                 return adapter
 
         # Fallback: first available compiler regardless of language tag.
-        for adapter in self._adapters.values():
+        for adapter in adapters:
             if _is_available(adapter):
                 return adapter
         return None

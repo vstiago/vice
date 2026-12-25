@@ -1595,6 +1595,33 @@ let s:sess = vice#core#get_session(s:src)
 let s:res.opened_compiler = has_key(s:sess.mirrors, s:res.opened_pid) ? s:sess.mirrors[s:res.opened_pid].compiler_id : ''
 let s:res.opened_args = has_key(s:sess.mirrors, s:res.opened_pid) ? s:sess.mirrors[s:res.opened_pid].extra_args : []
 
+" Re-running :ViceMatrix from inside the matrix pane reuses s:mbuf and keeps src_bufnr.
+let s:res.orig_mbuf = s:mbuf
+let s:res.orig_src = s:src
+call win_gotoid(bufwinid(s:mbuf))
+ViceMatrix gcc clang -O2
+let s:res.rerun_buf = bufnr('%')
+call s:wait('type(get(vice#matrix#get_state(s:mbuf), "last_result", v:null)) == v:t_dict', 5000)
+let s:res.rerun_src = get(vice#matrix#get_state(s:mbuf), 'src_bufnr', -1)
+
+" Forcing an RPC error clears highlights, best_line, worst_line, and &modified.
+ViceMatrix gcc clang --vice-force-error
+call s:wait('getbufline(s:mbuf, 1, 1)[0] =~# "vice matrix error:"', 5000)
+let s:err_st = vice#matrix#get_state(s:mbuf)
+let s:res.err_line = getbufline(s:mbuf, 1, 1)[0]
+let s:res.err_best = get(s:err_st, 'best_line', -1)
+let s:res.err_worst = get(s:err_st, 'worst_line', -1)
+let s:res.err_modified = getbufvar(s:mbuf, '&modified')
+if has('nvim')
+  let s:res.err_hl = len(nvim_buf_get_extmarks(s:mbuf, nvim_create_namespace('vice_matrix'), 0, -1, {}))
+else
+  let s:res.err_hl = len(sign_getplaced(s:mbuf, {'group': 'vice_matrix'})[0].signs)
+endif
+
+" Wiping the matrix buffer cleans up its state entry.
+execute 'bwipeout! ' . s:mbuf
+let s:res.wiped_state_empty = empty(vice#matrix#get_state(s:mbuf))
+
 call writefile([json_encode(s:res)], $VICE_TEST_OUT)
 qa!
 """,
@@ -1615,3 +1642,9 @@ qa!
     assert "! gcc -O2" in lines[2], lines
     assert res["opened_compiler"] == "clang", res
     assert res["opened_args"] == ["-O2"], res
+    assert res["rerun_buf"] == res["orig_mbuf"], res
+    assert res["rerun_src"] == res["orig_src"], res
+    assert "forced matrix error" in res["err_line"], res
+    assert res["err_best"] == 0 and res["err_worst"] == 0, res
+    assert res["err_hl"] == 0 and res["err_modified"] == 0, res
+    assert res["wiped_state_empty"] == 1, res

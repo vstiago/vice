@@ -3,22 +3,13 @@
 let s:nvim_matrix_ns = has('nvim') ? nvim_create_namespace('vice_matrix') : 0
 let s:state = {}
 
-function! s:parse_matrix_args(fargs) abort
-  let l:compilers = []
-  let l:flags = []
-  for l:tok in a:fargs
-    if l:tok =~# '^[-/]'
-      call add(l:flags, l:tok)
-    else
-      call add(l:compilers, l:tok)
-    endif
-  endfor
-  return {'compilers': l:compilers, 'extra_args': l:flags}
+function! s:anchor_bufnr(name) abort
+  return bufnr('^' . escape(a:name, '\.^$*~[]') . '$')
 endfunction
 
 function! s:ensure_matrix_buf(src_bufnr) abort
   let l:name = 'vice://matrix/' . a:src_bufnr
-  let l:buf = bufnr(l:name)
+  let l:buf = s:anchor_bufnr(l:name)
   if l:buf != -1 && bufexists(l:buf)
     let l:win = bufwinid(l:buf)
     if l:win != -1
@@ -37,7 +28,35 @@ function! s:ensure_matrix_buf(src_bufnr) abort
   setlocal filetype=vice_matrix
   nnoremap <buffer> <silent> <CR> :call vice#matrix#open_current()<CR>
   nnoremap <buffer> <silent> q :close<CR>
+  execute 'augroup ViceMatrix_' . l:buf
+    autocmd!
+    execute 'autocmd BufWipeout <buffer=' . l:buf . '> call vice#matrix#on_buf_wipe(' . l:buf . ')'
+  augroup END
   return l:buf
+endfunction
+
+function! vice#matrix#on_buf_wipe(dst_bufnr) abort
+  if has_key(s:state, string(a:dst_bufnr))
+    call remove(s:state, string(a:dst_bufnr))
+  endif
+  let l:grp = 'ViceMatrix_' . a:dst_bufnr
+  if exists('#' . l:grp)
+    silent! execute 'autocmd! ' . l:grp
+    silent! execute 'augroup! ' . l:grp
+  endif
+endfunction
+
+function! s:parse_matrix_args(fargs) abort
+  let l:compilers = []
+  let l:flags = []
+  for l:tok in a:fargs
+    if l:tok =~# '^[-/]'
+      call add(l:flags, l:tok)
+    else
+      call add(l:compilers, l:tok)
+    endif
+  endfor
+  return {'compilers': l:compilers, 'extra_args': l:flags}
 endfunction
 
 function! s:apply_row_highlights(bufnr, best_line, worst_line) abort
@@ -80,8 +99,11 @@ function! s:format_row(entry, mark) abort
   if get(a:entry, 'ok', 0) && type(get(a:entry, 'metrics', v:null)) == v:t_dict
     let l:m = a:entry.metrics
     let l:rthr = '-'
-    if has_key(l:m, 'mca') && type(l:m.mca) == v:t_dict && type(get(l:m.mca, 'block_rthroughput', v:null)) != v:t_string && get(l:m.mca, 'block_rthroughput', v:null) isnot# v:null
-      let l:rthr = printf('%.2f', l:m.mca.block_rthroughput)
+    if has_key(l:m, 'mca') && type(l:m.mca) == v:t_dict
+      let l:raw_rt = get(l:m.mca, 'block_rthroughput', v:null)
+      if type(l:raw_rt) == v:t_float || type(l:raw_rt) == v:t_number
+        let l:rthr = printf('%.2f', l:raw_rt)
+      endif
     endif
     return printf('%s %-22s %6d %4d %5d %5d %5d %6s %5d  ok',
           \ a:mark,
@@ -94,10 +116,19 @@ function! s:format_row(entry, mark) abort
           \ l:rthr,
           \ get(a:entry, 'compile_ms', 0))
   endif
+  let l:raw_err = get(a:entry, 'error', 'error')
+  let l:err_txt = (type(l:raw_err) == v:t_string && !empty(l:raw_err)) ? l:raw_err : 'error'
   return printf('  %-22s %6s %4s %5s %5s %5s %6s %5d  %s',
         \ l:label, '-', '-', '-', '-', '-', '-',
         \ get(a:entry, 'compile_ms', 0),
-        \ get(a:entry, 'error', 'error'))
+        \ l:err_txt)
+endfunction
+
+function! s:reset_matrix_highlights(dst_bufnr, st) abort
+  call s:apply_row_highlights(a:dst_bufnr, 0, 0)
+  let a:st.best_line = 0
+  let a:st.worst_line = 0
+  let a:st.row_map = {}
 endfunction
 
 function! s:on_matrix_response(src_bufnr, dst_bufnr, seq, err, res) abort
@@ -111,9 +142,11 @@ function! s:on_matrix_response(src_bufnr, dst_bufnr, seq, err, res) abort
   call setbufvar(a:dst_bufnr, '&modifiable', 1)
   if a:err isnot# v:null || type(a:res) != v:t_dict
     let l:msg = type(a:err) == v:t_dict ? get(a:err, 'message', 'matrix error') : 'matrix error'
+    call s:reset_matrix_highlights(a:dst_bufnr, l:st)
     call deletebufline(a:dst_bufnr, 1, '$')
     call setbufline(a:dst_bufnr, 1, ['; vice matrix error: ' . l:msg])
     call setbufvar(a:dst_bufnr, '&modifiable', 0)
+    call setbufvar(a:dst_bufnr, '&modified', 0)
     return
   endif
 
@@ -164,10 +197,20 @@ endfunction
 
 function! vice#matrix#open(...) abort
   let l:fargs = a:0 > 0 && type(a:1) == v:t_list ? a:1 : []
-  let l:src_bufnr = bufnr('%')
-  let l:pane = vice#core#get_pane_for_buf(l:src_bufnr)
-  if !empty(l:pane)
-    let l:src_bufnr = l:pane.src_bufnr
+  let l:cur = bufnr('%')
+  let l:cur_st = get(s:state, string(l:cur), {})
+  if !empty(l:cur_st)
+    let l:src_bufnr = get(l:cur_st, 'src_bufnr', -1)
+    if !bufexists(l:src_bufnr)
+      call vice#compat#notify('Source buffer no longer exists.', 'warn')
+      return -1
+    endif
+  else
+    let l:src_bufnr = l:cur
+    let l:pane = vice#core#get_pane_for_buf(l:cur)
+    if !empty(l:pane)
+      let l:src_bufnr = l:pane.src_bufnr
+    endif
   endif
   let l:parsed = s:parse_matrix_args(l:fargs)
   let l:lines = getbufline(l:src_bufnr, 1, '$')
@@ -181,19 +224,19 @@ function! vice#matrix#open(...) abort
     return -1
   endif
 
-  let l:prev_win = win_getid()
   let l:dst_bufnr = s:ensure_matrix_buf(l:src_bufnr)
   let l:st = get(s:state, string(l:dst_bufnr), {'seq': 0})
   let l:st.seq = get(l:st, 'seq', 0) + 1
   let l:st.src_bufnr = l:src_bufnr
-  let l:st.row_map = {}
   let l:st.last_result = v:null
   let s:state[string(l:dst_bufnr)] = l:st
 
+  call s:reset_matrix_highlights(l:dst_bufnr, l:st)
   call setbufvar(l:dst_bufnr, '&modifiable', 1)
   call deletebufline(l:dst_bufnr, 1, '$')
   call setbufline(l:dst_bufnr, 1, ['; Running compiler matrix…'])
   call setbufvar(l:dst_bufnr, '&modifiable', 0)
+  call setbufvar(l:dst_bufnr, '&modified', 0)
 
   let l:params = {
         \ 'pane_id': 'matrix_' . l:dst_bufnr,
@@ -214,9 +257,6 @@ function! vice#matrix#open(...) abort
         \ l:params,
         \ {err, res -> s:on_matrix_response(l:src_bufnr, l:dst_bufnr, l:seq, err, res)}
         \ )
-  if l:prev_win != win_getid() && win_id2win(l:prev_win) != 0
-    " Leave focus on the matrix pane so <CR> works immediately.
-  endif
   return l:dst_bufnr
 endfunction
 

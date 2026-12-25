@@ -125,7 +125,11 @@ def _discover_msvc_via_vswhere(
         msvc_root = Path(inst_path) / "VC" / "Tools" / "MSVC"
         if not msvc_root.is_dir():
             continue
-        for ver_dir in sorted(msvc_root.iterdir()):
+        try:
+            ver_dirs = sorted(msvc_root.iterdir())
+        except OSError:
+            continue
+        for ver_dir in ver_dirs:
             cl = ver_dir / "bin" / "Hostx64" / "x64" / "cl.exe"
             if not cl.is_file():
                 continue
@@ -509,14 +513,10 @@ def run_compiler_matrix(
     runner = compile_fn or compile_source
     t0 = time.monotonic()
 
-    procs_lock = threading.Lock()
-    active_procs: list[subprocess.Popen[bytes]] = []
-
     def _track_proc(proc: subprocess.Popen[bytes]) -> None:
-        with procs_lock:
-            active_procs.append(proc)
         if on_process_start is not None:
             on_process_start(proc)
+            return
         if cancel_event is not None and cancel_event.is_set() and proc.poll() is None:
             tree = ProcessTree(proc)
             try:

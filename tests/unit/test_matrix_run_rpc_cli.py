@@ -152,12 +152,23 @@ def test_rpc_compile_matrix_and_validation(tmp_path: Path, monkeypatch: pytest.M
     assert resp["result"]["best_index"] == 1
     assert resp["result"]["worst_index"] == 0
 
-    err_out = io.BytesIO()
-    srv.handle_line(
-        b'{"jsonrpc":"2.0","id":2,"method":"compile_matrix","params":{"compilers":["gcc"]}}\n',
-        err_out,
-    )
-    assert json.loads(err_out.getvalue().decode("utf-8"))["error"]["code"] == -32602
+    bad_params: list[dict[str, Any]] = [
+        {"compilers": ["gcc"]},
+        {"source_text": "int x;", "compilers": "gcc"},
+        {"source_text": "int x;", "compilers": []},
+        {"source_text": "int x;", "compilers": [{"compiler_id": "   "}]},
+        {"source_text": "int x;", "compilers": [{"compiler_id": "gcc", "label": {"bad": 1}}]},
+        {"source_text": "int x;", "preset": 123},
+        {"source_text": "int x;", "pane_id": 42, "compilers": ["gcc"]},
+    ]
+    for idx, bp in enumerate(bad_params, start=2):
+        err_out = io.BytesIO()
+        req = json.dumps(
+            {"jsonrpc": "2.0", "id": idx, "method": "compile_matrix", "params": bp}
+        ).encode("utf-8")
+        srv.handle_line(req + b"\n", err_out)
+        err_resp = json.loads(err_out.getvalue().decode("utf-8"))
+        assert err_resp["error"]["code"] == -32602, f"Expected -32602 for {bp}: {err_resp}"
 
 
 @pytest.mark.parametrize("fmt", ["text", "json", "markdown"])

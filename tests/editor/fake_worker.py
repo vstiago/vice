@@ -165,6 +165,18 @@ def main() -> int:
                 )
             )
         elif method == "compile_matrix":
+            m_params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
+            if "--vice-force-error" in (m_params.get("extra_args") or []):
+                _write(
+                    _encode(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": req_id,
+                            "error": {"code": -32602, "message": "forced matrix error"},
+                        }
+                    )
+                )
+                continue
             _write(
                 _result(
                     req_id,

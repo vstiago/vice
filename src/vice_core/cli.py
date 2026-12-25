@@ -446,7 +446,13 @@ def _cmd_matrix(args: argparse.Namespace) -> int:
 
     compiler_ids: list[str] = []
     if args.preset:
-        presets = {p.name: p for p in load_user_matrix_presets()}
+        import tomllib
+
+        try:
+            presets = {p.name: p for p in load_user_matrix_presets()}
+        except (OSError, tomllib.TOMLDecodeError, ValueError) as exc:
+            print(f"vice matrix: invalid compilers.toml: {exc}", file=sys.stderr)
+            return 2
         preset = presets.get(args.preset)
         if preset is None:
             print(f"vice matrix: unknown preset {args.preset!r}", file=sys.stderr)
