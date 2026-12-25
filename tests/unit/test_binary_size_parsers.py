@@ -25,6 +25,16 @@ def test_template_grouping_and_namespace() -> None:
     assert extract_namespace(s1) == "std::vector<T>"
     assert extract_namespace("app::engine::run()") == "app::engine"
     assert extract_namespace("main") == "(global)"
+    assert extract_namespace("(anonymous namespace)::helper(int)") == "(anonymous namespace)"
+    assert extract_template_group("(anonymous namespace)::helper(int)") == (
+        "(anonymous namespace)::helper"
+    )
+    assert extract_namespace("foo::(anonymous namespace)::bar<int>::baz()") == (
+        "foo::(anonymous namespace)::bar<T>"
+    )
+    assert extract_template_group("foo::(anonymous namespace)::bar<int>::baz()") == (
+        "foo::(anonymous namespace)::bar<T>::baz"
+    )
 
 
 def test_parse_nm_elf_and_coff() -> None:

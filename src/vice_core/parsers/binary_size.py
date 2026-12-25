@@ -89,14 +89,22 @@ class SymbolSize:
 
 def _strip_params(demangled: str) -> str:
     """Return function name portion before top-level argument list ``(...)``."""
+    anon = "(anonymous namespace)"
     depth_angle = 0
-    for idx, ch in enumerate(demangled):
+    idx = 0
+    n = len(demangled)
+    while idx < n:
+        ch = demangled[idx]
         if ch == "<":
             depth_angle += 1
         elif ch == ">" and depth_angle > 0:
             depth_angle -= 1
         elif ch == "(" and depth_angle == 0:
+            if demangled.startswith(anon, idx):
+                idx += len(anon)
+                continue
             return demangled[:idx].strip()
+        idx += 1
     return demangled.strip()
 
 
@@ -128,19 +136,21 @@ def extract_namespace(demangled: str) -> str:
     if len(parts) <= 1:
         return "(global)"
     ns = "::".join(parts[:-1]).strip()
-    # Strip leading return-type qualifiers (e.g. "void foo::bar" -> "foo::bar").
-    if " " in ns and "operator" not in ns:
-        ns = ns.rsplit(" ", 1)[-1].strip()
+    # Strip leading return-type qualifiers (e.g. "void foo::bar" -> "foo::bar"),
+    # preserving spaces inside "(anonymous namespace)".
+    anon = "(anonymous namespace)"
+    sentinel = "\x00ANON_NS\x00"
+    masked = ns.replace(anon, sentinel)
+    if " " in masked and "operator" not in masked:
+        masked = masked.rsplit(" ", 1)[-1].strip()
+    ns = masked.replace(sentinel, anon)
     return ns or "(global)"
 
 
 def extract_template_group(demangled: str) -> str:
     """Normalize a demangled symbol into its template-instantiation group name."""
     head = _strip_params(demangled)
-    collapsed = collapse_template_args(head)
-    if "<T>" in collapsed:
-        return collapsed
-    return collapsed
+    return collapse_template_args(head)
 
 
 def _parse_int_val(raw: str) -> int:

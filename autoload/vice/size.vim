@@ -39,6 +39,8 @@ function! vice#size#foldexpr(lnum) abort
     return '>1'
   elseif l:line =~# '^  \['
     return '>2'
+  elseif l:line =~# '^  [^ ]'
+    return '1'
   elseif l:line =~# '^    '
     return '2'
   endif
@@ -74,13 +76,36 @@ function! vice#size#open_current() abort
   return l:sym
 endfunction
 
-function! s:format_bytes(n) abort
-  if a:n >= 1048576
-    return printf('%6.1fM', a:n / 1048576.0)
-  elseif a:n >= 1024
-    return printf('%6.1fK', a:n / 1024.0)
+function! s:safe_str(val, fallback) abort
+  return type(a:val) == v:t_string && !empty(a:val) ? a:val : a:fallback
+endfunction
+
+function! s:safe_int(val) abort
+  let l:t = type(a:val)
+  if l:t == v:t_number
+    return a:val < 0 ? 0 : a:val
+  elseif l:t == v:t_float
+    let l:n = float2nr(a:val)
+    return l:n < 0 ? 0 : l:n
   endif
-  return printf('%6dB', a:n)
+  return 0
+endfunction
+
+function! s:format_bytes(n) abort
+  let l:n = s:safe_int(a:n)
+  if l:n >= 1048576
+    return printf('%6.1fM', l:n / 1048576.0)
+  elseif l:n >= 1024
+    return printf('%6.1fK', l:n / 1024.0)
+  endif
+  return printf('%6dB', l:n)
+endfunction
+
+function! s:buf_label(bin_path) abort
+  let l:norm = substitute(a:bin_path, '\\', '/', 'g')
+  let l:base = fnamemodify(l:norm, ':t')
+  let l:hash = sha256(l:norm)[0:6]
+  return l:base . ' [' . l:hash . ']'
 endfunction
 
 function! s:on_size_response(dst_bufnr, bin_path, seq, err, res) abort
@@ -94,8 +119,8 @@ function! s:on_size_response(dst_bufnr, bin_path, seq, err, res) abort
   call setbufvar(a:dst_bufnr, '&modifiable', 1)
   if type(a:err) == v:t_dict || type(a:res) != v:t_dict || !get(a:res, 'ok', 0)
     let l:msg = type(a:err) == v:t_dict
-          \ ? get(a:err, 'message', 'size error')
-          \ : (type(a:res) == v:t_dict ? get(a:res, 'error', 'size error') : 'size error')
+          \ ? s:safe_str(get(a:err, 'message', ''), 'size error')
+          \ : (type(a:res) == v:t_dict ? s:safe_str(get(a:res, 'error', ''), 'size error') : 'size error')
     let l:st.row_map = {}
     let l:st.last_result = v:null
     call deletebufline(a:dst_bufnr, 1, '$')
@@ -114,38 +139,52 @@ function! s:on_size_response(dst_bufnr, bin_path, seq, err, res) abort
         \ '',
         \ ]
   let l:row_map = {}
-  let l:sections = get(a:res, 'sections', [])
+  let l:raw_sections = get(a:res, 'sections', [])
+  let l:sections = type(l:raw_sections) == v:t_list ? l:raw_sections : []
   if !empty(l:sections)
     call add(l:lines, '== Sections (' . len(l:sections) . ')')
     for l:sec in l:sections
-      call add(l:lines, printf('    %s  %s', s:format_bytes(get(l:sec, 'size', 0)), get(l:sec, 'name', '')))
+      if type(l:sec) != v:t_dict
+        continue
+      endif
+      call add(l:lines, printf('  %s  %s', trim(s:format_bytes(get(l:sec, 'size', 0))), s:safe_str(get(l:sec, 'name', ''), '')))
     endfor
   endif
 
   " Group symbols by namespace under a foldable Section -> Namespace -> Symbol tree.
-  let l:symbols = get(a:res, 'symbols', [])
+  let l:raw_symbols = get(a:res, 'symbols', [])
+  let l:symbols = type(l:raw_symbols) == v:t_list ? l:raw_symbols : []
   if !empty(l:symbols)
     call add(l:lines, '== Symbols by Namespace (' . len(l:symbols) . ')')
     let l:by_ns = {}
     let l:ns_totals = {}
     for l:s in l:symbols
-      let l:ns = get(l:s, 'namespace', '(global)')
+      if type(l:s) != v:t_dict
+        continue
+      endif
+      let l:ns = s:safe_str(get(l:s, 'namespace', ''), '(global)')
       if !has_key(l:by_ns, l:ns)
         let l:by_ns[l:ns] = []
         let l:ns_totals[l:ns] = 0
       endif
       call add(l:by_ns[l:ns], l:s)
-      let l:ns_totals[l:ns] += get(l:s, 'size', 0)
+      let l:ns_totals[l:ns] += s:safe_int(get(l:s, 'size', 0))
     endfor
-    let l:ns_list = sort(keys(l:by_ns), {a, b -> l:ns_totals[b] - l:ns_totals[a]})
+    let l:ns_list = sort(keys(l:by_ns), {a, b -> l:ns_totals[b] > l:ns_totals[a] ? 1 : (l:ns_totals[b] < l:ns_totals[a] ? -1 : (a > b ? 1 : (a < b ? -1 : 0)))})
     for l:ns in l:ns_list
       call add(l:lines, printf('  [%s] %s (%d)', trim(s:format_bytes(l:ns_totals[l:ns])), l:ns, len(l:by_ns[l:ns])))
       for l:s in l:by_ns[l:ns]
         let l:lnum = len(l:lines) + 1
-        call add(l:lines, printf('    %s  %s', s:format_bytes(get(l:s, 'size', 0)), get(l:s, 'demangled', get(l:s, 'name', ''))))
-        let l:row_map[string(l:lnum)] = get(l:s, 'name', '')
+        let l:sym_name = s:safe_str(get(l:s, 'name', ''), '')
+        let l:display = s:safe_str(get(l:s, 'demangled', ''), l:sym_name)
+        call add(l:lines, printf('    %s  %s', s:format_bytes(get(l:s, 'size', 0)), l:display))
+        let l:row_map[string(l:lnum)] = l:sym_name
       endfor
     endfor
+  endif
+
+  if empty(l:sections) && empty(l:symbols)
+    call add(l:lines, '; (no sections or symbols)')
   endif
 
   call deletebufline(a:dst_bufnr, 1, '$')
@@ -167,7 +206,7 @@ function! vice#size#open(...) abort
     return -1
   endif
   let l:bin_path = fnamemodify(l:fargs[0], ':p')
-  let l:label = fnamemodify(l:bin_path, ':t')
+  let l:label = s:buf_label(l:bin_path)
   let l:dst_bufnr = s:ensure_size_buf(l:label)
   let l:st = get(s:state, string(l:dst_bufnr), {'seq': 0})
   let l:st.seq = get(l:st, 'seq', 0) + 1

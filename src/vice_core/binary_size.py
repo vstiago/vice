@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import math
 import os
 import stat
 import subprocess
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -16,7 +18,11 @@ from vice_core.parsers.binary_size import (
     parse_nm_size_output,
     parse_readobj_sections,
 )
-from vice_core.process_utils import creation_flags, find_llvm_tool
+from vice_core.process_utils import find_llvm_tool
+from vice_core.proctree import ProcessTree, popen_creation_flags, popen_new_session
+
+_MAX_TOOL_STDOUT_BYTES = 16 * 1024 * 1024
+_MAX_TOOL_STDERR_BYTES = 64 * 1024
 
 
 class BinarySizeError(ValueError):
@@ -135,25 +141,79 @@ def _confine_binary_path(raw_path: str | Path, workspace_root: str | Path | None
     return resolved
 
 
+def _read_stream_capped(
+    stream: Any,
+    limit: int,
+    buf: list[bytes],
+    overflow: threading.Event,
+    on_overflow: Any,
+) -> None:
+    total = 0
+    while True:
+        chunk = stream.read(65536)
+        if not chunk:
+            break
+        remaining = limit - total
+        if remaining > 0:
+            buf.append(chunk[:remaining])
+        total += len(chunk)
+        if total > limit and on_overflow is not None:
+            overflow.set()
+            on_overflow()
+            break
+
+
 def _run_size_tool(argv: list[str], timeout_ms: int) -> str:
     try:
-        proc = subprocess.run(  # noqa: S603
+        proc = subprocess.Popen(  # noqa: S603
             argv,
             stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=max(1.0, timeout_ms / 1000.0),
-            check=False,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             shell=False,
-            creationflags=creation_flags(),
+            creationflags=popen_creation_flags(),
+            start_new_session=popen_new_session(),
         )
-    except (OSError, subprocess.TimeoutExpired):
+    except OSError:
         return ""
-    if proc.returncode != 0:
+    tree = ProcessTree(proc)
+    out_chunks: list[bytes] = []
+    err_chunks: list[bytes] = []
+    overflow = threading.Event()
+
+    def _kill() -> None:
+        tree.kill(grace_s=0.1)
+
+    t_out = threading.Thread(
+        target=_read_stream_capped,
+        args=(proc.stdout, _MAX_TOOL_STDOUT_BYTES, out_chunks, overflow, _kill),
+        daemon=True,
+    )
+    t_err = threading.Thread(
+        target=_read_stream_capped,
+        args=(proc.stderr, _MAX_TOOL_STDERR_BYTES, err_chunks, threading.Event(), None),
+        daemon=True,
+    )
+    t_out.start()
+    t_err.start()
+    timeout_s = max(1.0, timeout_ms / 1000.0)
+    timed_out = False
+    try:
+        rc = proc.wait(timeout=timeout_s)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        tree.kill(grace_s=0.2)
+        rc = -1
+    finally:
+        t_out.join(timeout=1.0)
+        t_err.join(timeout=1.0)
+        tree.close()
+        for st_obj in (proc.stdout, proc.stderr):
+            if st_obj is not None:
+                st_obj.close()
+    if timed_out or overflow.is_set() or rc != 0:
         return ""
-    return proc.stdout
+    return b"".join(out_chunks).decode("utf-8", errors="replace")
 
 
 def _group_symbols(symbols: tuple[SymbolSize, ...], key: str) -> tuple[GroupSize, ...]:
@@ -230,6 +290,14 @@ def analyze_binary_size(
     )
 
 
+def _sum_by_name(items: Any, name_attr: str) -> dict[str, int]:
+    totals: dict[str, int] = {}
+    for item in items:
+        key = getattr(item, name_attr)
+        totals[key] = totals.get(key, 0) + item.size
+    return totals
+
+
 def _compute_deltas(
     base_map: dict[str, int], cand_map: dict[str, int], *, limit: int = 50
 ) -> tuple[SizeDelta, ...]:
@@ -250,8 +318,28 @@ def diff_binary_sizes(
     fail_on_growth_pct: float | None = None,
 ) -> SizeDiffReport:
     """Compare two :class:`SizeReport` objects and flag regressions above threshold."""
-    base_total = base.total_section_bytes or base.total_symbol_bytes
-    cand_total = candidate.total_section_bytes or candidate.total_symbol_bytes
+    if fail_on_growth_pct is not None and not math.isfinite(fail_on_growth_pct):
+        raise BinarySizeError("fail_on_growth_pct must be a finite number")
+
+    if not base.ok or not candidate.ok:
+        return SizeDiffReport(
+            ok=False,
+            base_path=base.path,
+            cand_path=candidate.path,
+            base_total_bytes=0,
+            cand_total_bytes=0,
+            delta_bytes=0,
+            growth_pct=0.0,
+            regressed=False,
+            error=base.error or candidate.error or "Invalid size report",
+        )
+
+    if base.sections and candidate.sections:
+        base_total = base.total_section_bytes
+        cand_total = candidate.total_section_bytes
+    else:
+        base_total = base.total_symbol_bytes
+        cand_total = candidate.total_symbol_bytes
     delta = cand_total - base_total
     growth_pct = (
         (delta / base_total) * 100.0 if base_total > 0 else (100.0 if cand_total > 0 else 0.0)
@@ -262,15 +350,15 @@ def diff_binary_sizes(
         regressed = True
 
     sec_deltas = _compute_deltas(
-        {s.name: s.size for s in base.sections},
-        {s.name: s.size for s in candidate.sections},
+        _sum_by_name(base.sections, "name"),
+        _sum_by_name(candidate.sections, "name"),
     )
     sym_deltas = _compute_deltas(
-        {s.demangled: s.size for s in base.symbols},
-        {s.demangled: s.size for s in candidate.symbols},
+        _sum_by_name(base.symbols, "demangled"),
+        _sum_by_name(candidate.symbols, "demangled"),
     )
     return SizeDiffReport(
-        ok=base.ok and candidate.ok,
+        ok=True,
         base_path=base.path,
         cand_path=candidate.path,
         base_total_bytes=base_total,

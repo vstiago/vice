@@ -357,12 +357,21 @@ def main() -> int:
             )
         elif method == "size_report":
             s_params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
+            s_path = str(s_params.get("path") or "/src/app/app.elf")
+            if "fail_size" in s_path:
+                _write(
+                    _result(
+                        req_id,
+                        {"ok": False, "path": s_path, "error": "fake size failure"},
+                    )
+                )
+                continue
             _write(
                 _result(
                     req_id,
                     {
                         "ok": True,
-                        "path": str(s_params.get("path") or "/src/app/app.elf"),
+                        "path": s_path,
                         "total_section_bytes": 1520,
                         "total_symbol_bytes": 384,
                         "sections": [
