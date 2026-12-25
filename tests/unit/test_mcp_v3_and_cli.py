@@ -31,7 +31,9 @@ def test_mcp_lists_inspect_binary_and_enforces_workspace_confinement(tmp_path: P
     listed = _mcp_call(srv, "tools/list", {})
     names = [t["name"] for t in listed["result"]["tools"]]
     assert "inspect_binary" in names
-    assert len(names) == 7
+    assert "profile_hotspots" in names
+    assert "binary_size" in names
+    assert len(names) == 9
 
     # Path escape outside workspace_root MUST be rejected.
     escaped = _mcp_call(
