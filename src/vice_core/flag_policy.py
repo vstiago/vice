@@ -752,6 +752,25 @@ OPT_LEVEL_ONLY_POLICY = FlagPolicy(
     patterns=_re(r"-O([0-3sgz]|O|fast)?", r"-optimize=[0-2]"),
 )
 
+NODE_V8_POLICY = FlagPolicy(
+    name="node-v8",
+    style="gnu",
+    exact=frozenset({"-no-lazy", "-print-bytecode", "-print-bytecode-filter=*"}),
+    value_flags=(
+        ValueFlag(
+            "-print-bytecode-filter",
+            regex_value(r"^[A-Za-z0-9_.*$<>-]{1,128}$"),
+            joiners=("=",),
+        ),
+    ),
+)
+
+LUAJIT_POLICY = FlagPolicy(
+    name="luajit",
+    style="gnu",
+    patterns=_re(r"-O[0-3]?", r"-j(?:on|off)"),
+)
+
 
 # ---------------------------------------------------------------------------
 # Project-flag denylists

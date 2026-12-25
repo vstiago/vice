@@ -1,0 +1,14 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vice-jit-plugin"
+version = "0.1.0"
+description = "Trust-gated out-of-core vice plugin for .NET RyuJIT (DOTNET_JitDisasm) and Julia (code_native)."
+requires-python = ">=3.11"
+dependencies = ["vice-core"]
+
+[project.entry-points."vice.compilers"]
+dotnet-jit = "vice_jit_plugin.adapters:DotNetJitAdapter"
+julia-native = "vice_jit_plugin.adapters:JuliaNativeAdapter"
