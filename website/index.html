@@ -564,6 +564,9 @@
           <button class="tab-btn" role="tab" aria-selected="false" data-demo="cuda">CUDA PTX</button>
           <button class="tab-btn" role="tab" aria-selected="false" data-demo="passes">Opt Passes</button>
           <button class="tab-btn" role="tab" aria-selected="false" data-demo="bytecode">Python Bytecode</button>
+          <button class="tab-btn" role="tab" aria-selected="false" data-demo="ci-action">CI Action</button>
+          <button class="tab-btn" role="tab" aria-selected="false" data-demo="gpu-spirv">GPU SPIR-V</button>
+          <button class="tab-btn" role="tab" aria-selected="false" data-demo="emacs">Emacs Client</button>
         </div>
 
         <div class="window-frame">
@@ -616,6 +619,27 @@
             <img src="assets/demo-bytecode.gif" alt="Python bytecode disassembly and -O0 vs -O1 comparison" width="960" height="540" loading="lazy">
             <div class="demo-caption">
               Open any <code>.py</code> file and run <code>:ViceOpen</code> with zero external compilers — or compare <code>-O0</code> vs <code>-O1</code> to watch <code>assert</code> bytecode vanish (static <code>compile()</code> + <code>dis</code> only; never executes user code).
+            </div>
+          </div>
+
+          <div class="demo-panel" data-panel="ci-action">
+            <img src="assets/demo-action-comment.gif" alt="Composite GitHub Action PR codegen diff comment from vice ci-check" width="960" height="540" loading="lazy">
+            <div class="demo-caption">
+              Enforce codegen budgets in pull requests with the reusable composite GitHub Action, a <code>.vice-ci.toml</code> manifest, and <code>vice ci-check</code> Markdown regression comments.
+            </div>
+          </div>
+
+          <div class="demo-panel" data-panel="gpu-spirv">
+            <img src="assets/demo-gpu-spirv.gif" alt="SPIR-V and AMDGPU shader disassembly with GPU opcode hover in vice" width="960" height="540" loading="lazy">
+            <div class="demo-caption">
+              Inspect Vulkan/GLSL shaders and ROCm kernels with <code>:ViceOpen spirv</code> or <code>:ViceOpen amdgpu</code>, backed by offline GPU opcode hover documentation (<code>K</code>).
+            </div>
+          </div>
+
+          <div class="demo-panel" data-panel="emacs">
+            <img src="assets/demo-emacs.gif" alt="Emacs vice-mode live assembly mirror over vice serve JSON-RPC" width="960" height="540" loading="lazy">
+            <div class="demo-caption">
+              Use the thin Emacs client (<code>editors/emacs/vice.el</code>) with <code>M-x vice-open</code> to stream live assembly over <code>vice serve</code> JSON-RPC 2.0.
             </div>
           </div>
         </div>
@@ -920,7 +944,10 @@ vice mcp --workspace-root .</code></pre>
         cfg: ":ViceToggleJumps  |  :ViceMcaHeatmap",
         cuda: ":ViceOpen cuda-ptx -O3 --gpu-architecture=sm_80",
         passes: ":VicePasses -O2",
-        bytecode: ":ViceCompare python-dis -O0 vs python-dis -O1"
+        bytecode: ":ViceCompare python-dis -O0 vs python-dis -O1",
+        "ci-action": "vice ci-check --manifest .vice-ci.toml --format markdown",
+        "gpu-spirv": ":ViceOpen spirv",
+        emacs: "M-x vice-open"
       };
       var demoBtns = document.querySelectorAll("[data-demo]");
       var demoPanels = document.querySelectorAll("[data-panel]");
