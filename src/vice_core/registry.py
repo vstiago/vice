@@ -21,8 +21,10 @@ from vice_core.adapters.go import GoAdapter
 from vice_core.adapters.java import JavaAdapter
 from vice_core.adapters.llvm_ir import LlvmIrAdapter
 from vice_core.adapters.llvm_mca import LlvmMcaAdapter
+from vice_core.adapters.luajit import LuaJitAdapter
 from vice_core.adapters.mlir import MlirAdapter
 from vice_core.adapters.msvc import MsvcAdapter
+from vice_core.adapters.node_v8 import NodeV8Adapter
 from vice_core.adapters.objdump import ObjdumpAdapter
 from vice_core.adapters.preprocess import PreprocessAdapter
 from vice_core.adapters.python_ast import PythonAstAdapter
@@ -79,6 +81,9 @@ _FILETYPE_TO_LANG: dict[str, str] = {
     "golang": "go",
     "zig": "zig",
     "sql": "sql",
+    "javascript": "javascript",
+    "js": "javascript",
+    "lua": "lua",
 }
 
 _EXT_TO_LANG: dict[str, str] = {
@@ -100,6 +105,10 @@ _EXT_TO_LANG: dict[str, str] = {
     ".go": "go",
     ".zig": "zig",
     ".sql": "sql",
+    ".js": "javascript",
+    ".mjs": "javascript",
+    ".cjs": "javascript",
+    ".lua": "lua",
 }
 
 
@@ -157,6 +166,8 @@ class CompilerRegistry:
             self.register(CudaPtxAdapter(adapter_id="cuda-ptx", demangler=demangler))
             self.register(CudaSassAdapter(adapter_id="cuda-sass", demangler=demangler))
             self.register(MlirAdapter(adapter_id="mlir"))
+            self.register(NodeV8Adapter())
+            self.register(LuaJitAdapter())
             self._aliases["clang++"] = "clang"
             self._aliases["g++"] = "gcc"
             self._aliases["ir"] = "llvm-ir"
@@ -182,6 +193,10 @@ class CompilerRegistry:
             self._aliases["nvcc"] = "cuda-ptx"
             self._aliases["sass"] = "cuda-sass"
             self._aliases["mlir-opt"] = "mlir"
+            self._aliases["js"] = "node-v8"
+            self._aliases["v8"] = "node-v8"
+            self._aliases["ignition"] = "node-v8"
+            self._aliases["lua"] = "luajit"
             if load_plugins:
                 plugin_adapters, plugin_errors = discover_plugin_adapters()
                 self._plugin_errors.extend(plugin_errors)

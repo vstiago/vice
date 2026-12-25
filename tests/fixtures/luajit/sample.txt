@@ -1,0 +1,7 @@
+-- BYTECODE -- math.lua:1-3
+0001    ADDVV    2   0   1
+0002 [2] RET1     2   2
+
+-- BYTECODE -- math.lua:0-4
+0001 [1] FNEW     0   0      ; math.lua:1
+0002 [4] RET0     0   1
