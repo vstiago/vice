@@ -26,6 +26,7 @@ from vice_core.adapters.llvm_mca import LlvmMcaAdapter
 from vice_core.adapters.luajit import LuaJitAdapter
 from vice_core.adapters.mlir import MlirAdapter
 from vice_core.adapters.msvc import MsvcAdapter
+from vice_core.adapters.nim_odin import NimAdapter, OdinAdapter
 from vice_core.adapters.node_v8 import NodeV8Adapter
 from vice_core.adapters.objdump import ObjdumpAdapter
 from vice_core.adapters.ocaml import OcamlAdapter
@@ -102,6 +103,8 @@ _FILETYPE_TO_LANG: dict[str, str] = {
     "ocaml": "ocaml",
     "haskell": "haskell",
     "hs": "haskell",
+    "nim": "nim",
+    "odin": "odin",
     "sql": "sql",
     "javascript": "javascript",
     "js": "javascript",
@@ -138,6 +141,8 @@ _EXT_TO_LANG: dict[str, str] = {
     ".mli": "ocaml",
     ".hs": "haskell",
     ".lhs": "haskell",
+    ".nim": "nim",
+    ".odin": "odin",
     ".sql": "sql",
     ".js": "javascript",
     ".mjs": "javascript",
@@ -208,6 +213,8 @@ class CompilerRegistry:
             self.register(OcamlAdapter(adapter_id="ocaml"))
             self.register(HaskellAsmAdapter(adapter_id="haskell"))
             self.register(HaskellCoreAdapter(adapter_id="haskell-core"))
+            self.register(NimAdapter(adapter_id="nim", demangler=demangler))
+            self.register(OdinAdapter(adapter_id="odin", demangler=demangler))
             self._aliases["clang++"] = "clang"
             self._aliases["g++"] = "gcc"
             self._aliases["ir"] = "llvm-ir"
@@ -254,6 +261,8 @@ class CompilerRegistry:
             self._aliases["hs"] = "haskell"
             self._aliases["ghc-core"] = "haskell-core"
             self._aliases["haskell-simpl"] = "haskell-core"
+            self._aliases["nimc"] = "nim"
+            self._aliases["odinc"] = "odin"
             if load_plugins:
                 plugin_adapters, plugin_errors = discover_plugin_adapters()
                 self._plugin_errors.extend(plugin_errors)

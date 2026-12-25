@@ -896,6 +896,49 @@ HASKELL_POLICY = FlagPolicy(
     patterns=_re(r"-X[A-Z][A-Za-z0-9]{1,48}"),
 )
 
+NIM_POLICY = FlagPolicy(
+    name="nim",
+    style="gnu",
+    exact=frozenset(
+        {
+            "-d:release",
+            "-d:danger",
+            "-d:debug",
+            "-opt:speed",
+            "-opt:size",
+            "-opt:none",
+            "-lineDir:on",
+            "-mm:orc",
+            "-mm:arc",
+            "-mm:refc",
+            "-threads:on",
+            "-threads:off",
+            "-checks:off",
+        }
+    ),
+)
+
+ODIN_POLICY = FlagPolicy(
+    name="odin",
+    style="gnu",
+    exact=frozenset(
+        {
+            "-o:none",
+            "-o:minimal",
+            "-o:size",
+            "-o:speed",
+            "-o:aggressive",
+            "-debug",
+            "-no-bounds-check",
+            "-no-type-assert",
+        }
+    ),
+    patterns=_re(
+        r"-microarch:[A-Za-z0-9_.-]{1,64}",
+        r"-target:[A-Za-z0-9_.-]{1,64}",
+    ),
+)
+
 
 # ---------------------------------------------------------------------------
 # Project-flag denylists
