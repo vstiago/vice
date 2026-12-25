@@ -411,6 +411,61 @@ def _cmd_profile(args: argparse.Namespace) -> int:
     return 0 if report.ok else 1
 
 
+def _cmd_size(args: argparse.Namespace) -> int:
+    from vice_core.binary_size import (
+        BinarySizeError,
+        analyze_binary_size,
+        diff_binary_sizes,
+        format_size_diff_markdown,
+        format_size_markdown,
+        format_size_text,
+    )
+
+    ws_root = Path(args.workspace_root).resolve() if args.workspace_root else None
+    try:
+        base = analyze_binary_size(
+            args.binary,
+            workspace_root=ws_root,
+            demangle=not args.no_demangle,
+            alloc_only=args.alloc_only,
+            timeout_ms=args.timeout_ms,
+        )
+        cand = (
+            analyze_binary_size(
+                args.diff,
+                workspace_root=ws_root,
+                demangle=not args.no_demangle,
+                alloc_only=args.alloc_only,
+                timeout_ms=args.timeout_ms,
+            )
+            if args.diff
+            else None
+        )
+    except BinarySizeError as exc:
+        print(f"vice size: {exc}", file=sys.stderr)
+        return 2
+
+    if cand is not None:
+        diff = diff_binary_sizes(base, cand, fail_on_growth_pct=args.fail_on_growth)
+        if args.format == "json":
+            indent = 2 if args.pretty else None
+            sys.stdout.write(json.dumps(diff.to_dict(), ensure_ascii=False, indent=indent) + "\n")
+        else:
+            sys.stdout.write(format_size_diff_markdown(diff))
+        if not diff.ok or diff.regressed:
+            return 1
+        return 0
+
+    if args.format == "json":
+        indent = 2 if args.pretty else None
+        sys.stdout.write(json.dumps(base.to_dict(), ensure_ascii=False, indent=indent) + "\n")
+    elif args.format == "markdown":
+        sys.stdout.write(format_size_markdown(base))
+    else:
+        sys.stdout.write(format_size_text(base))
+    return 0 if base.ok else 1
+
+
 def _cmd_cost(args: argparse.Namespace) -> int:
     from vice_core.parsers.llvm_mca import McaInstructionMetric, parse_llvm_mca_metrics
     from vice_core.source_cost import (
@@ -839,6 +894,26 @@ def build_parser() -> argparse.ArgumentParser:
     p_profile.add_argument("--format", choices=("text", "json", "markdown"), default="text")
     p_profile.add_argument("--pretty", action="store_true")
     p_profile.set_defaults(handler=_cmd_profile)
+
+    p_size = sub.add_parser(
+        "size",
+        help="Binary section/symbol/template size attribution with optional --diff gate",
+    )
+    p_size.add_argument("binary", help="Path to compiled binary or object file")
+    p_size.add_argument("--diff", default=None, help="Candidate binary to diff against baseline")
+    p_size.add_argument(
+        "--fail-on-growth",
+        type=float,
+        default=None,
+        help="Exit 1 if total byte growth exceeds this percentage",
+    )
+    p_size.add_argument("--workspace-root", default=None, help="Optional confinement root")
+    p_size.add_argument("--alloc-only", action="store_true", help="Include allocatable sections")
+    p_size.add_argument("--no-demangle", action="store_true")
+    p_size.add_argument("--timeout-ms", type=int, default=15_000)
+    p_size.add_argument("--format", choices=("text", "json", "markdown"), default="text")
+    p_size.add_argument("--pretty", action="store_true")
+    p_size.set_defaults(handler=_cmd_size)
 
     return parser
 

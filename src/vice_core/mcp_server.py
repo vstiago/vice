@@ -308,6 +308,29 @@ TOOLS_SPEC: tuple[dict[str, Any], ...] = (
         },
     },
     {
+        "name": "binary_size",
+        "description": (
+            "Attribute compiled binary size to sections, namespaces, symbols, and template "
+            "instantiations strictly confined to the workspace root."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {
+                    "type": "string",
+                    "description": "Path to compiled binary inside workspace root",
+                },
+                "diff_path": {
+                    "type": "string",
+                    "description": "Optional candidate binary to diff against 'path'",
+                },
+                "alloc_only": {"type": "boolean", "default": False},
+                "demangle": {"type": "boolean", "default": True},
+            },
+            "required": ["path"],
+        },
+    },
+    {
         "name": "list_compilers",
         "description": "List all detected built-in, user compilers.toml, and entry-point plugin compilers.",
         "inputSchema": {
@@ -810,6 +833,53 @@ class McpServer:
                 "content": [{"type": "text", "text": json.dumps(prof_payload, indent=2)}],
                 "structuredContent": prof_payload,
                 "isError": not prof_report.ok,
+            }
+
+        if name == "binary_size":
+            from vice_core.binary_size import (
+                BinarySizeError,
+                analyze_binary_size,
+                diff_binary_sizes,
+            )
+
+            raw_path = arguments.get("path")
+            if not isinstance(raw_path, str) or not raw_path.strip() or "\x00" in raw_path:
+                raise ValueError("binary_size requires a non-empty string 'path'")
+            demangle = _as_bool(arguments.get("demangle"), default=True, field_name="demangle")
+            alloc_only = _as_bool(
+                arguments.get("alloc_only"), default=False, field_name="alloc_only"
+            )
+            ws_root = self._workspace_root or Path.cwd().resolve()
+            try:
+                base_rep = analyze_binary_size(
+                    raw_path.strip(),
+                    workspace_root=ws_root,
+                    demangle=demangle,
+                    alloc_only=alloc_only,
+                    max_symbols=500,
+                )
+                diff_raw = arguments.get("diff_path")
+                if diff_raw is not None:
+                    if not isinstance(diff_raw, str) or not diff_raw.strip():
+                        raise ValueError("diff_path must be a non-empty string")
+                    cand_rep = analyze_binary_size(
+                        diff_raw.strip(),
+                        workspace_root=ws_root,
+                        demangle=demangle,
+                        alloc_only=alloc_only,
+                        max_symbols=500,
+                    )
+                    payload = diff_binary_sizes(base_rep, cand_rep).to_dict()
+                    ok_flag = bool(payload.get("ok"))
+                else:
+                    payload = base_rep.to_dict()
+                    ok_flag = base_rep.ok
+            except BinarySizeError as exc:
+                raise ValueError(str(exc)) from exc
+            return {
+                "content": [{"type": "text", "text": json.dumps(payload, indent=2)}],
+                "structuredContent": payload,
+                "isError": not ok_flag,
             }
 
         raise KeyError(f"Unknown MCP tool: {name!r}")

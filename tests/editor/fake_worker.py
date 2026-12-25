@@ -355,6 +355,68 @@ def main() -> int:
                     },
                 )
             )
+        elif method == "size_report":
+            s_params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
+            s_path = str(s_params.get("path") or "/src/app/app.elf")
+            if "fail_size" in s_path:
+                _write(
+                    _result(
+                        req_id,
+                        {"ok": False, "path": s_path, "error": "fake size failure"},
+                    )
+                )
+                continue
+            _write(
+                _result(
+                    req_id,
+                    {
+                        "ok": True,
+                        "path": s_path,
+                        "total_section_bytes": 1520,
+                        "total_symbol_bytes": 384,
+                        "sections": [
+                            {
+                                "name": ".text",
+                                "size": 1200,
+                                "address": "0x1000",
+                                "section_type": "",
+                            },
+                            {
+                                "name": ".rodata",
+                                "size": 320,
+                                "address": "0x2000",
+                                "section_type": "",
+                            },
+                        ],
+                        "symbols": [
+                            {
+                                "name": "_ZN3app3runEv",
+                                "demangled": "app::run()",
+                                "namespace": "app",
+                                "template_group": "app::run",
+                                "size": 256,
+                                "address": "0x1000",
+                                "sym_type": "T",
+                            },
+                            {
+                                "name": "main",
+                                "demangled": "main",
+                                "namespace": "(global)",
+                                "template_group": "main",
+                                "size": 128,
+                                "address": "0x1100",
+                                "sym_type": "T",
+                            },
+                        ],
+                        "by_namespace": [
+                            {"name": "app", "size": 256, "count": 1},
+                            {"name": "(global)", "size": 128, "count": 1},
+                        ],
+                        "by_template": [],
+                        "error": None,
+                    },
+                )
+            )
         elif method == "shutdown":
             _write(_result(req_id, {"ok": True}))
             return 0

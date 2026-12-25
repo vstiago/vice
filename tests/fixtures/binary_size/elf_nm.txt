@@ -1,0 +1,6 @@
+0000000000001000 0000000000000040 T std::vector<int, std::allocator<int>>::push_back(int const&)
+0000000000001040 0000000000000060 T std::vector<double, std::allocator<double>>::push_back(double const&)
+00000000000010a0 0000000000000120 T app::engine::run()
+00000000000011c0 0000000000000020 T main
+0000000000002000 0000000000000010 D app::global_state
+                 U memcpy

@@ -1778,3 +1778,96 @@ qa!
     assert res["qf_nr2"] == res["qf_nr1"], res
     assert res["err_count"] == 0 and res["err_qf"] == 0, res
     assert res["off_count"] == 0 and res["qf_after"] == 0, res
+
+
+@pytest.mark.parametrize("editor", ["nvim", "vim"])
+def test_headless_editor_vice_size(editor: str, tmp_path: Path) -> None:
+    """:ViceSize renders foldable Section -> Namespace -> Symbol tree and <CR> inspects."""
+    out_json = tmp_path / f"{editor}_size.json"
+    script_path = tmp_path / f"run_{editor}_size.vim"
+    script_path.write_text(
+        _FAKE_WORKER_PRELUDE
+        + r"""
+let s:res = {}
+execute 'edit ' . fnameescape($VICE_TEST_SRC)
+let s:res.cmd_ok = exists(':ViceSize') == 2
+let s:res.plug_ok = !empty(maparg('<Plug>(ViceSize)', 'n'))
+
+ViceSize dir_a/app.elf
+let s:sbuf = bufnr('%')
+call s:wait('type(get(vice#size#get_state(s:sbuf), "last_result", v:null)) == v:t_dict', 5000)
+let s:res.lines = getbufline(s:sbuf, 1, '$')
+let s:res.foldmethod = getbufvar(s:sbuf, '&foldmethod')
+let s:sec_hdr_row = 0
+let s:sec_item_row = 0
+let s:ns_row = 0
+let s:sym_row = 0
+for s:i in range(1, len(s:res.lines))
+  let s:ln = s:res.lines[s:i - 1]
+  if s:sec_hdr_row == 0 && s:ln =~# '^== Sections'
+    let s:sec_hdr_row = s:i
+  elseif s:sec_item_row == 0 && s:ln =~# '\.text'
+    let s:sec_item_row = s:i
+  elseif s:ns_row == 0 && s:ln =~# '^  \['
+    let s:ns_row = s:i
+  elseif s:sym_row == 0 && s:ln =~# 'app::run()'
+    let s:sym_row = s:i
+  endif
+endfor
+let s:res.fold_sec_hdr = vice#size#foldexpr(s:sec_hdr_row)
+let s:res.fold_sec_item = vice#size#foldexpr(s:sec_item_row)
+let s:res.fold_ns = vice#size#foldexpr(s:ns_row)
+let s:res.fold_sym = vice#size#foldexpr(s:sym_row)
+
+" Same basename in a different directory must open a distinct buffer without clobbering.
+ViceSize dir_b/app.elf
+let s:sbuf2 = bufnr('%')
+call s:wait('type(get(vice#size#get_state(s:sbuf2), "last_result", v:null)) == v:t_dict', 5000)
+let s:res.distinct_bufs = s:sbuf2 != s:sbuf
+let s:res.bin_a = get(vice#size#get_state(s:sbuf), 'bin_path', '')
+let s:res.bin_b = get(vice#size#get_state(s:sbuf2), 'bin_path', '')
+
+" RPC error clears row_map and renders error line.
+ViceSize fail_size.elf
+let s:ebuf = bufnr('%')
+call s:wait('join(getbufline(s:ebuf, 1, "$"), "\n") =~# "vice size error:"', 5000)
+let s:res.err_line = getbufline(s:ebuf, 1, 1)[0]
+let s:res.err_row_map_empty = empty(get(vice#size#get_state(s:ebuf), 'row_map', {}))
+
+" Switch back to first size buffer and press open_current() (<CR>) on app::run().
+execute 'buffer ' . s:sbuf
+call cursor(s:sym_row, 1)
+let s:res.opened_sym = vice#size#open_current()
+call s:wait('get(b:, "vice_status", "") =~# "^inspect-bin:"', 5000)
+let s:res.inspect_status = get(b:, 'vice_status', '')
+
+execute 'bwipeout! ' . s:sbuf
+let s:res.wiped_empty = empty(vice#size#get_state(s:sbuf))
+
+call writefile([json_encode(s:res)], $VICE_TEST_OUT)
+qa!
+""",
+        encoding="utf-8",
+    )
+    res = _run_editor_script(
+        editor,
+        script_path,
+        out_json,
+        source_file=REMARKS_SRC,
+        extra_env={"VICE_FAKE_COMPILE_FIXTURE": str(REMARKS_COMPILE_FIXTURE)},
+    )
+    assert res["cmd_ok"] and res["plug_ok"], res
+    assert res["foldmethod"] == "expr", res
+    assert res["fold_sec_hdr"] == ">1", res
+    assert res["fold_sec_item"] == "1", res
+    assert res["fold_ns"] == ">2", res
+    assert res["fold_sym"] == "2", res
+    assert res["distinct_bufs"] == 1, res
+    assert res["bin_a"].endswith("dir_a/app.elf") and res["bin_b"].endswith("dir_b/app.elf"), res
+    assert "vice size error: fake size failure" in res["err_line"], res
+    assert res["err_row_map_empty"] == 1, res
+    assert any("== Sections" in line for line in res["lines"]), res
+    assert any("app::run()" in line for line in res["lines"]), res
+    assert res["opened_sym"] == "_ZN3app3runEv", res
+    assert "inspect-bin:" in res["inspect_status"], res
+    assert res["wiped_empty"] == 1, res

@@ -1,0 +1,8 @@
+app.elf  :
+section            size    addr
+.text              1200    4096
+.rodata             320    8192
+.data                64   12288
+.bss                256   16384
+.debug_info        4096       0
+Total              5936
