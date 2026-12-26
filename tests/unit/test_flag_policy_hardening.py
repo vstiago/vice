@@ -11,16 +11,22 @@ from typing import Any
 import pytest
 
 from vice_core import ci_manifest
+from vice_core.adapters import cuda as cuda_mod
+from vice_core.adapters import objdump as objdump_mod
 from vice_core.adapters.amdgpu import AmdgpuAdapter
 from vice_core.adapters.c_cpp import ClangAdapter
-from vice_core.adapters.cuda import CudaPtxAdapter
+from vice_core.adapters.cuda import CudaPtxAdapter, CudaSassAdapter
+from vice_core.adapters.custom import CustomAdapter
 from vice_core.adapters.go import GoAdapter
+from vice_core.adapters.java import JavaAdapter
 from vice_core.adapters.msvc import MsvcAdapter
 from vice_core.adapters.nim_odin import OdinAdapter
+from vice_core.adapters.objdump import ObjdumpAdapter
 from vice_core.adapters.spirv import SpirvAdapter
 from vice_core.adapters.swift import SwiftAdapter
+from vice_core.adapters.wasm import WasmAdapter
 from vice_core.adapters.zig import ZigAdapter
-from vice_core.config import WorkspaceTrustStore
+from vice_core.config import CustomCompilerConfig, WorkspaceTrustStore
 from vice_core.flag_policy import (
     GNU_CC_POLICY,
     GNU_CC_PROJECT_DENIED,
@@ -41,7 +47,7 @@ from vice_core.flag_policy import (
 )
 from vice_core.mcp_server import ERR_INVALID_PARAMS, McpServer
 from vice_core.registry import CompilerRegistry
-from vice_core.runner import run_command_spec
+from vice_core.runner import RunResult, run_command_spec
 from vice_core.schema import CommandSpec, CompileRequest
 
 
@@ -160,6 +166,11 @@ def test_gnu_f_valued_enforces_per_flag_regexes() -> None:
         "-ftls-model=custom",
         "-ftrivial-auto-var-init=random",
         "-fvisibility=world",
+        "-fsanitize=-address",
+        "-fno-sanitize=-address",
+        "-fsanitize-recover=-all",
+        "-fsanitize-trap=-all",
+        "-fzero-call-used-regs=-used",
     ):
         with pytest.raises(FlagPolicyError):
             check_args([bad], GNU_CC_POLICY)
@@ -226,6 +237,8 @@ def test_mcp_and_ci_reject_hardened_invalid_flags(tmp_path: Path) -> None:
 def test_command_spec_template_indices_bounds_and_runner_scoping() -> None:
     with pytest.raises(ValueError, match="out of range"):
         CommandSpec(argv=("echo", "{input}"), template_indices=(2,))
+    with pytest.raises(ValueError, match="out of range"):
+        CommandSpec(argv=("echo", "{input}"), template_indices=(True,))
 
     printer = "import json, sys; print(json.dumps(sys.argv[1:]))"
     spec = CommandSpec(
@@ -268,7 +281,15 @@ def test_command_spec_template_indices_bounds_and_runner_scoping() -> None:
 
 def test_adapters_exclude_caller_args_from_template_indices() -> None:
     sentinel_args = ("-DFOO={input}", "-DBAR={output}", "-DBAZ={remarks}")
-    adapters = (
+    custom_cfg = CustomCompilerConfig(
+        id="custom-cc",
+        name="Custom CC",
+        executable="/usr/bin/custom-cc",
+        args=("-o", "{output}", "{input}"),
+        input_mode="file",
+        output_mode="file",
+    )
+    adapters: tuple[Any, ...] = (
         ClangAdapter(adapter_id="clang", executable_override="/usr/bin/clang"),
         ZigAdapter(executable_override="/usr/bin/zig"),
         SwiftAdapter(executable_override="/usr/bin/swiftc"),
@@ -277,7 +298,14 @@ def test_adapters_exclude_caller_args_from_template_indices() -> None:
         OdinAdapter(executable_override="/usr/bin/odin"),
         AmdgpuAdapter(executable_override="/usr/bin/hipcc"),
         CudaPtxAdapter(executable_override="/usr/bin/nvcc"),
+        CudaSassAdapter(nvcc_override="/usr/bin/nvcc", disassembler_override="/usr/bin/cuobjdump"),
+        ObjdumpAdapter(compiler_override="/usr/bin/clang", objdump_override="/usr/bin/objdump"),
+        WasmAdapter(compiler_override="/usr/bin/clang", objdump_override="/usr/bin/wasm2wat"),
+        JavaAdapter(javac_override="/usr/bin/javac", javap_override="/usr/bin/javap"),
+        CustomAdapter(custom_cfg),
         SpirvAdapter(frontend_override="/usr/bin/glslangValidator"),
+        SpirvAdapter(frontend_override="/usr/bin/dxc"),
+        SpirvAdapter(frontend_override="/usr/bin/clspv"),
     )
     for adapter in adapters:
         req = CompileRequest(source_text="", source_path="main.src", extra_args=sentinel_args)
@@ -287,6 +315,8 @@ def test_adapters_exclude_caller_args_from_template_indices() -> None:
         for idx, tok in enumerate(spec.argv):
             if tok in sentinel_args or tok == "-DPROJ={output}":
                 assert idx not in eligible, (adapter.id, idx, tok, spec.argv)
+        if isinstance(adapter, CustomAdapter):
+            assert eligible == frozenset({1, 2, 3})
         if spec.input_mode == "file" and spec.input_placeholder in spec.argv:
             assert spec.argv.index(spec.input_placeholder) in eligible, adapter.id
         if spec.output_mode == "file":
@@ -295,3 +325,62 @@ def test_adapters_exclude_caller_args_from_template_indices() -> None:
             assert all(i in eligible for i in out_idxs if spec.argv[i] not in caller_tokens), (
                 adapter.id
             )
+
+    # ClangAdapter with remarks="all" marks only the remark placeholder slot.
+    clang = ClangAdapter(adapter_id="clang", executable_override="/usr/bin/clang")
+    rem_req = CompileRequest(
+        source_text="",
+        source_path="main.cpp",
+        extra_args=sentinel_args,
+        remarks="all",
+    )
+    rem_spec = clang.build_command(rem_req)
+    assert rem_spec.template_indices is not None
+    rem_eligible = frozenset(rem_spec.template_indices)
+    for idx, tok in enumerate(rem_spec.argv):
+        if tok in sentinel_args:
+            assert idx not in rem_eligible
+    if rem_spec.remarks_placeholder:
+        rem_idxs = [i for i, t in enumerate(rem_spec.argv) if rem_spec.remarks_placeholder in t]
+        assert any(i in rem_eligible for i in rem_idxs)
+
+
+def test_cuda_sass_and_objdump_execute_leave_caller_placeholders_verbatim(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sentinel_args = ("-DFOO={output}", "-DBAR={input}")
+
+    sass_captured: list[CommandSpec] = []
+
+    def _fake_cuda_run(spec: CommandSpec, source_text: str, **kwargs: Any) -> RunResult:
+        sass_captured.append(spec)
+        return RunResult(exit_code=1, stdout="", stderr="stop", raw_bytes=0)
+
+    monkeypatch.setattr(cuda_mod, "run_command_spec", _fake_cuda_run)
+    sass = CudaSassAdapter(
+        nvcc_override="/usr/bin/nvcc",
+        disassembler_override="/usr/bin/cuobjdump",
+    )
+    sass_req = CompileRequest(source_text="", source_path="k.cu", extra_args=sentinel_args)
+    sass.execute(sass_req, sass.build_command(sass_req))
+    assert "-DFOO={output}" in sass_captured[0].argv
+    assert "-DBAR={input}" in sass_captured[0].argv
+    assert sass_captured[0].argv[-1] != "{input}"
+    assert sass_captured[0].argv[-2] != "{output}"
+
+    obj_captured: list[CommandSpec] = []
+
+    def _fake_obj_run(spec: CommandSpec, source_text: str, **kwargs: Any) -> RunResult:
+        obj_captured.append(spec)
+        return RunResult(exit_code=1, stdout="", stderr="stop", raw_bytes=0)
+
+    monkeypatch.setattr(objdump_mod, "run_command_spec", _fake_obj_run)
+    objd = ObjdumpAdapter(
+        compiler_override="/usr/bin/clang",
+        objdump_override="/usr/bin/objdump",
+    )
+    obj_req = CompileRequest(source_text="", source_path="m.cpp", extra_args=sentinel_args)
+    objd.execute(obj_req, objd.build_command(obj_req))
+    assert "-DFOO={output}" in obj_captured[0].argv
+    assert "-DBAR={input}" in obj_captured[0].argv
+    assert obj_captured[0].argv[-1] != "{output}"
