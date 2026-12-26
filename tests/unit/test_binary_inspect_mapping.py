@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import io
 import json
-import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -50,12 +49,14 @@ def test_cli_inspect_json_and_rpc_validation(
     objdump_out = (FIXTURES / "objdump_lines.txt").read_text(encoding="utf-8")
     dwarfdump_out = (FIXTURES / "elf_dwarf5.dwarfdump.txt").read_text(encoding="utf-8")
 
-    def fake_run(argv: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
+    def fake_run(argv: list[str], **_: Any) -> Any:
+        from vice_core.runner import CapturedRun
+
         exe = Path(argv[0]).name
         out = dwarfdump_out if "dwarfdump" in exe else objdump_out
-        return subprocess.CompletedProcess(argv, 0, stdout=out, stderr="")
+        return CapturedRun(exit_code=0, stdout_bytes=out.encode("utf-8"), stderr_bytes=b"")
 
-    monkeypatch.setattr(binary_inspect.subprocess, "run", fake_run)
+    monkeypatch.setattr(binary_inspect, "run_captured_subprocess", fake_run)
     monkeypatch.setattr(
         binary_inspect,
         "find_llvm_tool",
@@ -102,11 +103,13 @@ def test_cli_inspect_json_and_rpc_validation(
     # --no-debug-lines skips dwarfdump/pdbutil completely.
     called_tools: list[str] = []
 
-    def track_run(argv: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
-        called_tools.append(Path(argv[0]).name)
-        return subprocess.CompletedProcess(argv, 0, stdout=objdump_out, stderr="")
+    def track_run(argv: list[str], **_: Any) -> Any:
+        from vice_core.runner import CapturedRun
 
-    monkeypatch.setattr(binary_inspect.subprocess, "run", track_run)
+        called_tools.append(Path(argv[0]).name)
+        return CapturedRun(exit_code=0, stdout_bytes=objdump_out.encode("utf-8"), stderr_bytes=b"")
+
+    monkeypatch.setattr(binary_inspect, "run_captured_subprocess", track_run)
     rc2 = cli.main(["inspect", str(bin_file), "compute", "--no-debug-lines", "--format", "json"])
     assert rc2 == 0
     capsys.readouterr()
@@ -134,11 +137,13 @@ def test_load_debug_line_table_and_mcp_block_symlinked_sibling_pdb(
 
     invoked: list[list[str]] = []
 
-    def spy_run(argv: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
-        invoked.append(argv)
-        return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+    def spy_run(argv: list[str], **_: Any) -> Any:
+        from vice_core.runner import CapturedRun
 
-    monkeypatch.setattr(binary_inspect.subprocess, "run", spy_run)
+        invoked.append(argv)
+        return CapturedRun(exit_code=0, stdout_bytes=b"", stderr_bytes=b"")
+
+    monkeypatch.setattr(binary_inspect, "run_captured_subprocess", spy_run)
     monkeypatch.setattr(binary_inspect, "find_llvm_tool", lambda names: f"/usr/bin/{names[0]}")
 
     table = binary_inspect.load_debug_line_table(

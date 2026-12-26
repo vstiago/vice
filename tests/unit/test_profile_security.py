@@ -8,7 +8,6 @@ from typing import Any
 
 import pytest
 
-from vice_core import profile
 from vice_core.profile import ProfileSecurityError, load_profile_file
 
 
@@ -61,7 +60,7 @@ def test_load_perf_data_uses_script_only_never_record(
             **kwargs,
         )
 
-    monkeypatch.setattr(profile.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
     parsed = load_profile_file(perf_data, workspace_root=ws, perf_override="/usr/bin/perf")
     assert parsed.format == "perf_script"
     assert parsed.total_samples == 100.0
@@ -96,7 +95,7 @@ def test_load_perf_data_streaming_overflow_kills_process(
             **kwargs,
         )
 
-    monkeypatch.setattr(profile.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
     with pytest.raises(ProfileSecurityError, match="byte limit"):
         load_profile_file(
             perf_data,
