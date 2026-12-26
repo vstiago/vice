@@ -185,5 +185,5 @@ class UntrustedSafetyAware(Protocol):
 def is_safe_for_untrusted(adapter: object) -> bool:
     """Return whether ``adapter`` is permitted in untrusted caller contexts (MCP / CI)."""
     if isinstance(adapter, UntrustedSafetyAware):
-        return bool(adapter.safe_for_untrusted)
+        return adapter.safe_for_untrusted is True
     return True
