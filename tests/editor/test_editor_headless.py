@@ -1635,6 +1635,20 @@ call vice#rpc#request('last_matrix', {}, {err, r -> extend(s:last_m, type(r) == 
 call s:wait('!empty(s:last_m)', 5000)
 let s:res.dict_opts = s:last_m
 
+" String arg must warn and not iterate characters; dangling --preset warns & is skipped.
+let s:last_m = {}
+messages clear
+call vice#matrix#open('gcc')
+let s:res.str_arg_msg = execute('messages')
+let s:last_m = {}
+messages clear
+ViceMatrix gcc --preset
+call s:wait('type(get(vice#matrix#get_state(s:mbuf), "last_result", v:null)) == v:t_dict', 5000)
+let s:res.dangling_msg = execute('messages')
+call vice#rpc#request('last_matrix', {}, {err, r -> extend(s:last_m, type(r) == v:t_dict ? r : {})})
+call s:wait('!empty(s:last_m)', 5000)
+let s:res.dangling_opts = s:last_m
+
 " Forcing an RPC error clears highlights, best_line, worst_line, and &modified.
 ViceMatrix gcc clang --vice-force-error
 call s:wait('getbufline(s:mbuf, 1, 1)[0] =~# "vice matrix error:"', 5000)
@@ -1649,9 +1663,10 @@ else
   let s:res.err_hl = len(sign_getplaced(s:mbuf, {'group': 'vice_matrix'})[0].signs)
 endif
 
-" Closing the matrix buffer via :close (mapped to q) wipes it because bufhidden=wipe.
+" Pressing q in the last window wipes the matrix buffer without E444.
 execute 'call win_gotoid(' . bufwinid(s:mbuf) . ')'
-close
+only
+execute 'normal q'
 let s:res.closed_bufexists = bufexists(s:mbuf)
 let s:res.wiped_state_empty = empty(vice#matrix#get_state(s:mbuf))
 
@@ -1685,6 +1700,9 @@ qa!
     assert res["dict_opts"]["preset"] == "ci", res
     assert res["dict_opts"]["discover"] is True, res
     assert res["dict_opts"]["include_mca"] is True, res
+    assert "expects a list or dict" in res["str_arg_msg"], res
+    assert "dangling --preset" in res["dangling_msg"], res
+    assert "--preset" not in res["dangling_opts"].get("extra_args", []), res
     assert "forced matrix error" in res["err_line"], res
     assert res["err_best"] == 0 and res["err_worst"] == 0, res
     assert res["err_hl"] == 0 and res["err_modified"] == 0, res
@@ -1733,17 +1751,34 @@ call cursor(5, 1)
 doautocmd CursorMoved
 let s:res.dst_line_from_src = line('.', bufwinid(s:dst))
 
-" Re-running :ViceInspectBin reuses the single disassembly pane and keeps target-aware K.
+" Re-running :ViceInspectBin WHILE FOCUSED INSIDE s:dst reuses s:dst and preserves src_bufnr.
+call win_gotoid(bufwinid(s:dst))
 ViceInspectBin fake.elf arm64_sym
 call s:wait('getbufvar(s:dst, "vice_status", "") =~# "arm64_sym"', 5000)
 let s:dst2 = bufnr('%')
 let s:res.reused_same_buf = s:dst2 == s:dst
+let s:res.reused_src_bufnr = getbufvar(s:dst, 'vice_inspect_src_bufnr', -1)
 let s:res.arm64_target = getbufvar(s:dst, 'vice_inspect_target', '')
 call cursor(2, 16)
 let g:vice_last_hover_lines = []
 call vice#view#explain_opcode('')
 call s:wait('!empty(g:vice_last_hover_lines)', 5000)
 let s:res.hover_lines = g:vice_last_hover_lines
+
+" Symbols mode -> pressing <CR> from inside s:dst reuses s:dst and preserves src_bufnr.
+ViceInspectBin fake.elf sym_list
+call s:wait('!empty(getbufvar(s:dst, "vice_inspect_symbols", [])) && getbufvar(s:dst, "&filetype") ==# ""', 5000)
+let s:res.sym_buf = bufnr('%')
+call cursor(3, 1)
+execute "normal \<CR>"
+call s:wait('getbufvar(s:dst, "vice_status", "") =~# "sum_loop"', 5000)
+let s:res.sym_cr_buf = bufnr('%')
+let s:res.sym_cr_src = getbufvar(s:dst, 'vice_inspect_src_bufnr', -1)
+
+" symbol: null renders '*' instead of 'v:null'.
+ViceInspectBin fake.elf null_sym
+call s:wait('getbufvar(s:dst, "vice_status", "") =~# ":$\\|:\\*$"', 5000)
+let s:res.null_sym_status = getbufvar(s:dst, 'vice_status', '')
 
 " Mismatched absolute directory with the same basename reuses s:dst and clears src highlights.
 execute 'call win_gotoid(' . bufwinid(s:src) . ')'
@@ -1781,6 +1816,8 @@ qa!
     assert res["dst_line_from_src"] == 3, res
     assert res["reg_hl"] >= 2, res
     assert res["reused_same_buf"] == 1 and res["reused_third"] == 1, res
+    assert res["reused_src_bufnr"] == res["sym_cr_src"] and res["sym_buf"] == res["sym_cr_buf"], res
+    assert res["null_sym_status"].endswith(":*"), res
     assert res["arm64_target"] == "aarch64-linux-gnu", res
     assert res["hover_lines"] == ["target=aarch64-linux-gnu"], res
     assert res["src_hl_mismatch"] == 0 and res["dst3_hl"] == 0, res
@@ -1920,8 +1957,10 @@ let s:res.opened_sym = vice#size#open_current()
 call s:wait('get(b:, "vice_status", "") =~# "^inspect-bin:"', 5000)
 let s:res.inspect_status = get(b:, 'vice_status', '')
 
-execute 'bwipeout! ' . s:sbuf
-let s:res.wiped_empty = empty(vice#size#get_state(s:sbuf))
+execute 'call win_gotoid(' . bufwinid(s:sbuf) . ')'
+only
+execute 'normal q'
+let s:res.wiped_empty = empty(vice#size#get_state(s:sbuf)) && !bufexists(s:sbuf)
 
 call writefile([json_encode(s:res)], $VICE_TEST_OUT)
 qa!
@@ -2524,10 +2563,12 @@ let s:res.mirror_modeline = getbufvar(s:dst, '&modeline')
 call win_gotoid(bufwinid(s:dst))
 let s:res.mirror_q_map = !empty(maparg('q', 'n'))
 
-" 4. str2nr() coercion in goto_inlined_source() with string file_id/line.
-let s:sess.mirrors[s:pid].last_result.mappings.asm_to_source['1'] = {'file_id': '0', 'line': '3'}
+" 4. Strict s:to_int() coercion in goto_inlined_source() with string file_id/line & invalid file_id.
+let s:sess.mirrors[s:pid].last_result.mappings.asm_to_source['1'] = {'file_id': 'bad', 'line': '3'}
 let s:sess.mirrors[s:pid].last_result.files = [$VICE_TEST_SRC]
 call cursor(1, 1)
+let s:res.goto_bad_fid = vice#view#goto_inlined_source()
+let s:sess.mirrors[s:pid].last_result.mappings.asm_to_source['1'] = {'file_id': '0', 'line': '3'}
 let s:res.goto_inlined_ok = vice#view#goto_inlined_source()
 let s:res.goto_inlined_line = line('.')
 call win_gotoid(bufwinid(s:src))
@@ -2556,13 +2597,13 @@ let s:res.ctx_modifiable = getbufvar(s:cbuf, '&modifiable')
 let s:res.ctx_q_map = !empty(maparg('q', 'n'))
 bwipeout!
 
-" 7. :ViceCheckHealth opens vice://health with notes, nomodeline, q map.
+" 7. :ViceCheckHealth opens vice://health with multi-line notes split cleanly, nomodeline, q map.
 function! vice#bootstrap#collect_health() abort
   return {
         \ 'editor': has('nvim') ? 'neovim' : 'vim',
         \ 'platform': 'linux',
         \ 'plugin_root': '/tmp/vice',
-        \ 'engine': {'ok': 1, 'mode': 'module', 'argv': ['python3', '-m', 'vice_core', 'serve'], 'python': 'python3', 'python_version': '3.11', 'notes': ['skipped python3.10: too old'], 'error': ''},
+        \ 'engine': {'ok': 1, 'mode': 'module', 'argv': ['python3', '-m', 'vice_core', 'serve'], 'python': 'python3', 'python_version': '3.11', 'notes': ["skipped python3.10: too old\nsecond detail"], 'error': ''},
         \ 'compilers': [{'id': 'gcc', 'available': 1, 'target': 'x86_64-linux-gnu', 'executable': '/usr/bin/gcc'}],
         \ 'demanglers': {},
         \ 'plugin_errors': [],
@@ -2588,7 +2629,7 @@ call win_gotoid(bufwinid(s:compbuf))
 let s:res.comp_q_map = !empty(maparg('q', 'n'))
 execute 'bwipeout! ' . s:compbuf
 
-" 9. :VicePasses loading/error update + BufWipeout cleanup of sibling pane & augroups.
+" 9. :VicePasses clears stale passes on error/cancel, splits multi-line error, & BufWipeout cleans up.
 call win_gotoid(bufwinid(s:src))
 VicePasses -O2
 call s:wait('len(get(vice#passes#state(), "passes", [])) == 2', 5000)
@@ -2598,7 +2639,12 @@ let s:pir = s:pst.ir_bufnr
 let s:res.passes_modeline = getbufvar(s:plist, '&modeline') == 0 && getbufvar(s:pir, '&modeline') == 0
 VicePasses --vice-force-error
 call s:wait('getbufvar(s:pir, "vice_passes_status", "") ==# "error"', 5000)
-let s:res.passes_err_line = getbufline(s:pir, 1, 1)[0]
+let s:res.passes_err_lines = getbufline(s:pir, 1, '$')
+let s:res.passes_err_cleared = empty(vice#passes#state().passes) && vice#passes#state().selected_idx == -1
+let s:res.passes_list_cleared = getbufline(s:plist, 1, '$') == ['']
+VicePasses --vice-cancel
+call s:wait('getbufvar(s:pir, "vice_passes_status", "") ==# "cancelled"', 5000)
+let s:res.passes_cancel_line = getbufline(s:pir, 1, 1)[0]
 execute 'bwipeout! ' . s:plist
 let s:pst_after = vice#passes#state()
 let s:res.passes_wiped = s:pst_after.list_bufnr == -1 && s:pst_after.ir_bufnr == -1 && !bufexists(s:pir)
@@ -2621,6 +2667,7 @@ qa!
     assert "e6f7e6" in res["hl2_light"] and "1a2e22" in res["hl2_dark"], res
     assert res["debug_pc_text"] == "=>", res
     assert res["mirror_modeline"] == 0 and res["mirror_q_map"] == 1, res
+    assert res["goto_bad_fid"] == 0, res
     assert res["goto_inlined_ok"] == 1 and res["goto_inlined_line"] == 3, res
     assert res["t_metrics"] == 0 and res["t_jumps"] == 0 and res["t_inlined"] == 0, res
     assert res["t_flags_zero"] == 1, res
@@ -2629,10 +2676,14 @@ qa!
     assert res["ctx_name"] == "vice://context", res
     assert res["ctx_modeline"] == 0 and res["ctx_modifiable"] == 0 and res["ctx_q_map"] == 1, res
     assert any("skipped python3.10: too old" in line for line in res["health_lines"]), res
+    assert any(line == "second detail" for line in res["health_lines"]), res
     assert (
         res["health_modeline"] == 0 and res["health_modifiable"] == 0 and res["health_q_map"] == 1
     ), res
     assert res["comp_modeline"] == 0 and res["comp_modifiable"] == 0 and res["comp_q_map"] == 1, res
     assert res["passes_modeline"] == 1, res
-    assert "forced passes error" in res["passes_err_line"], res
+    assert "forced passes error" in res["passes_err_lines"][0], res
+    assert res["passes_err_lines"][1] == "second line", res
+    assert res["passes_err_cleared"] == 1 and res["passes_list_cleared"] == 1, res
+    assert "cancelled" in res["passes_cancel_line"], res
     assert res["passes_wiped"] == 1 and res["passes_augroups_cleared"] == 1, res

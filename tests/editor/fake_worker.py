@@ -283,7 +283,18 @@ def main() -> int:
             o_params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
             o_args = o_params.get("extra_args") or []
             if "--vice-force-error" in o_args:
-                _write(_result(req_id, {"ok": False, "error": "forced passes error"}))
+                _write(_result(req_id, {"ok": False, "error": "forced passes error\nsecond line"}))
+                continue
+            if "--vice-cancel" in o_args:
+                _write(
+                    _encode(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": req_id,
+                            "error": {"code": -32800, "message": "cancelled"},
+                        }
+                    )
+                )
                 continue
             if "--vice-empty" in o_args:
                 _write(_result(req_id, {"ok": True, "passes": []}))
@@ -320,11 +331,37 @@ def main() -> int:
                 src_path = "/other/project/loops.c"
             else:
                 src_path = str(i_params.get("source_path") or "/src/app/loops.c")
+            if sym == "sym_list":
+                _write(
+                    _result(
+                        req_id,
+                        {
+                            "ok": True,
+                            "path": str(i_params.get("path") or "/src/app/a.out"),
+                            "mode": "symbols",
+                            "symbol": None,
+                            "symbols": [
+                                {
+                                    "name": "sum_loop",
+                                    "demangled": "sum_loop",
+                                    "address": "0x1000",
+                                    "size": 16,
+                                    "sym_type": "T",
+                                }
+                            ],
+                            "lines": [],
+                            "files": [],
+                            "truncated": False,
+                            "error": None,
+                        },
+                    )
+                )
+                continue
             inspect_payload: dict[str, object] = {
                 "ok": True,
                 "path": str(i_params.get("path") or "/src/app/a.out"),
                 "mode": "disasm",
-                "symbol": sym,
+                "symbol": None if sym == "null_sym" else sym,
                 "symbols": [],
                 "files": [src_path],
                 "lines": [
