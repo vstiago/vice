@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import math
+import subprocess
+import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -131,14 +134,29 @@ def _confine_binary_path(raw_path: str | Path, workspace_root: str | Path | None
     return resolved
 
 
-def _run_size_tool(argv: list[str], timeout_ms: int) -> str:
+def _run_size_tool(
+    argv: list[str],
+    timeout_ms: int,
+    *,
+    cancel_event: threading.Event | None = None,
+    on_process_start: Callable[[subprocess.Popen[bytes]], None] | None = None,
+) -> str:
     res = run_captured_subprocess(
         argv,
         timeout_ms=max(1000, timeout_ms),
         max_output_bytes=_MAX_TOOL_STDOUT_BYTES,
         max_stderr_bytes=_MAX_TOOL_STDERR_BYTES,
+        cancel_event=cancel_event,
+        on_process_start=on_process_start,
     )
-    if res.not_found or res.error or res.timed_out or res.stdout_truncated or res.exit_code != 0:
+    if (
+        res.cancelled
+        or res.not_found
+        or res.error
+        or res.timed_out
+        or res.stdout_truncated
+        or res.exit_code != 0
+    ):
         return ""
     return res.stdout_bytes.decode("utf-8", errors="replace")
 
@@ -169,34 +187,59 @@ def analyze_binary_size(
     nm_override: str | None = None,
     size_override: str | None = None,
     readobj_override: str | None = None,
+    cancel_event: threading.Event | None = None,
+    on_process_start: Callable[[subprocess.Popen[bytes]], None] | None = None,
 ) -> SizeReport:
     """Collect section & symbol size attribution for a binary (symlink/escape safe)."""
     target = _confine_binary_path(raw_path, workspace_root)
+    if cancel_event is not None and cancel_event.is_set():
+        return SizeReport(ok=False, path=str(target), error="Binary size analysis cancelled")
     sections: tuple[SectionSize, ...] = ()
     symbols: tuple[SymbolSize, ...] = ()
 
     size_exe = size_override or find_llvm_tool(("llvm-size", "size"))
-    if size_exe is not None:
-        out = _run_size_tool([size_exe, "-A", str(target)], timeout_ms)
+    if size_exe is not None and (cancel_event is None or not cancel_event.is_set()):
+        out = _run_size_tool(
+            [size_exe, "-A", str(target)],
+            timeout_ms,
+            cancel_event=cancel_event,
+            on_process_start=on_process_start,
+        )
         if out:
             sections = parse_llvm_size_sysv(out, alloc_only=alloc_only)
 
-    if not sections:
+    if not sections and (cancel_event is None or not cancel_event.is_set()):
         ro_exe = readobj_override or find_llvm_tool(("llvm-readobj",))
         if ro_exe is not None:
-            out = _run_size_tool([ro_exe, "--sections", str(target)], timeout_ms)
+            out = _run_size_tool(
+                [ro_exe, "--sections", str(target)],
+                timeout_ms,
+                cancel_event=cancel_event,
+                on_process_start=on_process_start,
+            )
             if out:
                 sections = parse_readobj_sections(out, alloc_only=alloc_only)
 
     nm_exe = nm_override or find_llvm_tool(("llvm-nm", "nm"))
-    if nm_exe is not None:
+    if nm_exe is not None and (cancel_event is None or not cancel_event.is_set()):
         out = _run_size_tool(
-            [nm_exe, "--defined-only", "-S", "--size-sort", str(target)], timeout_ms
+            [nm_exe, "--defined-only", "-S", "--size-sort", str(target)],
+            timeout_ms,
+            cancel_event=cancel_event,
+            on_process_start=on_process_start,
         )
-        if not out:
-            out = _run_size_tool([nm_exe, "--defined-only", "-S", str(target)], timeout_ms)
+        if not out and (cancel_event is None or not cancel_event.is_set()):
+            out = _run_size_tool(
+                [nm_exe, "--defined-only", "-S", str(target)],
+                timeout_ms,
+                cancel_event=cancel_event,
+                on_process_start=on_process_start,
+            )
         if out:
             symbols = parse_nm_size_output(out, demangle=demangle, max_symbols=max_symbols)
+
+    if cancel_event is not None and cancel_event.is_set():
+        return SizeReport(ok=False, path=str(target), error="Binary size analysis cancelled")
 
     if not sections and not symbols:
         return SizeReport(
