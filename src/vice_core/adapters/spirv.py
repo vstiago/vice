@@ -265,6 +265,7 @@ class SpirvAdapter:
             raw_text,
             primary_file=req.source_path or "shader.comp",
             filter_directives=req.filter_directives,
+            max_lines=req.max_lines,
         )
 
     def parse_diagnostics(self, stderr: str, req: CompileRequest) -> tuple[Diagnostic, ...]:

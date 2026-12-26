@@ -130,6 +130,7 @@ class AmdgpuAdapter:
             filter_directives=req.filter_directives,
             demangle=req.demangle,
             demangler=self._demangler,
+            max_lines=req.max_lines,
         )
 
     def parse_diagnostics(self, stderr: str, req: CompileRequest) -> tuple[Diagnostic, ...]:

@@ -147,7 +147,11 @@ class LuaJitAdapter:
             )
 
     def parse_assembly(self, raw_text: str, req: CompileRequest) -> ParsedAssembly:
-        return parse_luajit_bytecode(raw_text, primary_file=req.source_path or "<stdin>")
+        return parse_luajit_bytecode(
+            raw_text,
+            primary_file=req.source_path or "<stdin>",
+            max_lines=req.max_lines,
+        )
 
     def parse_diagnostics(self, stderr: str, req: CompileRequest) -> tuple[Diagnostic, ...]:
         return parse_stderr_diagnostics(stderr)

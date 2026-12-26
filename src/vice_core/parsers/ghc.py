@@ -7,9 +7,9 @@ from __future__ import annotations
 
 import re
 
-from vice_core.parsers._common import ParsedAssembly
+from vice_core.parsers._common import ParsedAssembly, finalize_parsed_assembly, normalize_path
 from vice_core.parsers.gas import parse_gas_assembly
-from vice_core.schema import AsmLine, LineKind, LineMappings
+from vice_core.schema import AsmLine, LineKind
 
 _BINDING_SIG_RE = re.compile(r"^(?P<name>[A-Za-z_][A-Za-z0-9_'.$]*)\s*(?:::|=)")
 
@@ -22,9 +22,14 @@ def _parse_banner(stripped: str) -> str | None:
     return inner or None
 
 
-def parse_ghc_core(raw_text: str, *, primary_file: str = "<stdin>") -> ParsedAssembly:
+def parse_ghc_core(
+    raw_text: str,
+    *,
+    primary_file: str = "<stdin>",
+    max_lines: int = 50_000,
+) -> ParsedAssembly:
     """Parse GHC ``-ddump-simpl`` Core output into :class:`ParsedAssembly`."""
-    files = (primary_file,)
+    files = (normalize_path(primary_file),)
     lines: list[AsmLine] = []
     for raw in raw_text.replace("\r\n", "\n").splitlines():
         stripped = raw.strip()
@@ -58,14 +63,7 @@ def parse_ghc_core(raw_text: str, *, primary_file: str = "<stdin>") -> ParsedAss
                 source_line=None,
             )
         )
-    out = tuple(lines)
-    insns = sum(1 for ln in out if ln.kind == "instruction")
-    return ParsedAssembly(
-        files=files,
-        lines=out,
-        mappings=LineMappings.from_lines(out, primary_file_id=0),
-        instruction_count=insns,
-    )
+    return finalize_parsed_assembly(lines, files, max_lines=max_lines)
 
 
 def strip_ghc_asm_banner(raw_text: str) -> str:

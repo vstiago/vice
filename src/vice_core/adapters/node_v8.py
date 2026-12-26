@@ -229,7 +229,12 @@ class NodeV8Adapter:
 
     def parse_assembly(self, raw_text: str, req: CompileRequest) -> ParsedAssembly:
         primary = req.source_path or "<stdin>"
-        return parse_v8_bytecode(raw_text, primary_file=primary, source_text=req.source_text)
+        return parse_v8_bytecode(
+            raw_text,
+            primary_file=primary,
+            source_text=req.source_text,
+            max_lines=req.max_lines,
+        )
 
     def parse_diagnostics(self, stderr: str, req: CompileRequest) -> tuple[Diagnostic, ...]:
         return parse_stderr_diagnostics(stderr)

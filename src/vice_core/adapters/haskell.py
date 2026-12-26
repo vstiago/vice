@@ -201,4 +201,8 @@ class HaskellCoreAdapter(_GhcBaseAdapter):
         )
 
     def parse_assembly(self, raw_text: str, req: CompileRequest) -> ParsedAssembly:
-        return parse_ghc_core(raw_text, primary_file=req.source_path or "Main.hs")
+        return parse_ghc_core(
+            raw_text,
+            primary_file=req.source_path or "Main.hs",
+            max_lines=req.max_lines,
+        )

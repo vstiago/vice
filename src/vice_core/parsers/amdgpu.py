@@ -14,9 +14,10 @@ from vice_core.demangle import Demangler, get_default_demangler, is_mangled
 from vice_core.parsers._common import (
     ParsedAssembly,
     build_file_table,
+    finalize_parsed_assembly,
     normalize_path,
 )
-from vice_core.schema import AsmLine, LineKind, LineMappings
+from vice_core.schema import AsmLine, LineKind
 
 _FILE_V4_RE = re.compile(r'^\.file\s+(?P<id>\d+)\s+"(?P<path>(?:[^"\\]|\\.)*)"\s*$')
 _FILE_V5_RE = re.compile(
@@ -64,6 +65,7 @@ def parse_amdgpu_assembly(
     filter_directives: bool = True,
     demangle: bool = True,
     demangler: Demangler | None = None,
+    max_lines: int = 50_000,
 ) -> ParsedAssembly:
     """Parse AMDGPU GCN/RDNA `.s` output into :class:`ParsedAssembly`."""
     raw_files: dict[int, str] = {}
@@ -178,11 +180,4 @@ def parse_amdgpu_assembly(
             )
         )
 
-    out = tuple(lines)
-    insns = sum(1 for ln in out if ln.kind == "instruction")
-    return ParsedAssembly(
-        files=files,
-        lines=out,
-        mappings=LineMappings.from_lines(out, primary_file_id=0),
-        instruction_count=insns,
-    )
+    return finalize_parsed_assembly(lines, files, max_lines=max_lines)

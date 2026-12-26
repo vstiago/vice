@@ -11,8 +11,8 @@ from __future__ import annotations
 import bisect
 import re
 
-from vice_core.parsers._common import ParsedAssembly
-from vice_core.schema import AsmLine, LineMappings
+from vice_core.parsers._common import ParsedAssembly, finalize_parsed_assembly, normalize_path
+from vice_core.schema import AsmLine
 
 BEGIN_MARKER = "===VICE_V8_BEGIN==="
 END_MARKER = "===VICE_V8_END==="
@@ -74,13 +74,14 @@ def parse_v8_bytecode(
     *,
     primary_file: str = "<stdin>",
     source_text: str = "",
+    max_lines: int = 50_000,
 ) -> ParsedAssembly:
     """Parse V8 Ignition bytecode output into :class:`ParsedAssembly`."""
     text = raw_text.replace("\r\n", "\n")
     text = _slice_between_markers(text, BEGIN_MARKER, END_MARKER)
 
     starts = _line_starts(source_text) if source_text else []
-    files = (primary_file,)
+    files = (normalize_path(primary_file),)
     lines: list[AsmLine] = []
     cur_src_line: int | None = None
     in_table = False
@@ -139,11 +140,4 @@ def parse_v8_bytecode(
                 )
             )
 
-    out = tuple(lines)
-    insns = sum(1 for ln in out if ln.kind == "instruction")
-    return ParsedAssembly(
-        files=files,
-        lines=out,
-        mappings=LineMappings.from_lines(out, primary_file_id=0),
-        instruction_count=insns,
-    )
+    return finalize_parsed_assembly(lines, files, max_lines=max_lines)

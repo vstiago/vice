@@ -9,8 +9,13 @@ from __future__ import annotations
 
 import re
 
-from vice_core.parsers._common import ParsedAssembly, build_file_table, normalize_path
-from vice_core.schema import AsmLine, LineKind, LineMappings
+from vice_core.parsers._common import (
+    ParsedAssembly,
+    build_file_table,
+    finalize_parsed_assembly,
+    normalize_path,
+)
+from vice_core.schema import AsmLine, LineKind
 
 _OP_STRING_RE = re.compile(r'^(?P<id>%[A-Za-z0-9_]+)\s*=\s*OpString\s+"(?P<val>(?:[^"\\]|\\.)*)"')
 _OP_SOURCE_RE = re.compile(r"^OpSource\s+\S+\s+\d+(?:\s+(?P<fid>%[A-Za-z0-9_]+))?")
@@ -26,6 +31,7 @@ def parse_spirv_disassembly(
     *,
     primary_file: str = "<stdin>",
     filter_directives: bool = True,
+    max_lines: int = 50_000,
 ) -> ParsedAssembly:
     """Parse ``spirv-dis`` text output into :class:`ParsedAssembly`."""
     string_id_to_int: dict[str, int] = {}
@@ -125,11 +131,4 @@ def parse_spirv_disassembly(
             )
         )
 
-    out = tuple(lines)
-    insns = sum(1 for ln in out if ln.kind == "instruction")
-    return ParsedAssembly(
-        files=files,
-        lines=out,
-        mappings=LineMappings.from_lines(out, primary_file_id=0),
-        instruction_count=insns,
-    )
+    return finalize_parsed_assembly(lines, files, max_lines=max_lines)
