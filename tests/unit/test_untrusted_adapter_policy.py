@@ -63,11 +63,20 @@ def test_is_safe_for_untrusted_defaults_and_flags() -> None:
     class _UnsafeStub:
         safe_for_untrusted = False
 
+    class _NonBoolStub:
+        def __init__(self, val: object) -> None:
+            self.safe_for_untrusted = val
+
     assert is_safe_for_untrusted(_DefaultAdapter()) is True
     assert is_safe_for_untrusted(_UnsafeStub()) is False
+    for non_bool in ("false", 1, object(), lambda: False):
+        assert is_safe_for_untrusted(_NonBoolStub(non_bool)) is False
 
 
-@pytest.mark.parametrize("compiler_id", ["nim", "haskell", "haskell-core", "nimc", "ghc", "hs"])
+@pytest.mark.parametrize(
+    "compiler_id",
+    ["nim", "haskell", "haskell-core", "nimc", "ghc", "hs", "ghc-core", "haskell-simpl"],
+)
 def test_mcp_rejects_unsafe_adapters_explicit(tmp_path: Path, compiler_id: str) -> None:
     reg = CompilerRegistry(user_config_path=Path(os.devnull), load_plugins=False)
     server = McpServer(registry=reg, trust_store=WorkspaceTrustStore(tmp_path / "trust.json"))
@@ -75,6 +84,41 @@ def test_mcp_rejects_unsafe_adapters_explicit(tmp_path: Path, compiler_id: str) 
     resp = _mcp_call(server, "compile_code", {"source_text": "", "compiler_id": compiler_id})
     assert resp["error"]["code"] == ERR_INVALID_PARAMS
     assert "disabled in untrusted MCP contexts" in resp["error"]["message"]
+    assert "run via CLI or editor directly" in resp["error"]["message"]
+
+
+def test_mcp_list_compilers_exposes_safe_for_untrusted(tmp_path: Path) -> None:
+    reg = _make_fake_registry()
+    server = McpServer(registry=reg, trust_store=WorkspaceTrustStore(tmp_path / "trust.json"))
+
+    resp = _mcp_call(server, "list_compilers", {})
+    by_id = {c["id"]: c for c in resp["result"]["structuredContent"]["compilers"]}
+    assert by_id["nim"]["safe_for_untrusted"] is False
+    assert by_id["haskell"]["safe_for_untrusted"] is False
+    assert by_id["haskell-core"]["safe_for_untrusted"] is False
+    assert by_id["python-dis"]["safe_for_untrusted"] is True
+    assert by_id["sqlite"]["safe_for_untrusted"] is True
+
+
+@pytest.mark.parametrize("default_compiler", ["nim", "haskell"])
+def test_mcp_rejects_trusted_project_default_compiler(
+    tmp_path: Path, default_compiler: str
+) -> None:
+    cfg = tmp_path / ".vice.toml"
+    cfg.write_text(f'default_compiler = "{default_compiler}"\n', encoding="utf-8")
+    src = tmp_path / "main.txt"
+    src.write_text("x\n", encoding="utf-8")
+    store = WorkspaceTrustStore(tmp_path / "trust.json")
+    store.trust(cfg)
+
+    server = McpServer(registry=_make_fake_registry(), trust_store=store, workspace_root=tmp_path)
+    resp = _mcp_call(
+        server,
+        "compile_code",
+        {"source_text": "x\n", "source_path": str(src), "compiler_id": "auto"},
+    )
+    assert resp["error"]["code"] == ERR_INVALID_PARAMS
+    assert f"Adapter {default_compiler!r} is disabled" in resp["error"]["message"]
 
 
 @pytest.mark.parametrize(
@@ -233,9 +277,55 @@ def test_ci_manifest_allows_safe_adapter_and_forwards_validator(
     )
     assert res.ok is True
     assert callable(captured["validate_adapter"])
+    for unsafe_adapter in (NimAdapter(), HaskellAsmAdapter()):
+        with pytest.raises(SecurityBoundaryError, match="run via CLI or editor directly"):
+            captured["validate_adapter"](unsafe_adapter)
+
+
+def test_compare_implementations_include_mca_forwards_validate_adapter(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from vice_core import codegen_diff as cd_mod
+
+    seen_validators: list[object] = []
+    orig_compile = cd_mod.compile_source
+
+    def _spy(req: CompileRequest, **kwargs: Any) -> Any:
+        seen_validators.append(kwargs.get("validate_adapter"))
+        if req.compiler_id == "llvm-mca":
+            from vice_core.schema import CompilationResult, CompilerInfo
+
+            return CompilationResult.failure(
+                compiler=CompilerInfo(id="llvm-mca", executable=""),
+                error_kind="compiler_not_found",
+                exit_code=127,
+                raw_stderr="missing",
+            )
+        return orig_compile(req, **kwargs)
+
+    monkeypatch.setattr(cd_mod, "compile_source", _spy)
+    server = McpServer(
+        registry=_make_fake_registry(),
+        trust_store=WorkspaceTrustStore(tmp_path / "trust.json"),
+    )
+    resp = _mcp_call(
+        server,
+        "compare_implementations",
+        {
+            "code_a": "def f(x):\n    return x + 1\n",
+            "code_b": "def f(x):\n    return x + 2\n",
+            "compiler_id": "python-dis",
+            "include_mca": True,
+        },
+    )
+    assert resp["result"]["isError"] is False
+    # 2 main compiles + 2 llvm-mca compiles, all carrying validate_adapter.
+    assert len(seen_validators) == 4
+    assert all(callable(v) for v in seen_validators)
 
 
 def test_nim_skips_configs_bounds_reads_and_forwards_callback(
+    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     captured_specs: list[CommandSpec] = []
@@ -263,17 +353,18 @@ def test_nim_skips_configs_bounds_reads_and_forwards_callback(
     req = CompileRequest(
         source_text="proc f() = discard\n",
         source_path="a.nim",
+        extra_args=("--mm:orc",),
         max_output_bytes=len(payload) - 1,
     )
-    spec = nim.build_command(req)
-    for flag in ("--skipParentCfg", "--skipProjCfg", "--skipUserCfg"):
+    spec = nim.build_command(req, project_args=("-d:danger",))
+    for flag in ("--skipParentCfg", "--skipProjCfg", "--skipUserCfg", "-d:danger", "--mm:orc"):
         assert flag in spec.argv
 
     def _sentinel(_proc: object) -> None:
         return None
 
     res = nim.execute(req, spec, on_process_start=_sentinel)
-    for flag in ("--skipParentCfg", "--skipProjCfg", "--skipUserCfg"):
+    for flag in ("--skipParentCfg", "--skipProjCfg", "--skipUserCfg", "-d:danger", "--mm:orc"):
         assert flag in captured_specs[0].argv
     assert captured_callbacks[0] is _sentinel
     assert res.truncated is True
@@ -281,8 +372,11 @@ def test_nim_skips_configs_bounds_reads_and_forwards_callback(
     assert res.total_bytes == len(payload)
     assert len(res.stdout.encode("utf-8")) <= len(payload) + 4
 
-    # Cancelled/timed_out results must not read cached output files.
-    def _fake_cancelled(
+    # Symlinked cache output must be ignored.
+    secret = tmp_path / "secret.s"
+    secret.write_text("SECRET_CONTENT\n", encoding="utf-8")
+
+    def _fake_symlink(
         spec: CommandSpec,
         source_text: str,
         *,
@@ -293,13 +387,37 @@ def test_nim_skips_configs_bounds_reads_and_forwards_callback(
     ) -> RunResult:
         cache_arg = next(a for a in spec.argv if a.startswith("--nimcache:"))
         cache_dir = Path(cache_arg.split(":", 1)[1])
-        (cache_dir / "@ma.nim.c.s").write_text("SHOULD_NOT_BE_READ\n", encoding="utf-8")
-        return RunResult(exit_code=0, stdout="", stderr="", raw_bytes=0, cancelled=True)
+        try:
+            os.symlink(secret, cache_dir / "@ma.nim.c.s")
+        except OSError:
+            pytest.skip("symlinks unavailable on this platform")
+        return RunResult(exit_code=0, stdout="", stderr="", raw_bytes=0)
 
-    monkeypatch.setattr(no_mod, "run_command_spec", _fake_cancelled)
-    res_cancelled = nim.execute(req, spec)
-    assert res_cancelled.cancelled is True
-    assert res_cancelled.stdout == ""
+    monkeypatch.setattr(no_mod, "run_command_spec", _fake_symlink)
+    res_sym = nim.execute(req, spec)
+    assert res_sym.stdout == ""
+
+    # Cancelled/timed_out results must not read cached output files.
+    for state in ({"cancelled": True}, {"timed_out": True}):
+
+        def _fake_aborted(
+            spec: CommandSpec,
+            source_text: str,
+            *,
+            timeout_ms: int,
+            max_output_bytes: int,
+            cancel_event: object = None,
+            on_process_start: object = None,
+            _state: dict[str, bool] = state,
+        ) -> RunResult:
+            cache_arg = next(a for a in spec.argv if a.startswith("--nimcache:"))
+            cache_dir = Path(cache_arg.split(":", 1)[1])
+            (cache_dir / "@ma.nim.c.s").write_text("SHOULD_NOT_BE_READ\n", encoding="utf-8")
+            return RunResult(exit_code=0, stdout="", stderr="", raw_bytes=0, **_state)
+
+        monkeypatch.setattr(no_mod, "run_command_spec", _fake_aborted)
+        res_aborted = nim.execute(req, spec)
+        assert res_aborted.stdout == ""
 
 
 @pytest.mark.parametrize("compiler_id", ["nim", "haskell", "haskell-core"])
