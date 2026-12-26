@@ -398,3 +398,17 @@ export function computeSourceHeatDecorations(
   return out.sort((a, b) => a.line - b.line);
 }
 
+export interface ScopedSettingInspection<T> {
+  globalValue?: T;
+  workspaceValue?: T;
+  workspaceFolderValue?: T;
+  defaultValue?: T;
+}
+
+/** Return only the user/application-scoped pythonPath, ignoring workspace overrides. */
+export function resolveGlobalPythonPath(
+  inspected: ScopedSettingInspection<string> | null | undefined,
+): string {
+  const value = inspected?.globalValue;
+  return typeof value === "string" ? value.trim() : "";
+}
