@@ -513,7 +513,8 @@ def load_project_config(
     """Load nearest ``.vice.toml`` ONLY if trusted.
 
     Returns ``(config, untrusted_path)``. If a ``.vice.toml`` exists but is NOT
-    trusted, returns ``(None, path)`` so callers can prompt ``:ViceTrust``.
+    trusted, returns ``(None, path)`` so callers can prompt ``vice trust <path>``
+    (or the editor's trust command).
     Raises :class:`SecurityBoundaryError` if a project ``.vice.toml`` attempts
     to define custom compilers/executables.
     """

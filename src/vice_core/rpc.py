@@ -175,6 +175,7 @@ class RpcServer:
             "opt_pipeline": self._handle_opt_pipeline,
             "cancel": self._handle_cancel,
             "trust": self._handle_trust,
+            "discover_untrusted": self._handle_discover_untrusted,
             "diff": self._handle_diff,
             "explain_opcode": self._handle_explain_opcode,
             "cfg_layout": self._handle_cfg_layout,
@@ -617,6 +618,77 @@ class RpcServer:
             self._send_error(out, req_id, ERR_INVALID_PARAMS, str(exc))
             return True
         self._send_result(out, req_id, {"trusted": True, "path": raw_path, "sha256": digest})
+        return True
+
+    def _handle_discover_untrusted(
+        self, out: BinaryIO, req_id: int | str | None, params: Mapping[str, Any]
+    ) -> bool:
+        raw_path = params.get("path")
+        if not isinstance(raw_path, str) or not raw_path or "\x00" in raw_path:
+            self._send_error(
+                out,
+                req_id,
+                ERR_INVALID_PARAMS,
+                "discover_untrusted requires a valid non-empty 'path' string",
+            )
+            return True
+
+        def _run(_job: _ActiveJob) -> dict[str, list[str]]:
+            from vice_core._fs import PathConfinementError, sha256_regular_file_nofollow
+            from vice_core.compile_db import MAX_DB_BYTES, find_all_compile_commands
+            from vice_core.config import canonical_key, find_project_config_file, is_symlink_path
+
+            try:
+                cur = Path(raw_path)
+                while not cur.exists() and cur.parent != cur:
+                    cur = cur.parent
+                if not cur.exists():
+                    return {"untrusted": [], "candidates": []}
+                start = cur.parent if cur.is_file() else cur
+
+                trusted = self._trust_store.list_trusted()
+
+                def _is_trusted_streaming(path: Path, max_bytes: int) -> bool:
+                    expected = trusted.get(canonical_key(path))
+                    if not expected:
+                        return False
+                    try:
+                        digest = sha256_regular_file_nofollow(path, max_bytes=max_bytes)
+                    except PathConfinementError:
+                        return False
+                    return digest == expected
+
+                all_candidates: list[Path] = []
+                untrusted: list[Path] = []
+
+                cfg_path = find_project_config_file(start)
+                if cfg_path is not None and not is_symlink_path(cfg_path):
+                    all_candidates.append(cfg_path)
+                    if not _is_trusted_streaming(cfg_path, 8 * 1024 * 1024):
+                        untrusted.append(cfg_path)
+
+                for db_path in find_all_compile_commands(start):
+                    if is_symlink_path(db_path):
+                        continue
+                    all_candidates.append(db_path)
+                    if not _is_trusted_streaming(db_path, MAX_DB_BYTES):
+                        untrusted.append(db_path)
+
+                return {
+                    "untrusted": [str(p) for p in untrusted],
+                    "candidates": [str(p) for p in all_candidates],
+                }
+            except (OSError, ValueError) as exc:
+                raise _ParamsError(f"Invalid discover_untrusted path: {exc}") from exc
+
+        self._spawn_job(
+            out,
+            req_id,
+            f"__discover_untrusted__:{req_id!r}",
+            _run,
+            "discover_untrusted cancelled",
+            finish_on_shutdown=True,
+        )
         return True
 
     def _handle_diff(

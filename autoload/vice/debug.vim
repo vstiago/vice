@@ -209,15 +209,15 @@ function! vice#debug#sync_termdebug_pc() abort
   if !exists('*sign_getdefined') || !exists('*sign_getplaced')
     return 0
   endif
-  " Fast path when no vice mirror or inspect disassembly buffers exist.
-  if empty(vice#core#all_sessions()) && !s:has_inspect_asm_buf()
+  " Zero-cost fast path when :Termdebug has not defined its debugPC sign.
+  if empty(sign_getdefined('debugPC'))
     if s:termdebug_src != -1
       call vice#debug#clear_pc(s:termdebug_src)
     endif
     return 0
   endif
-  " Zero-cost fast path when :Termdebug has not defined its debugPC sign.
-  if empty(sign_getdefined('debugPC'))
+  " Fast path when no vice mirror or inspect disassembly buffers exist.
+  if !exists('g:vice_loaded_core') || (empty(vice#core#all_sessions()) && !s:has_inspect_asm_buf())
     if s:termdebug_src != -1
       call vice#debug#clear_pc(s:termdebug_src)
     endif

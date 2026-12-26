@@ -219,7 +219,8 @@ class JavaAdapter:
                 severity="note",
                 message=(
                     f"Project classpath not used for untrusted project {cp_root}. "
-                    "Add a .vice.toml at the project root and run :ViceTrust to enable it."
+                    "Add a .vice.toml at the project root and run `vice trust <path>` "
+                    "or your editor's trust command to enable it."
                 ),
             ),
         )

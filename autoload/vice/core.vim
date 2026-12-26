@@ -1,5 +1,6 @@
 " autoload/vice/core.vim — Buffer-scoped multi-pane session manager for vice
 
+let g:vice_loaded_core = 1
 let s:sessions = {}
 let s:dst_to_pane = {}
 let s:pane_seq = 0
@@ -253,12 +254,14 @@ function! vice#core#compile_pane(src_bufnr, pane_id) abort
         \ 'remarks': get(l:pane, 'remarks', 'off'),
         \ }
 
+  let l:req_box = {'id': 0}
   let l:req_id = vice#rpc#request(
         \ 'compile',
         \ l:params,
-        \ {err, res -> vice#view#on_compile_response(a:src_bufnr, a:pane_id, l:tick, err, res)}
+        \ {err, res -> vice#view#on_compile_response(a:src_bufnr, a:pane_id, l:tick, err, res, l:req_box.id)}
         \ )
   if l:req_id > 0
+    let l:req_box.id = l:req_id
     let l:pane.last_request_id = l:req_id
     let l:pane.last_tick = l:tick
     let l:pane.compiling = 1
@@ -621,20 +624,106 @@ function! vice#core#toggle_demangle() abort
   return l:next
 endfunction
 
+let s:trust_rel_candidates = [
+      \ '.vice.toml',
+      \ 'compile_commands.json',
+      \ 'build/compile_commands.json',
+      \ 'build-debug/compile_commands.json',
+      \ 'build-release/compile_commands.json',
+      \ 'cmake-build-debug/compile_commands.json',
+      \ 'cmake-build-release/compile_commands.json',
+      \ ]
+
+function! s:norm_dir(path) abort
+  let l:dir = fnamemodify(a:path, ':p')
+  if !isdirectory(l:dir)
+    let l:dir = fnamemodify(l:dir, ':h')
+  endif
+  if len(l:dir) > 1 && l:dir !~# '^[A-Za-z]:[/\\]$'
+    let l:dir = substitute(l:dir, '[/\\]\+$', '', '')
+  endif
+  return l:dir
+endfunction
+
+function! s:join_path(dir, rel) abort
+  let l:base = substitute(a:dir, '[/\\]\+$', '', '')
+  return l:base . '/' . a:rel
+endfunction
+
 function! s:find_trust_candidate(start_dir) abort
-  let l:dir = fnamemodify(a:start_dir, ':p:h')
+  let l:dir = s:norm_dir(a:start_dir)
   let l:prev = ''
   while !empty(l:dir) && l:dir !=# l:prev
-    for l:rel in ['.vice.toml', 'compile_commands.json', 'build/compile_commands.json']
-      let l:cand = l:dir . '/' . l:rel
-      if filereadable(l:cand)
+    for l:rel in s:trust_rel_candidates
+      let l:cand = s:join_path(l:dir, l:rel)
+      let l:parts = split(l:rel, '/')
+      let l:has_link = 0
+      let l:acc = l:dir
+      for l:part in l:parts
+        let l:acc = s:join_path(l:acc, l:part)
+        if getftype(l:acc) ==# 'link'
+          let l:has_link = 1
+          break
+        endif
+      endfor
+      if !l:has_link && filereadable(l:cand)
         return fnamemodify(l:cand, ':p')
       endif
     endfor
+    let l:out_dir = s:join_path(l:dir, 'out')
+    let l:out_build = s:join_path(l:out_dir, 'build')
+    if getftype(l:out_dir) !=# 'link' && getftype(l:out_build) !=# 'link' && isdirectory(l:out_build)
+      try
+        let l:children = sort(readdir(l:out_build))
+      catch
+        let l:children = []
+      endtry
+      for l:child in l:children
+        let l:child_dir = s:join_path(l:out_build, l:child)
+        if getftype(l:child_dir) ==# 'link' || !isdirectory(l:child_dir)
+          continue
+        endif
+        let l:cand = s:join_path(l:child_dir, 'compile_commands.json')
+        if getftype(l:cand) !=# 'link' && filereadable(l:cand)
+          return fnamemodify(l:cand, ':p')
+        endif
+      endfor
+    endif
     let l:prev = l:dir
     let l:dir = fnamemodify(l:dir, ':h')
   endwhile
   return ''
+endfunction
+
+function! s:on_discover_untrusted(src_bufnr, start_dir, err, res) abort
+  let l:target = ''
+  let l:remaining = []
+  if type(a:err) == v:t_dict
+    if get(a:err, 'code', 0) == -32601
+      let l:target = s:find_trust_candidate(a:start_dir)
+    else
+      call vice#compat#notify('Trust discovery failed: ' . get(a:err, 'message', ''), 'error')
+      return
+    endif
+  elseif type(a:res) != v:t_dict
+    call vice#compat#notify('Trust discovery failed: invalid response', 'error')
+    return
+  else
+    let l:untrusted = get(a:res, 'untrusted', [])
+    let l:candidates = get(a:res, 'candidates', [])
+    if type(l:untrusted) == v:t_list && !empty(l:untrusted)
+      let l:target = l:untrusted[0]
+      let l:remaining = l:untrusted[1:]
+    elseif type(l:candidates) == v:t_list && !empty(l:candidates)
+      call vice#compat#notify('All discovered project configs are already trusted.', 'info')
+      return
+    endif
+  endif
+  if empty(l:target)
+    call vice#compat#notify('No .vice.toml or compile_commands.json found in parent directories.', 'error')
+    return
+  endif
+  call vice#rpc#request('trust', {'path': l:target}, {err, res -> s:on_trust_done(a:src_bufnr, l:target, l:remaining, err, res)})
 endfunction
 
 function! vice#core#trust_file(path) abort
@@ -642,31 +731,36 @@ function! vice#core#trust_file(path) abort
   let l:sess = vice#core#get_session(l:cur_buf)
   let l:src_buf = empty(l:sess) ? l:cur_buf : l:sess.src_bufnr
   let l:src_name = bufname(l:src_buf)
-  let l:start_dir = empty(l:src_name) ? getcwd() : fnamemodify(l:src_name, ':p')
+  let l:start_dir = empty(l:src_name) ? getcwd() : s:norm_dir(l:src_name)
 
   if empty(a:path)
-    let l:target = s:find_trust_candidate(l:start_dir)
-    if empty(l:target)
-      call vice#compat#notify('No .vice.toml or compile_commands.json found in parent directories.', 'error')
-      return
-    endif
-  else
-    let l:target = fnamemodify(a:path, ':p')
-    if !filereadable(l:target)
-      call vice#compat#notify('File not found to trust: ' . l:target, 'error')
-      return
-    endif
+    call vice#rpc#request(
+          \ 'discover_untrusted',
+          \ {'path': l:start_dir},
+          \ {err, res -> s:on_discover_untrusted(l:src_buf, l:start_dir, err, res)}
+          \ )
+    return
   endif
 
-  call vice#rpc#request('trust', {'path': l:target}, {err, res -> s:on_trust_done(l:src_buf, l:target, err, res)})
+  let l:target = fnamemodify(a:path, ':p')
+  if !filereadable(l:target)
+    call vice#compat#notify('File not found to trust: ' . l:target, 'error')
+    return
+  endif
+
+  call vice#rpc#request('trust', {'path': l:target}, {err, res -> s:on_trust_done(l:src_buf, l:target, [], err, res)})
 endfunction
 
-function! s:on_trust_done(src_bufnr, target, err, res) abort
+function! s:on_trust_done(src_bufnr, target, remaining, err, res) abort
   if type(a:err) == v:t_dict
     call vice#compat#notify('Trust failed: ' . get(a:err, 'message', ''), 'error')
     return
   endif
-  call vice#compat#notify('Trusted ' . a:target, 'info')
+  let l:msg = 'Trusted ' . a:target
+  if type(a:remaining) == v:t_list && !empty(a:remaining)
+    let l:msg .= ' (1 of ' . (len(a:remaining) + 1) . '; run :ViceTrust again for ' . a:remaining[0] . ')'
+  endif
+  call vice#compat#notify(l:msg, 'info')
   call vice#core#compile_all_mirrors(a:src_bufnr)
 endfunction
 

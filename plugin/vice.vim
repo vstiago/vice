@@ -194,7 +194,7 @@ if !has('nvim')
   augroup ViceTermdebugPC
     autocmd!
     autocmd User TermdebugStopPost call vice#debug#sync_termdebug_pc()
-    autocmd CursorMoved * call vice#debug#sync_termdebug_pc()
+    autocmd CursorMoved * if exists('g:vice_loaded_core') && (exists('*TermDebugSendCommand') || exists(':Termdebug') == 2) | call vice#debug#sync_termdebug_pc() | endif
   augroup END
 endif
 

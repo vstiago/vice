@@ -1135,6 +1135,9 @@ local vice = require("vice")
 vice.setup({
   debounce_ms = 250,
   diagnostics_loclist = false,
+  show_jumps = true,
+  show_heatmap = true,
+  show_inlined = true,
   bogus_option = true,
   keymaps = {
     trust = "<leader>vt",
@@ -1147,6 +1150,9 @@ vim.notify = orig_notify
 local res = {
   debounce_ms = vim.g.vice_debounce_ms,
   diagnostics_loclist = vim.g.vice_diagnostics_loclist,
+  show_jumps = vim.g.vice_show_jumps,
+  show_heatmap = vim.g.vice_show_heatmap,
+  show_inlined = vim.g.vice_show_inlined,
   has_check_health = type(vice.check_health) == "function",
   warn_count = #warns,
   warns = warns,
@@ -1162,6 +1168,9 @@ qa!
     res = _run_editor_script("nvim", script_path, out_json)
     assert res["debounce_ms"] == 250, res
     assert res["diagnostics_loclist"] == 0, res
+    assert res["show_jumps"] == 1, res
+    assert res["show_heatmap"] == 1, res
+    assert res["show_inlined"] == 1, res
     assert res["has_check_health"] is True, res
     assert res["warn_count"] == 2, res
     assert "<Plug>(ViceTrust)" in str(res["trust_map"]), res
@@ -2128,3 +2137,268 @@ qa!
     assert res["sign_count_disabled"] == 0, res
     assert res["sign_count_after"] == 0 and res["state_after_empty"] == 1, res
     assert res["has_dst_before_wipe"] == 1 and res["has_dst_after_wipe"] == 0, res
+
+
+@pytest.mark.parametrize("editor", ["nvim", "vim"])
+def test_headless_editor_trust_discovery_and_rpc_error_status(editor: str, tmp_path: Path) -> None:
+    """Verify :ViceTrust discovery (fallback + RPC), notifications, and RPC error status."""
+    proj_preset = tmp_path / "proj_preset"
+    (proj_preset / "src").mkdir(parents=True)
+    src_preset = proj_preset / "src" / "app.cpp"
+    src_preset.write_text("int f() { return 1; }\n", encoding="utf-8")
+    db_preset = proj_preset / "out" / "build" / "x64-debug" / "compile_commands.json"
+    db_preset.parent.mkdir(parents=True)
+    db_preset.write_text("[]", encoding="utf-8")
+
+    proj_cmake = tmp_path / "proj_cmake"
+    proj_cmake.mkdir(parents=True)
+    src_cmake = proj_cmake / "main.cpp"
+    src_cmake.write_text("int g() { return 2; }\n", encoding="utf-8")
+    db_cmake = proj_cmake / "cmake-build-debug" / "compile_commands.json"
+    db_cmake.parent.mkdir(parents=True)
+    db_cmake.write_text("[]", encoding="utf-8")
+
+    out_json = tmp_path / f"{editor}_trust_and_rpc_err.json"
+    script_path = tmp_path / f"run_{editor}_trust_and_rpc_err.vim"
+    script_path.write_text(
+        _FAKE_WORKER_PRELUDE
+        + r"""
+let s:res = {}
+
+let s:poll_got = {'done': 0, 'path': '', 'count': 0}
+function! s:get_trust_state() abort
+  let s:poll_got = {'done': 0, 'path': '', 'count': 0}
+  call vice#rpc#request('last_trust', {}, {err, res -> extend(s:poll_got, {'done': 1, 'path': type(res) == v:t_dict ? get(res, 'path', '') : '', 'count': type(res) == v:t_dict ? get(res, 'count', 0) : 0})})
+  call s:wait('s:poll_got.done == 1', 2000)
+  return deepcopy(s:poll_got)
+endfunction
+
+function! s:poll_trust_count(min_count) abort
+  let l:waited = 0
+  while l:waited < 3000
+    let l:st = s:get_trust_state()
+    if l:st.count >= a:min_count
+      return l:st
+    endif
+    sleep 20m
+    let l:waited += 20
+  endwhile
+  return s:get_trust_state()
+endfunction
+
+function! s:set_discover(payload) abort
+  let s:poll_got = {'done': 0}
+  call vice#rpc#request('set_discover_untrusted', a:payload, {err, res -> extend(s:poll_got, {'done': 1})})
+  call s:wait('s:poll_got.done == 1', 2000)
+endfunction
+
+" 1a. :ViceTrust fallback (-32601) finds out/build/<preset>/compile_commands.json.
+execute 'edit ' . fnameescape($VICE_TEST_SRC)
+ViceTrust
+let s:st1 = s:poll_trust_count(1)
+let s:res.trusted_preset = substitute(s:st1.path, '\\', '/', 'g')
+
+" 1b. :ViceTrust fallback (-32601) finds cmake-build-debug/compile_commands.json.
+execute 'edit ' . fnameescape($VICE_TEST_CMAKE_SRC)
+ViceTrust
+let s:st2 = s:poll_trust_count(2)
+let s:res.trusted_cmake = substitute(s:st2.path, '\\', '/', 'g')
+
+" 1c. RPC discover_untrusted with multiple untrusted entries picks untrusted[0] and notes next.
+let s:first_u = $VICE_TEST_FIRST_UNTRUSTED
+let s:second_u = $VICE_TEST_SECOND_UNTRUSTED
+call s:set_discover({'result': {'untrusted': [s:first_u, s:second_u], 'candidates': [s:first_u, s:second_u]}})
+execute 'edit ' . fnameescape($VICE_TEST_SRC)
+ViceTrust
+let s:st3 = s:poll_trust_count(3)
+let s:res.trusted_multi = substitute(s:st3.path, '\\', '/', 'g')
+sleep 50m
+let s:res.messages_multi = execute('messages')
+
+" 1d. RPC discover_untrusted returning all-trusted sends NO trust request.
+call s:set_discover({'result': {'untrusted': [], 'candidates': [s:first_u]}})
+ViceTrust
+sleep 150m
+let s:res.count_after_all_trusted = s:get_trust_state().count
+let s:res.messages_all_trusted = execute('messages')
+
+" 1e. Non--32601 RPC error does NOT fall back to s:find_trust_candidate or send trust.
+call s:set_discover({'error': {'code': -32603, 'message': 'discover boom'}})
+ViceTrust
+sleep 150m
+let s:res.count_after_discover_err = s:get_trust_state().count
+let s:res.messages_discover_err = execute('messages')
+
+" 2. on_compile_response stale filtering, RPC errors, and cancelled latest request.
+execute 'edit ' . fnameescape($VICE_TEST_SRC)
+let s:src_buf = bufnr('%')
+ViceOpen
+call s:wait('!empty(vice#core#get_session(s:src_buf)) && type(values(vice#core#get_session(s:src_buf).mirrors)[0].last_result) == v:t_dict', 5000)
+let s:pane = values(vice#core#get_session(s:src_buf).mirrors)[0]
+let s:dst_buf = s:pane.dst_bufnr
+let s:tick = s:pane.last_tick
+let s:req_id = s:pane.last_request_id
+
+" 2a. Stale RPC error (older tick) must NOT clobber newer in-flight compiling=1.
+let s:pane.compiling = 1
+let s:pane.stale = 0
+let s:res.status_before = vice#view#update_pane_status(s:pane)
+call vice#view#on_compile_response(s:src_buf, s:pane.pane_id, s:tick - 1, {'code': -32603, 'message': 'old boom'}, v:null, s:req_id)
+let s:res.compiling_after_stale_tick_err = s:pane.compiling
+let s:res.stale_after_stale_tick_err = s:pane.stale
+let s:res.status_after_stale_tick_err = getbufvar(s:dst_buf, 'vice_status', '')
+
+" 2b. Stale same-tick RPC error (older request_id) must NOT clobber newer in-flight compiling=1.
+call vice#view#on_compile_response(s:src_buf, s:pane.pane_id, s:tick, {'code': -32603, 'message': 'old req'}, v:null, s:req_id - 1)
+let s:res.compiling_after_stale_req_err = s:pane.compiling
+let s:res.stale_after_stale_req_err = s:pane.stale
+
+" 2c. Latest cancelled RPC error (-32800) resets compiling=0 and clears […].
+call vice#view#on_compile_response(s:src_buf, s:pane.pane_id, s:tick, {'code': -32800, 'message': 'cancelled'}, v:null, s:req_id)
+let s:res.compiling_after_latest_cancel = s:pane.compiling
+let s:res.status_after_latest_cancel = getbufvar(s:dst_buf, 'vice_status', '')
+
+" 2d. Latest Schema v1.x error_kind='cancelled' resets compiling=0 and clears […].
+let s:pane.compiling = 1
+call vice#view#update_pane_status(s:pane)
+call vice#view#on_compile_response(s:src_buf, s:pane.pane_id, s:tick, v:null, {'ok': 0, 'error_kind': 'cancelled', 'buffer_tick': s:tick, 'request_id': s:req_id}, s:req_id)
+let s:res.compiling_after_kind_cancel = s:pane.compiling
+let s:res.status_after_kind_cancel = getbufvar(s:dst_buf, 'vice_status', '')
+
+" 2e. Latest real RPC error clears compiling, marks stale, and sets STALE: rpc_error.
+let s:pane.compiling = 1
+let s:pane.stale = 0
+call vice#view#update_pane_status(s:pane)
+call vice#view#on_compile_response(s:src_buf, s:pane.pane_id, s:tick, {'code': -32603, 'message': 'boom'}, v:null, s:req_id)
+let s:res.compiling_after_err = s:pane.compiling
+let s:res.stale_after_err = s:pane.stale
+let s:res.status_after_err = getbufvar(s:dst_buf, 'vice_status', '')
+
+" 2f. Latest non-dict response clears compiling, marks stale, and sets STALE: rpc_error.
+let s:pane.compiling = 1
+let s:pane.stale = 0
+call vice#view#update_pane_status(s:pane)
+call vice#view#on_compile_response(s:src_buf, s:pane.pane_id, s:tick, v:null, v:null, s:req_id)
+let s:res.compiling_after_nondict = s:pane.compiling
+let s:res.stale_after_nondict = s:pane.stale
+let s:res.status_after_nondict = getbufvar(s:dst_buf, 'vice_status', '')
+
+call writefile([json_encode(s:res)], $VICE_TEST_OUT)
+qa!
+""",
+        encoding="utf-8",
+    )
+    res = _run_editor_script(
+        editor,
+        script_path,
+        out_json,
+        source_file=src_preset,
+        extra_env={
+            "VICE_FAKE_COMPILE_FIXTURE": str(REMARKS_COMPILE_FIXTURE),
+            "VICE_TEST_CMAKE_SRC": str(src_cmake),
+            "VICE_TEST_FIRST_UNTRUSTED": str(db_preset),
+            "VICE_TEST_SECOND_UNTRUSTED": str(db_cmake),
+        },
+    )
+    assert Path(str(res["trusted_preset"])).resolve() == db_preset.resolve(), res
+    assert Path(str(res["trusted_cmake"])).resolve() == db_cmake.resolve(), res
+    assert Path(str(res["trusted_multi"])).resolve() == db_preset.resolve(), res
+    assert "1 of 2" in str(res["messages_multi"]), res
+    assert db_cmake.name in str(res["messages_multi"]), res
+    assert res["count_after_all_trusted"] == 3, res
+    assert "already trusted" in str(res["messages_all_trusted"]), res
+    assert res["count_after_discover_err"] == 3, res
+    assert "discover boom" in str(res["messages_discover_err"]), res
+
+    assert "…" in str(res["status_before"]), res
+    assert res["compiling_after_stale_tick_err"] == 1, res
+    assert res["stale_after_stale_tick_err"] == 0, res
+    assert "…" in str(res["status_after_stale_tick_err"]), res
+    assert res["compiling_after_stale_req_err"] == 1, res
+    assert res["stale_after_stale_req_err"] == 0, res
+    assert res["compiling_after_latest_cancel"] == 0, res
+    assert "…" not in str(res["status_after_latest_cancel"]), res
+    assert res["compiling_after_kind_cancel"] == 0, res
+    assert "…" not in str(res["status_after_kind_cancel"]), res
+    assert res["compiling_after_err"] == 0, res
+    assert res["stale_after_err"] == 1, res
+    assert "…" not in str(res["status_after_err"]), res
+    assert "STALE: rpc_error" in str(res["status_after_err"]), res
+    assert res["compiling_after_nondict"] == 0, res
+    assert res["stale_after_nondict"] == 1, res
+    assert "…" not in str(res["status_after_nondict"]), res
+    assert "STALE: rpc_error" in str(res["status_after_nondict"]), res
+
+
+def test_headless_vim_cursor_moved_does_not_eagerly_autoload_core(tmp_path: Path) -> None:
+    """Classic Vim CursorMoved stays lazy when inactive and engages when core + Termdebug exist."""
+    src = tmp_path / "plain.c"
+    src.write_text("int a = 1;\nint b = 2;\n", encoding="utf-8")
+
+    # Instance 1: inactive Vim (no vice session, no :Termdebug).
+    out_inactive = tmp_path / "vim_lazy_inactive.json"
+    script_inactive = tmp_path / "run_vim_lazy_inactive.vim"
+    script_inactive.write_text(
+        r"""
+set nocompatible
+execute 'set rtp+=' . fnameescape($VICE_TEST_REPO)
+runtime plugin/vice.vim
+
+execute 'edit ' . fnameescape($VICE_TEST_SRC)
+normal! j
+normal! k
+doautocmd CursorMoved
+
+let s:scripts = execute('scriptnames')
+let s:res = {
+      \ 'has_loaded_core': exists('g:vice_loaded_core'),
+      \ 'core_in_scripts': s:scripts =~# 'autoload[/\\]vice[/\\]core\.vim' ? 1 : 0,
+      \ 'debug_in_scripts': s:scripts =~# 'autoload[/\\]vice[/\\]debug\.vim' ? 1 : 0,
+      \ }
+
+" Even after TermdebugStopPost fires without any vice session, core.vim stays unloaded.
+doautocmd User TermdebugStopPost
+let s:scripts2 = execute('scriptnames')
+let s:res.core_after_stoppost = s:scripts2 =~# 'autoload[/\\]vice[/\\]core\.vim' ? 1 : 0
+
+call writefile([json_encode(s:res)], $VICE_TEST_OUT)
+qa!
+""",
+        encoding="utf-8",
+    )
+    res_inactive = _run_editor_script("vim", script_inactive, out_inactive, source_file=src)
+    assert res_inactive["has_loaded_core"] == 0, res_inactive
+    assert res_inactive["core_in_scripts"] == 0, res_inactive
+    assert res_inactive["debug_in_scripts"] == 0, res_inactive
+    assert res_inactive["core_after_stoppost"] == 0, res_inactive
+
+    # Instance 2: fresh Vim where TermdebugStopPost has NEVER fired; CursorMoved itself
+    # autoloads debug.vim once g:vice_loaded_core and :Termdebug are active.
+    out_active = tmp_path / "vim_lazy_active.json"
+    script_active = tmp_path / "run_vim_lazy_active.vim"
+    script_active.write_text(
+        r"""
+set nocompatible
+execute 'set rtp+=' . fnameescape($VICE_TEST_REPO)
+runtime plugin/vice.vim
+
+execute 'edit ' . fnameescape($VICE_TEST_SRC)
+let s:before = execute('scriptnames')
+command! Termdebug echo 1
+let g:vice_loaded_core = 1
+call sign_define('debugPC', {'text': '>>', 'linehl': 'Search'})
+doautocmd CursorMoved
+let s:after = execute('scriptnames')
+let s:res = {
+      \ 'debug_before': s:before =~# 'autoload[/\\]vice[/\\]debug\.vim' ? 1 : 0,
+      \ 'debug_after': s:after =~# 'autoload[/\\]vice[/\\]debug\.vim' ? 1 : 0,
+      \ }
+
+call writefile([json_encode(s:res)], $VICE_TEST_OUT)
+qa!
+""",
+        encoding="utf-8",
+    )
+    res_active = _run_editor_script("vim", script_active, out_active, source_file=src)
+    assert res_active["debug_before"] == 0, res_active
+    assert res_active["debug_after"] == 1, res_active
