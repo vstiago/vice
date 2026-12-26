@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import re
 import subprocess
@@ -9,18 +10,22 @@ import threading
 import tomllib
 from collections.abc import Callable, Sequence
 from dataclasses import replace
+from functools import lru_cache
 from pathlib import Path
-from typing import Any, Protocol, runtime_checkable
+from typing import Any, cast
 
 from vice_core.adapters.amdgpu import AmdgpuAdapter
 from vice_core.adapters.base import (
     CompilerAdapter,
     CompilerDescriptor,
+    DemanglerAware,
     ExecutableAdapter,
+    ProjectArgsExecutableAdapter,
     ProjectNoticesAdapter,
     RemarksAdapter,
     RemarksUnsupportedInfo,
     SupportsRemarksFlag,
+    TrustedRootBuildCommand,
 )
 from vice_core.adapters.c_cpp import ClangAdapter, GccAdapter, infer_c_cpp_language
 from vice_core.adapters.cuda import CudaPtxAdapter, CudaSassAdapter
@@ -497,9 +502,24 @@ def _demangle_remarks(
     )
 
 
-@runtime_checkable
-class _DemanglerAware(Protocol):
-    _demangler: Demangler | None
+@lru_cache(maxsize=256)
+def _accepts_kwarg(cls: type, method_name: str, kwarg: str) -> bool:
+    """Return True if ``cls.<method_name>`` accepts ``kwarg`` explicitly or via ``**kwargs``."""
+    method = getattr(cls, method_name, None)
+    if not callable(method):
+        return False
+    try:
+        params = inspect.signature(method).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    return any(
+        (
+            p.name == kwarg
+            and p.kind in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
+        )
+        or p.kind is inspect.Parameter.VAR_KEYWORD
+        for p in params
+    )
 
 
 def _collect_remarks(
@@ -538,7 +558,7 @@ def _collect_remarks(
     remarks, files = resolve_remarks(raw, files, source_path=req.source_path, limit=MAX_REMARKS)
     cap_hit = len(raw) > MAX_REMARKS and len(remarks) >= MAX_REMARKS
     if req.demangle and remarks:
-        demangler = adapter._demangler if isinstance(adapter, _DemanglerAware) else None
+        demangler = adapter.demangler if isinstance(adapter, DemanglerAware) else None
         remarks = _demangle_remarks(remarks, demangler)
     note_list: list[Diagnostic] = []
     if getattr(run_res, "remarks_truncated", False):
@@ -714,8 +734,8 @@ def compile_source(
         validate_extra_args(req.extra_args, adapter_flag_policy(adapter))
 
     try:
-        if isinstance(adapter, JavaAdapter):
-            spec = adapter.build_command(
+        if _accepts_kwarg(type(adapter), "build_command", "trusted_root"):
+            spec = cast(TrustedRootBuildCommand, adapter).build_command(
                 req,
                 project_args=project_args,
                 cwd_override=cwd_override,
@@ -750,21 +770,22 @@ def compile_source(
         untrusted_notices.extend(adapter.project_notices(req, trusted_root=trusted_root))
     comp_info = adapter.compiler_info(spec)
 
-    if isinstance(adapter, LlvmMcaAdapter):
-        run_res = adapter.execute(
-            req,
-            spec,
-            project_args=project_args,
-            cancel_event=cancel_event,
-            on_process_start=on_process_start,
-        )
-    elif isinstance(adapter, ExecutableAdapter):
-        run_res = adapter.execute(
-            req,
-            spec,
-            cancel_event=cancel_event,
-            on_process_start=on_process_start,
-        )
+    if isinstance(adapter, ExecutableAdapter):
+        if _accepts_kwarg(type(adapter), "execute", "project_args"):
+            run_res = cast(ProjectArgsExecutableAdapter, adapter).execute(
+                req,
+                spec,
+                project_args=project_args,
+                cancel_event=cancel_event,
+                on_process_start=on_process_start,
+            )
+        else:
+            run_res = adapter.execute(
+                req,
+                spec,
+                cancel_event=cancel_event,
+                on_process_start=on_process_start,
+            )
     else:
         run_res = run_command_spec(
             spec,
