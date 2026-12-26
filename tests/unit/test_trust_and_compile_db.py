@@ -216,7 +216,8 @@ def test_rsp_trust_enforcement_and_path_traversal_blocked(tmp_path: Path) -> Non
 
 
 def test_registry_trust_notices_are_editor_neutral(tmp_path: Path) -> None:
-    """Untrusted config/db notices must not hardcode Vim's :ViceTrust command."""
+    """Untrusted config/db/java notices must not hardcode Vim's :ViceTrust command."""
+    from vice_core.adapters.java import JavaAdapter
     from vice_core.registry import _load_project_context
     from vice_core.schema import CompileRequest
 
@@ -240,30 +241,52 @@ def test_registry_trust_notices_are_editor_neutral(tmp_path: Path) -> None:
         assert ":ViceTrust" not in notice.message
         assert "vice trust" in notice.message
 
+    # Java untrusted-project classpath notice is also editor-neutral.
+    java_repo = tmp_path / "java_proj"
+    (java_repo / "target" / "classes").mkdir(parents=True)
+    (java_repo / "pom.xml").write_text("<project/>", encoding="utf-8")
+    java_src = java_repo / "Main.java"
+    java_src.write_text("class Main {}\n", encoding="utf-8")
+    java_req = CompileRequest(source_text="class Main {}\n", source_path=str(java_src))
+    java_notices = JavaAdapter().project_notices(java_req, trusted_root=None)
+    assert len(java_notices) == 1
+    assert ":ViceTrust" not in java_notices[0].message
+    assert "vice trust" in java_notices[0].message
 
-def test_rpc_discover_untrusted_finds_all_build_dirs_and_skips_trusted(tmp_path: Path) -> None:
-    """discover_untrusted mirrors compile_db.py build-dir discovery and skips trusted files."""
+
+def test_rpc_discover_untrusted_finds_all_build_dirs_and_skips_trusted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """discover_untrusted runs via _spawn_job, streams hashes, and handles edge cases."""
     import io
 
+    from vice_core.compile_db import find_all_compile_commands
     from vice_core.rpc import ERR_INVALID_PARAMS, RpcServer
 
     store = WorkspaceTrustStore(tmp_path / "state/trust.json")
     server = RpcServer(trust_store=store)
 
-    def _call(method: str, params: dict[str, object]) -> dict[str, object]:
+    def _call_async(method: str, params: dict[str, object]) -> dict[str, object]:
+        payload = json.dumps(
+            {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
+        ).encode("utf-8")
         out = io.BytesIO()
-        raw = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode(
-            "utf-8"
-        )
-        server.handle_line(raw, out)
-        return dict(json.loads(out.getvalue().decode("utf-8")))
+        server.serve(io.BytesIO(payload + b"\n"), out)
+        lines = [ln for ln in out.getvalue().decode("utf-8").splitlines() if ln.strip()]
+        assert len(lines) == 1, lines
+        return dict(json.loads(lines[0]))
 
-    # Reject missing/invalid path param.
-    err_resp = _call("discover_untrusted", {})
-    assert err_resp["error"]["code"] == ERR_INVALID_PARAMS  # type: ignore[index]
+    # Reject missing/invalid path param and embedded NUL bytes.
+    err_resp = _call_async("discover_untrusted", {})
+    assert isinstance(err_resp["error"], dict)
+    assert err_resp["error"]["code"] == ERR_INVALID_PARAMS
 
-    # Nonexistent path returns empty lists cleanly.
-    empty_resp = _call("discover_untrusted", {"path": str(tmp_path / "does_not_exist")})
+    nul_resp = _call_async("discover_untrusted", {"path": str(tmp_path / "bad\x00path")})
+    assert isinstance(nul_resp["error"], dict)
+    assert nul_resp["error"]["code"] == ERR_INVALID_PARAMS
+
+    # Completely unrelated nonexistent path returns empty lists cleanly.
+    empty_resp = _call_async("discover_untrusted", {"path": str(tmp_path / "does_not_exist")})
     assert empty_resp["result"] == {"untrusted": [], "candidates": []}
 
     repo = tmp_path / "repo"
@@ -280,29 +303,59 @@ def test_rpc_discover_untrusted_finds_all_build_dirs_and_skips_trusted(tmp_path:
     db_preset.parent.mkdir(parents=True)
     db_preset.write_text("[]", encoding="utf-8")
 
-    resp = _call("discover_untrusted", {"path": str(src)})
+    expected = [str(cfg.resolve()), str(db_dbg.resolve()), str(db_preset.resolve())]
+    resp = _call_async("discover_untrusted", {"path": str(src)})
     result = resp["result"]
     assert isinstance(result, dict)
-    expected = [str(cfg.resolve()), str(db_dbg.resolve()), str(db_preset.resolve())]
     assert result["candidates"] == expected
     assert result["untrusted"] == expected
+
+    # Unsaved buffer under a nonexistent subdir walks up to nearest existing ancestor.
+    unsaved_resp = _call_async(
+        "discover_untrusted", {"path": str(repo / "newdir" / "nested" / "unsaved.cpp")}
+    )
+    unsaved_result = unsaved_resp["result"]
+    assert isinstance(unsaved_result, dict)
+    assert unsaved_result["candidates"] == expected
+    assert unsaved_result["untrusted"] == expected
 
     # Trust .vice.toml and cmake-build-debug; only out/build/x64-debug remains untrusted.
     store.trust(cfg)
     store.trust(db_dbg)
-    resp2 = _call("discover_untrusted", {"path": str(repo / "src")})
+    resp2 = _call_async("discover_untrusted", {"path": str(repo / "src")})
     result2 = resp2["result"]
     assert isinstance(result2, dict)
     assert result2["candidates"] == expected
     assert result2["untrusted"] == [str(db_preset.resolve())]
 
-    # Trust remaining DB; untrusted becomes empty while candidates stay intact.
+    # Modifying a trusted file makes it show up as untrusted again via streaming SHA-256.
+    db_dbg.write_text('[{"changed": true}]', encoding="utf-8")
+    resp_mod = _call_async("discover_untrusted", {"path": str(repo)})
+    result_mod = resp_mod["result"]
+    assert isinstance(result_mod, dict)
+    assert result_mod["untrusted"] == [str(db_dbg.resolve()), str(db_preset.resolve())]
+
+    # Trust remaining DBs; untrusted becomes empty while candidates stay intact.
+    store.trust(db_dbg)
     store.trust(db_preset)
-    resp3 = _call("discover_untrusted", {"path": str(repo)})
+    resp3 = _call_async("discover_untrusted", {"path": str(repo)})
     result3 = resp3["result"]
     assert isinstance(result3, dict)
     assert result3["candidates"] == expected
     assert result3["untrusted"] == []
+
+    # Unreadable out/build directory is skipped cleanly rather than crashing discovery.
+    orig_iterdir = Path.iterdir
+
+    def _raising_iterdir(self: Path):
+        if self == repo / "out" / "build":
+            raise PermissionError("denied")
+        return orig_iterdir(self)
+
+    monkeypatch.setattr(Path, "iterdir", _raising_iterdir)
+    found = find_all_compile_commands(repo / "src")
+    assert db_dbg.resolve() in {p.resolve() for p in found}
+    assert db_preset.resolve() not in {p.resolve() for p in found}
 
 
 def test_lua_init_exposes_visual_toggle_options() -> None:

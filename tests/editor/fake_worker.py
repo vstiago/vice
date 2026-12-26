@@ -84,6 +84,8 @@ def main() -> int:
     held: list[object] = []
     last_compile: dict[str, object] = {}
     last_trust: dict[str, object] = {}
+    trust_count = 0
+    discover_cfg: dict[str, object] | None = None
     while True:
         raw = sys.stdin.buffer.readline()
         if not raw:
@@ -129,9 +131,19 @@ def main() -> int:
         elif method == "trust":
             params = msg.get("params")
             last_trust = dict(params) if isinstance(params, dict) else {}
+            trust_count += 1
             _write(_result(req_id, {"trusted": True, "path": last_trust.get("path", "")}))
         elif method == "last_trust":
-            _write(_result(req_id, last_trust))
+            _write(_result(req_id, {"path": last_trust.get("path", ""), "count": trust_count}))
+        elif method == "set_discover_untrusted":
+            params = msg.get("params")
+            discover_cfg = dict(params) if isinstance(params, dict) else None
+            _write(_result(req_id, {"ok": True}))
+        elif method == "discover_untrusted" and discover_cfg is not None:
+            if "error" in discover_cfg:
+                _write(_encode({"jsonrpc": "2.0", "id": req_id, "error": discover_cfg["error"]}))
+            else:
+                _write(_result(req_id, discover_cfg.get("result", {})))
         elif method == "source_cost":
             _write(
                 _result(
