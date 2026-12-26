@@ -228,7 +228,7 @@ class CommandSpec:
             raise ValueError(f"Invalid output_mode: {self.output_mode!r}")
         if self.template_indices is not None:
             for idx in self.template_indices:
-                if idx < 0 or idx >= len(self.argv):
+                if isinstance(idx, bool) or idx < 0 or idx >= len(self.argv):
                     raise ValueError(f"template_indices entry out of range: {idx}")
         if not isinstance(self.env, MappingProxyType):
             object.__setattr__(self, "env", MappingProxyType(dict(self.env)))

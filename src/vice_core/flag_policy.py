@@ -357,16 +357,16 @@ _GNU_F_VALUED: dict[str, str] = {
     "inline-limit": r"\d{1,9}",
     "lto": r"thin|full",
     "ms-compatibility-version": r"[0-9.]{1,16}",
-    "no-sanitize": r"[a-z0-9,-]{1,256}",
-    "sanitize": r"[a-z0-9,-]{1,256}",
-    "sanitize-recover": r"[a-z0-9,-]{1,256}",
-    "sanitize-trap": r"[a-z0-9,-]{1,256}",
+    "no-sanitize": r"[a-z0-9][a-z0-9,-]{0,255}",
+    "sanitize": r"[a-z0-9][a-z0-9,-]{0,255}",
+    "sanitize-recover": r"[a-z0-9][a-z0-9,-]{0,255}",
+    "sanitize-trap": r"[a-z0-9][a-z0-9,-]{0,255}",
     "strict-flex-arrays": r"[0-3]",
     "template-depth": r"\d{1,9}",
     "tls-model": r"global-dynamic|local-dynamic|initial-exec|local-exec",
     "trivial-auto-var-init": r"uninitialized|zero|pattern",
     "visibility": r"default|hidden|protected|internal",
-    "zero-call-used-regs": r"[a-z-]{1,32}",
+    "zero-call-used-regs": r"[a-z][a-z-]{0,31}",
 }
 
 _GNU_M_DASHED: tuple[str, ...] = (
@@ -756,7 +756,7 @@ OPT_LEVEL_ONLY_POLICY = FlagPolicy(
 NODE_V8_POLICY = FlagPolicy(
     name="node-v8",
     style="gnu",
-    exact=frozenset({"-no-lazy", "-print-bytecode", "-print-bytecode-filter=*"}),
+    exact=frozenset({"-no-lazy", "-print-bytecode"}),
     value_flags=(
         ValueFlag(
             "-print-bytecode-filter",
