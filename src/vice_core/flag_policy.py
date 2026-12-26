@@ -28,8 +28,8 @@ from typing import Literal
 FlagStyle = Literal["gnu", "msvc", "raw"]
 ValueValidator = Callable[[str], bool]
 
-#: Conservative token for flag values: no path separators, spaces, quotes or ``=``.
-SAFE_VALUE_RE = re.compile(r"[A-Za-z0-9_.,+-]+")
+#: Conservative token for flag values: no path separators, spaces, quotes, ``=`` or leading ``-``.
+SAFE_VALUE_RE = re.compile(r"[A-Za-z0-9_.][A-Za-z0-9_.,+-]*")
 
 
 class FlagPolicyError(ValueError):
@@ -463,7 +463,7 @@ GNU_CC_POLICY = FlagPolicy(
         ValueFlag("-isystem", is_project_relative_path),
         ValueFlag("-iquote", is_project_relative_path),
         ValueFlag("-idirafter", is_project_relative_path),
-        ValueFlag("-target", regex_value(r"[A-Za-z0-9_.-]{1,128}"), joiners=("=",)),
+        ValueFlag("-target", regex_value(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}"), joiners=("=",)),
         ValueFlag("-x", regex_value(_LANG_RE)),
     ),
 )
@@ -581,7 +581,7 @@ JAVAC_POLICY = FlagPolicy(
         ValueFlag("-release", regex_value(r"\d{1,2}"), joiners=("=",)),
         ValueFlag("-source", regex_value(r"\d{1,2}|1\.\d"), joiners=("=",)),
         ValueFlag("-target", regex_value(r"\d{1,2}|1\.\d"), joiners=("=",)),
-        ValueFlag("-encoding", regex_value(r"[A-Za-z0-9_.-]{1,32}"), joiners=("=",)),
+        ValueFlag("-encoding", regex_value(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,31}"), joiners=("=",)),
         ValueFlag("-Xmaxerrs", regex_value(r"\d{1,6}"), joiners=()),
         ValueFlag("-Xmaxwarns", regex_value(r"\d{1,6}"), joiners=()),
     ),
@@ -614,14 +614,14 @@ _RUST_CODEGEN_KEYS: tuple[str, ...] = (
     "target-feature",
 )
 _RUST_CODEGEN_RE = r"(" + _alt(_RUST_CODEGEN_KEYS) + r")(=[A-Za-z0-9_.,+-]{0,256})?"
-_RUST_LINT_RE = r"[a-z0-9_:-]{1,128}"
+_RUST_LINT_RE = r"[a-z0-9_][a-z0-9_:-]{0,127}"
 
 
 def _is_rust_target(value: str) -> bool:
     # Paths/JSON specs would load a target definition file; only plain triples allowed.
-    return re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", value) is not None and not value.lower().endswith(
-        ".json"
-    )
+    return re.fullmatch(
+        r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}", value
+    ) is not None and not value.lower().endswith(".json")
 
 
 RUSTC_POLICY = FlagPolicy(
@@ -667,7 +667,7 @@ ZIG_POLICY = FlagPolicy(
     ),
     value_flags=(
         ValueFlag("-O", regex_value(r"Debug|ReleaseSafe|ReleaseFast|ReleaseSmall")),
-        ValueFlag("-target", regex_value(r"[A-Za-z0-9_.-]{1,128}"), joiners=()),
+        ValueFlag("-target", regex_value(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}"), joiners=()),
         ValueFlag("-mcpu", is_safe_value, joiners=("=",)),
         ValueFlag("-D", is_macro_definition),
     ),
@@ -712,7 +712,7 @@ CUDA_POLICY = FlagPolicy(
 )
 
 #: Safe MLIR pass pipeline expression (dialect/pass names, parens, commas, key=val options).
-_MLIR_PIPELINE_RE = r"[A-Za-z0-9_.,()=:+/-]{1,512}"
+_MLIR_PIPELINE_RE = r"[A-Za-z0-9_.][A-Za-z0-9_.,()=:+/-]{0,511}"
 
 #: ``mlir-opt`` allowlist: read-only canonicalization/lowering/transformation passes only.
 #: Rejects ``-o``/``--output``, ``--load-pass-plugin``, ``--load-dialect-plugin``,
@@ -760,8 +760,9 @@ NODE_V8_POLICY = FlagPolicy(
     value_flags=(
         ValueFlag(
             "-print-bytecode-filter",
-            regex_value(r"^[A-Za-z0-9_.*$<>-]{1,128}$"),
+            regex_value(r"[A-Za-z0-9_.*$<>][A-Za-z0-9_.*$<>-]{0,127}"),
             joiners=("=",),
+            separate=False,
         ),
     ),
 )
@@ -843,7 +844,7 @@ SWIFT_POLICY = FlagPolicy(
     patterns=_re(r"-O(?:none|size|unchecked)?"),
     value_flags=(
         ValueFlag("-swift-version", regex_value(r"[456](?:\.[0-9]+)?"), joiners=()),
-        ValueFlag("-target", regex_value(r"[A-Za-z0-9_.-]{1,128}"), joiners=()),
+        ValueFlag("-target", regex_value(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}"), joiners=()),
         ValueFlag("-D", is_macro_name),
     ),
 )
@@ -963,8 +964,8 @@ ODIN_POLICY = FlagPolicy(
         }
     ),
     patterns=_re(
-        r"-microarch:[A-Za-z0-9_.-]{1,64}",
-        r"-target:[A-Za-z0-9_.-]{1,64}",
+        r"-microarch:[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}",
+        r"-target:[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}",
     ),
 )
 
