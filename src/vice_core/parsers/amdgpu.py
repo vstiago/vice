@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 
-from vice_core.demangle import Demangler, is_mangled
+from vice_core.demangle import Demangler, get_default_demangler, is_mangled
 from vice_core.parsers._common import (
     ParsedAssembly,
     build_file_table,
@@ -152,8 +152,9 @@ def parse_amdgpu_assembly(
     files, raw_to_idx = build_file_table(raw_files, primary_file)
 
     demangled_map: dict[str, str] = {}
-    if demangle and demangler is not None and demangle_candidates:
-        demangled_map = demangler.demangle_many(demangle_candidates)
+    if demangle and demangle_candidates:
+        svc = demangler if demangler is not None else get_default_demangler()
+        demangled_map = svc.demangle_many(demangle_candidates)
 
     lines: list[AsmLine] = []
     for text, kind, r_fid, s_line, s_col in entries:
