@@ -15,11 +15,19 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from vice_core.codegen_diff import CodegenMetrics, extract_codegen_metrics, extract_mca_metrics
+from vice_core.adapters.c_cpp import is_x86_target
+from vice_core.adapters.llvm_mca import split_mca_args
+from vice_core.codegen_diff import (
+    CodegenMetrics,
+    McaMetrics,
+    extract_codegen_metrics,
+    extract_mca_metrics,
+)
 from vice_core.config import WorkspaceTrustStore
-from vice_core.process_utils import creation_flags, probe_compiler_cached
+from vice_core.process_utils import creation_flags, find_llvm_tool, probe_compiler_cached
 from vice_core.proctree import kill_registered_tree
-from vice_core.registry import CompilerRegistry, compile_source
+from vice_core.registry import CompilerRegistry, compile_source, infer_source_language
+from vice_core.runner import run_captured_subprocess
 from vice_core.schema import CompilationResult, CompileRequest, SyntaxFlavor
 
 ToolchainFamily = Literal["gcc", "clang", "msvc"]
@@ -316,6 +324,136 @@ def register_discovered_toolchains(
 # ---------------------------------------------------------------------------
 
 _MAX_MATRIX_WORKERS = 8
+MAX_MATRIX_ENTRIES = 32
+DEFAULT_MATRIX_COMPILER_IDS: tuple[str, ...] = ("gcc", "clang", "msvc", "rustc", "zig", "go")
+
+_MCA_UNSUPPORTED_COMPILERS: frozenset[str] = frozenset(
+    {
+        "msvc",
+        "go",
+        "python-dis",
+        "python-ast",
+        "java",
+        "sqlite",
+        "llvm-ir",
+        "llvm-mca",
+        "wasm",
+        "mlir",
+        "preprocess",
+        "cuda-ptx",
+        "cuda-sass",
+        "spirv",
+        "node-v8",
+        "luajit",
+        "haskell-core",
+    }
+)
+_MCA_UNSUPPORTED_TARGET_MARKERS: tuple[str, ...] = (
+    "wasm",
+    "nvptx",
+    "spirv",
+    "spir64",
+    "spir32",
+)
+_SAFE_TRIPLE_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+_MAX_MCA_STDOUT_BYTES = 4 * 1024 * 1024
+_MAX_MCA_STDERR_BYTES = 1 * 1024 * 1024
+
+
+def select_default_matrix_compilers(
+    registry: CompilerRegistry,
+    *,
+    filetype: str | None = None,
+    source_path: str | None = None,
+) -> list[str]:
+    """Select available default matrix compilers matching the inferred source language.
+
+    Filters by ``adapter.languages`` before calling ``detect()`` so unrelated
+    toolchains are not probed.
+    """
+    target_lang = infer_source_language(filetype=filetype, source_path=source_path)
+    matched: list[str] = []
+    for cid in DEFAULT_MATRIX_COMPILER_IDS:
+        adapter = registry.get(cid)
+        if adapter is None:
+            continue
+        langs = adapter.languages
+        if langs and target_lang not in langs:
+            continue
+        if adapter.detect().available:
+            matched.append(adapter.id)
+    return matched or ["auto"]
+
+
+def _is_mca_compatible_entry(compiler_id: str, target: str) -> bool:
+    cid = compiler_id.strip().lower()
+    if not cid or cid in _MCA_UNSUPPORTED_COMPILERS or cid.startswith("msvc-"):
+        return False
+    lowered_target = target.strip().lower()
+    if lowered_target and any(m in lowered_target for m in _MCA_UNSUPPORTED_TARGET_MARKERS):
+        return False
+    return True
+
+
+def _analyze_entry_mca(
+    res: CompilationResult,
+    *,
+    extra_args: Sequence[str],
+    syntax: SyntaxFlavor,
+    timeout_ms: int,
+    cancel_event: threading.Event | None,
+    on_process_start: Callable[[subprocess.Popen[bytes]], None] | None,
+) -> McaMetrics | None:
+    """Run ``llvm-mca`` against ``res``'s actual compiled instructions, or skip cleanly."""
+    if cancel_event is not None and cancel_event.is_set():
+        return None
+    if not _is_mca_compatible_entry(res.compiler.id, res.compiler.target):
+        return None
+    insn_lines = [ln.text for ln in res.lines if ln.kind == "instruction" and ln.text.strip()]
+    if not insn_lines:
+        return None
+    mca_exe = find_llvm_tool(("llvm-mca",))
+    if mca_exe is None:
+        return None
+
+    target = res.compiler.target.strip()
+    _, mca_extra = split_mca_args(extra_args)
+    mca_argv: list[str] = [mca_exe]
+    if (
+        target
+        and _SAFE_TRIPLE_RE.fullmatch(target)
+        and not any(a.startswith(("-mtriple", "--mtriple")) for a in mca_extra)
+    ):
+        mca_argv.append(f"-mtriple={target}")
+    mca_argv.extend(mca_extra)
+
+    asm_text = "\n".join(insn_lines) + "\n"
+    if (
+        syntax == "intel"
+        and is_x86_target(target)
+        and ".intel_syntax" not in asm_text.lower()
+    ):
+        asm_text = ".intel_syntax noprefix\n" + asm_text
+
+    mca_run = run_captured_subprocess(
+        mca_argv,
+        stdin_bytes=asm_text.encode("utf-8"),
+        timeout_ms=max(1000, timeout_ms),
+        max_output_bytes=_MAX_MCA_STDOUT_BYTES,
+        max_stderr_bytes=_MAX_MCA_STDERR_BYTES,
+        cancel_event=cancel_event,
+        on_process_start=on_process_start,
+    )
+    if (
+        mca_run.cancelled
+        or mca_run.timed_out
+        or mca_run.not_found
+        or mca_run.stdout_truncated
+        or mca_run.error
+        or mca_run.exit_code != 0
+    ):
+        return None
+    return extract_mca_metrics(mca_run.stdout_text.splitlines())
 
 
 @dataclass(frozen=True)
@@ -431,7 +569,8 @@ def _run_one_entry(
         compiler_id=spec.compiler_id,
         extra_args=spec.extra_args,
         syntax=syntax,
-        demangle=demangle,
+        # Keep symbol tokens raw when feeding compiled assembly to llvm-mca.
+        demangle=False if include_mca else demangle,
         timeout_ms=timeout_ms,
     )
     res = compile_fn(
@@ -455,25 +594,14 @@ def _run_one_entry(
 
     mca_metrics = None
     if include_mca and (cancel_event is None or not cancel_event.is_set()):
-        mca_req = CompileRequest(
-            source_text=source_text,
-            source_path=source_path,
-            filetype=filetype,
-            compiler_id="llvm-mca",
+        mca_metrics = _analyze_entry_mca(
+            res,
             extra_args=spec.extra_args,
             syntax=syntax,
-            demangle=demangle,
             timeout_ms=timeout_ms,
-        )
-        mca_res = compile_fn(
-            mca_req,
-            registry=registry,
-            trust_store=trust_store,
             cancel_event=cancel_event,
             on_process_start=on_process_start,
         )
-        if mca_res.ok:
-            mca_metrics = extract_mca_metrics([ln.text for ln in mca_res.lines])
 
     metrics = extract_codegen_metrics(res, mca=mca_metrics)
     return MatrixEntryResult(
@@ -508,6 +636,8 @@ def run_compiler_matrix(
     """Compile ``source_text`` across ``entries`` in parallel with cancellation support."""
     if not entries:
         return MatrixReport(ok=False, entries=())
+    if len(entries) > MAX_MATRIX_ENTRIES:
+        raise ValueError(f"Too many matrix entries ({len(entries)} > {MAX_MATRIX_ENTRIES})")
 
     reg = registry or CompilerRegistry()
     runner = compile_fn or compile_source

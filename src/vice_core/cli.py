@@ -573,12 +573,14 @@ def _cmd_cost(args: argparse.Namespace) -> int:
 def _cmd_matrix(args: argparse.Namespace) -> int:
     from vice_core.config import load_user_matrix_presets
     from vice_core.matrix import (
+        MAX_MATRIX_ENTRIES,
         MatrixEntrySpec,
         discover_versioned_toolchains,
         format_matrix_markdown,
         format_matrix_text,
         register_discovered_toolchains,
         run_compiler_matrix,
+        select_default_matrix_compilers,
     )
 
     source_path: str | None = None
@@ -619,13 +621,18 @@ def _cmd_matrix(args: argparse.Namespace) -> int:
     elif args.compilers:
         compiler_ids = [c.strip() for c in args.compilers.split(",") if c.strip()]
     else:
-        compiler_ids = [
-            c.id
-            for c in reg.list_compilers()
-            if c.available and c.id in ("gcc", "clang", "msvc", "rustc", "zig", "go")
-        ]
-        if not compiler_ids:
-            compiler_ids = ["auto"]
+        compiler_ids = select_default_matrix_compilers(
+            reg,
+            filetype=args.lang,
+            source_path=source_path,
+        )
+
+    if len(compiler_ids) > MAX_MATRIX_ENTRIES:
+        print(
+            f"vice matrix: too many compilers ({len(compiler_ids)} > {MAX_MATRIX_ENTRIES})",
+            file=sys.stderr,
+        )
+        return 2
 
     entries = [
         MatrixEntrySpec(compiler_id=cid, extra_args=tuple(extra_args)) for cid in compiler_ids
