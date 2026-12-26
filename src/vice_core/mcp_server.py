@@ -365,6 +365,22 @@ def _as_str_tuple(raw: Any) -> tuple[str, ...]:
     return tuple(raw)
 
 
+_TRUST_EXEC_ENV_PREFIX = "VICE_"
+_TRUST_EXEC_ENV_SUFFIX = "_TRUST_EXEC"
+
+
+def clear_trust_exec_env() -> tuple[str, ...]:
+    """Remove ``VICE_*_TRUST_EXEC`` opt-in env vars from the current process."""
+    removed = tuple(
+        key
+        for key in list(os.environ)
+        if key.startswith(_TRUST_EXEC_ENV_PREFIX) and key.endswith(_TRUST_EXEC_ENV_SUFFIX)
+    )
+    for key in removed:
+        os.environ.pop(key, None)
+    return removed
+
+
 def _validate_mcp_adapter(adapter: CompilerAdapter) -> None:
     """Reject adapters marked unsafe for untrusted MCP callers."""
     if not is_safe_for_untrusted(adapter):
