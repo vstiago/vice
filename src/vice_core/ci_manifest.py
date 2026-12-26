@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from vice_core.adapters.base import CompilerAdapter, is_safe_for_untrusted
 from vice_core.binary_size import (
     BinarySizeError,
     SizeDiffReport,
@@ -209,6 +210,14 @@ def _builtin_registry() -> CompilerRegistry:
     return CompilerRegistry(user_config_path=Path(os.devnull), load_plugins=False)
 
 
+def _validate_ci_adapter(adapter: CompilerAdapter) -> None:
+    if not is_safe_for_untrusted(adapter):
+        raise SecurityBoundaryError(
+            f"Adapter {adapter.id!r} is disabled in untrusted CI contexts (.vice-ci.toml) "
+            "(run via CLI or editor directly)"
+        )
+
+
 def _validate_target_args(
     compiler_id: str,
     args: tuple[str, ...],
@@ -225,6 +234,7 @@ def _validate_target_args(
             )
     if adapter is None:
         raise CiManifestError(f"No compiler adapter resolved for {compiler_id!r} ({source_path})")
+    _validate_ci_adapter(adapter)
     if args:
         policy = adapter_flag_policy(adapter)
         try:
@@ -412,6 +422,7 @@ def run_ci_manifest(
             registry=reg,
             trust_store=isolated_trust,
             validate_extra_args=_validate_policy,
+            validate_adapter=_validate_ci_adapter,
         )
         diff_results.append((dt, res))
         if not res.ok:

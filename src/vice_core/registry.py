@@ -702,12 +702,14 @@ def compile_source(
     cancel_event: threading.Event | None = None,
     on_process_start: Callable[[subprocess.Popen[bytes]], None] | None = None,
     validate_extra_args: Callable[[tuple[str, ...], FlagPolicy | None], None] | None = None,
+    validate_adapter: Callable[[CompilerAdapter], None] | None = None,
 ) -> CompilationResult:
     """Execute an end-to-end compilation and return a validated Schema v1 result.
 
-    ``validate_extra_args`` lets untrusted front-ends (MCP) check ``req.extra_args``
-    against the flag allowlist of the adapter that will actually run (after
-    ``auto`` / project ``default_compiler`` resolution). It must raise to reject.
+    ``validate_adapter`` and ``validate_extra_args`` let untrusted front-ends (MCP, CI)
+    enforce adapter-safety policy and check ``req.extra_args`` against the flag allowlist
+    of the adapter that will actually run (after ``auto`` / project ``default_compiler``
+    resolution). They must raise to reject.
     """
     reg = registry or CompilerRegistry()
     store = trust_store or WorkspaceTrustStore()
@@ -729,6 +731,9 @@ def compile_source(
             request_id=req.request_id,
             buffer_tick=req.buffer_tick,
         )
+
+    if validate_adapter is not None:
+        validate_adapter(adapter)
 
     if validate_extra_args is not None:
         validate_extra_args(req.extra_args, adapter_flag_policy(adapter))

@@ -6,7 +6,9 @@ Both reuse the pure GAS parser so DWARF/``#line`` debug info maps back to
 
 from __future__ import annotations
 
+import os
 import shutil
+import stat
 import subprocess
 import tempfile
 import threading
@@ -23,8 +25,43 @@ from vice_core.runner import RunResult, run_command_spec
 from vice_core.schema import CommandSpec, CompileRequest, CompilerInfo, Diagnostic
 
 
+def _read_regular_bounded(path: Path, max_bytes: int) -> tuple[bytes, int, bool] | None:
+    """Read at most ``max_bytes`` from a regular non-symlink file via one fd."""
+    cap = max(0, max_bytes)
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            return None
+        total_bytes = st.st_size
+        remaining = cap + 1
+        chunks: list[bytes] = []
+        while remaining > 0:
+            chunk = os.read(fd, min(65536, remaining))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            remaining -= len(chunk)
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+    raw = b"".join(chunks)
+    truncated = len(raw) > cap
+    if truncated:
+        raw = raw[:cap]
+    return raw, total_bytes, truncated
+
+
 class NimAdapter:
     """Compiles Nim sources via ``nim c --noLinking --lineDir:on --passC:-S --passC:-g``."""
+
+    # Supports compile-time execution and inline build configuration.
+    safe_for_untrusted: bool = False
 
     def __init__(
         self,
@@ -78,6 +115,9 @@ class NimAdapter:
         argv = (
             exe,
             "c",
+            "--skipParentCfg",
+            "--skipProjCfg",
+            "--skipUserCfg",
             "--noLinking",
             "--lineDir:on",
             "--passC:-S",
@@ -114,7 +154,7 @@ class NimAdapter:
         stem = Path(raw_name).stem or "main"
         if not stem.replace("_", "").isalnum():
             stem = "main"
-        with tempfile.TemporaryDirectory(prefix="vice-nim-") as tmpdir:
+        with tempfile.TemporaryDirectory(prefix="vice-nim-", ignore_cleanup_errors=True) as tmpdir:
             root = Path(tmpdir)
             cache_dir = root / "nimcache"
             cache_dir.mkdir()
@@ -124,6 +164,9 @@ class NimAdapter:
                 argv=(
                     exe,
                     "c",
+                    "--skipParentCfg",
+                    "--skipProjCfg",
+                    "--skipUserCfg",
                     "--noLinking",
                     "--lineDir:on",
                     f"--nimcache:{cache_dir}",
@@ -145,15 +188,28 @@ class NimAdapter:
                 cancel_event=cancel_event,
                 on_process_start=on_process_start,
             )
-            if res.exit_code == 0:
-                asm_files = sorted(p for p in cache_dir.iterdir() if p.suffix in (".o", ".s"))
+            if res.exit_code == 0 and not res.cancelled and not res.timed_out:
+                asm_files = sorted(
+                    p
+                    for p in cache_dir.iterdir()
+                    if p.suffix in (".o", ".s") and not p.is_symlink() and p.is_file()
+                )
                 anchored = [
                     p for p in asm_files if p.name.startswith((f"@m{stem}.nim.", f"{stem}.nim."))
                 ]
                 chosen = anchored or [p for p in asm_files if stem in p.name]
                 if chosen:
-                    asm_text = chosen[0].read_text(encoding="utf-8", errors="replace")
-                    return replace(res, stdout=asm_text, raw_bytes=len(asm_text.encode("utf-8")))
+                    raw_res = _read_regular_bounded(chosen[0], req.max_output_bytes)
+                    if raw_res is not None:
+                        raw, total_bytes, file_truncated = raw_res
+                        asm_text = raw.decode("utf-8", errors="replace").replace("\r\n", "\n")
+                        return replace(
+                            res,
+                            stdout=asm_text,
+                            raw_bytes=len(raw),
+                            total_bytes=total_bytes,
+                            truncated=res.truncated or file_truncated,
+                        )
             return res
 
     def parse_assembly(self, raw_text: str, req: CompileRequest) -> ParsedAssembly:

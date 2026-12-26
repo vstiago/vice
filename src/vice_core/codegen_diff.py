@@ -13,6 +13,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from vice_core.adapters.base import CompilerAdapter
 from vice_core.config import WorkspaceTrustStore
 from vice_core.diff import SemanticDiffResult, semantic_diff
 from vice_core.flag_policy import FlagPolicy
@@ -362,10 +363,12 @@ def compare_code_versions(
     registry: CompilerRegistry | None = None,
     trust_store: WorkspaceTrustStore | None = None,
     validate_extra_args: Callable[[tuple[str, ...], FlagPolicy | None], None] | None = None,
+    validate_adapter: Callable[[CompilerAdapter], None] | None = None,
 ) -> CodegenDiffResult:
     """Compile two versions of code, compute semantic diff & metrics, and check regressions.
 
-    ``validate_extra_args`` is forwarded to :func:`compile_source` (MCP flag allowlist).
+    ``validate_adapter`` and ``validate_extra_args`` are forwarded to
+    :func:`compile_source` (untrusted caller adapter/flag policies).
     """
     reg = registry or CompilerRegistry()
     store = trust_store or WorkspaceTrustStore()
@@ -393,7 +396,11 @@ def compare_code_versions(
     )
 
     left_res = compile_source(
-        left_req, registry=reg, trust_store=store, validate_extra_args=validate_extra_args
+        left_req,
+        registry=reg,
+        trust_store=store,
+        validate_extra_args=validate_extra_args,
+        validate_adapter=validate_adapter,
     )
     if not left_res.ok:
         return CodegenDiffResult(
@@ -406,7 +413,11 @@ def compare_code_versions(
         )
 
     right_res = compile_source(
-        right_req, registry=reg, trust_store=store, validate_extra_args=validate_extra_args
+        right_req,
+        registry=reg,
+        trust_store=store,
+        validate_extra_args=validate_extra_args,
+        validate_adapter=validate_adapter,
     )
     if not right_res.ok:
         return CodegenDiffResult(
@@ -436,6 +447,7 @@ def compare_code_versions(
             registry=reg,
             trust_store=store,
             validate_extra_args=validate_extra_args,
+            validate_adapter=validate_adapter,
         )
         mca_right_res = compile_source(
             CompileRequest(
@@ -451,6 +463,7 @@ def compare_code_versions(
             registry=reg,
             trust_store=store,
             validate_extra_args=validate_extra_args,
+            validate_adapter=validate_adapter,
         )
         if mca_left_res.ok:
             left_mca = extract_mca_metrics([ln.text for ln in mca_left_res.lines])

@@ -21,6 +21,9 @@ from vice_core.schema import CommandSpec, CompileRequest, CompilerInfo, Diagnost
 class _GhcBaseAdapter:
     """Shared GHC driver logic that confines `.hi`/`.o` outputs to a temp directory."""
 
+    # Inline source directives can enable compile-time execution.
+    safe_for_untrusted: bool = False
+
     def __init__(
         self,
         *,
