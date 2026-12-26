@@ -2,19 +2,18 @@
 
 from __future__ import annotations
 
+import importlib
 import inspect
 import json
 import re
-import subprocess
 import threading
 import tomllib
 import weakref
 from collections.abc import Callable, Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
-from vice_core.adapters.amdgpu import AmdgpuAdapter
 from vice_core.adapters.base import (
     CompilerAdapter,
     CompilerDescriptor,
@@ -27,46 +26,12 @@ from vice_core.adapters.base import (
     SupportsRemarksFlag,
     TrustedRootBuildCommand,
 )
-from vice_core.adapters.c_cpp import ClangAdapter, GccAdapter, infer_c_cpp_language
-from vice_core.adapters.cuda import CudaPtxAdapter, CudaSassAdapter
-from vice_core.adapters.custom import CustomAdapter
-from vice_core.adapters.go import GoAdapter
-from vice_core.adapters.haskell import HaskellAsmAdapter, HaskellCoreAdapter
-from vice_core.adapters.java import JavaAdapter
-from vice_core.adapters.llvm_ir import LlvmIrAdapter
-from vice_core.adapters.llvm_mca import LlvmMcaAdapter
-from vice_core.adapters.luajit import LuaJitAdapter
-from vice_core.adapters.mlir import MlirAdapter
-from vice_core.adapters.msvc import MsvcAdapter
-from vice_core.adapters.nim_odin import NimAdapter, OdinAdapter
-from vice_core.adapters.node_v8 import NodeV8Adapter
-from vice_core.adapters.objdump import ObjdumpAdapter
-from vice_core.adapters.ocaml import OcamlAdapter
-from vice_core.adapters.preprocess import PreprocessAdapter
-from vice_core.adapters.python_ast import PythonAstAdapter
-from vice_core.adapters.python_dis import PythonDisAdapter
-from vice_core.adapters.rust import RustcAdapter
-from vice_core.adapters.spirv import SpirvAdapter
-from vice_core.adapters.sqlite_vdbe import SqliteVdbeAdapter
-from vice_core.adapters.swift import SwiftAdapter
-from vice_core.adapters.wasm import WasmAdapter
-from vice_core.adapters.zig import ZigAdapter
-from vice_core.compile_db import CompileDbTooLargeError, lookup_compile_flags
 from vice_core.config import (
     SecurityBoundaryError,
     WorkspaceTrustStore,
     load_project_config,
     load_user_compilers,
 )
-from vice_core.demangle import Demangler, get_default_demangler, is_mangled
-from vice_core.flag_policy import FlagPolicy, adapter_flag_policy
-from vice_core.parsers.opt_remarks import (
-    MAX_REMARKS,
-    filter_remarks,
-    resolve_remarks,
-    strip_rustc_remarks,
-)
-from vice_core.plugins import PluginLoadError, discover_plugin_adapters
 from vice_core.runner import run_command_spec
 from vice_core.schema import (
     CompilationResult,
@@ -76,6 +41,13 @@ from vice_core.schema import (
     Diagnostic,
     OptRemark,
 )
+
+if TYPE_CHECKING:
+    import subprocess
+
+    from vice_core.demangle import Demangler
+    from vice_core.flag_policy import FlagPolicy
+    from vice_core.plugins import PluginLoadError
 
 _AUXILIARY_ANALYSIS_IDS: frozenset[str] = frozenset(
     {
@@ -178,12 +150,152 @@ def infer_source_language(
         mapped = _EXT_TO_LANG.get(ext)
         if mapped:
             return mapped
+    from vice_core.adapters.c_cpp import infer_c_cpp_language
+
     lang = infer_c_cpp_language(filetype=filetype, source_path=source_path, default_lang="cpp")
     return "cpp" if lang == "c++" else lang
 
 
+@dataclass(frozen=True)
+class _BuiltinAdapterSpec:
+    id: str
+    module: str
+    class_name: str
+    languages: tuple[str, ...]
+    pass_id: bool = True
+    pass_demangler: bool = False
+
+
+_BUILTIN_ADAPTER_SPECS: tuple[_BuiltinAdapterSpec, ...] = (
+    _BuiltinAdapterSpec(
+        "clang", "vice_core.adapters.c_cpp", "ClangAdapter", ("c", "cpp"), True, True
+    ),
+    _BuiltinAdapterSpec("gcc", "vice_core.adapters.c_cpp", "GccAdapter", ("c", "cpp"), True, True),
+    _BuiltinAdapterSpec(
+        "llvm-ir", "vice_core.adapters.llvm_ir", "LlvmIrAdapter", ("c", "cpp"), True, True
+    ),
+    _BuiltinAdapterSpec(
+        "llvm-mca", "vice_core.adapters.llvm_mca", "LlvmMcaAdapter", ("c", "cpp"), True, False
+    ),
+    _BuiltinAdapterSpec(
+        "objdump", "vice_core.adapters.objdump", "ObjdumpAdapter", ("c", "cpp"), True, True
+    ),
+    _BuiltinAdapterSpec("wasm", "vice_core.adapters.wasm", "WasmAdapter", ("c", "cpp"), True, True),
+    _BuiltinAdapterSpec(
+        "rustc", "vice_core.adapters.rust", "RustcAdapter", ("rust", "rs"), True, True
+    ),
+    _BuiltinAdapterSpec("msvc", "vice_core.adapters.msvc", "MsvcAdapter", ("c", "cpp"), True, True),
+    _BuiltinAdapterSpec("zig", "vice_core.adapters.zig", "ZigAdapter", ("zig",), True, True),
+    _BuiltinAdapterSpec("go", "vice_core.adapters.go", "GoAdapter", ("go",), True, False),
+    _BuiltinAdapterSpec(
+        "python-dis", "vice_core.adapters.python_dis", "PythonDisAdapter", ("python",), True, False
+    ),
+    _BuiltinAdapterSpec(
+        "python-ast", "vice_core.adapters.python_ast", "PythonAstAdapter", ("python",), True, False
+    ),
+    _BuiltinAdapterSpec("java", "vice_core.adapters.java", "JavaAdapter", ("java",), True, False),
+    _BuiltinAdapterSpec(
+        "preprocess", "vice_core.adapters.preprocess", "PreprocessAdapter", ("c", "cpp"), True, True
+    ),
+    _BuiltinAdapterSpec(
+        "sqlite", "vice_core.adapters.sqlite_vdbe", "SqliteVdbeAdapter", ("sql",), True, False
+    ),
+    _BuiltinAdapterSpec(
+        "cuda-ptx", "vice_core.adapters.cuda", "CudaPtxAdapter", ("cuda",), True, True
+    ),
+    _BuiltinAdapterSpec(
+        "cuda-sass", "vice_core.adapters.cuda", "CudaSassAdapter", ("cuda",), True, True
+    ),
+    _BuiltinAdapterSpec("mlir", "vice_core.adapters.mlir", "MlirAdapter", ("mlir",), True, False),
+    _BuiltinAdapterSpec(
+        "node-v8", "vice_core.adapters.node_v8", "NodeV8Adapter", ("javascript",), False, False
+    ),
+    _BuiltinAdapterSpec(
+        "luajit", "vice_core.adapters.luajit", "LuaJitAdapter", ("lua",), False, False
+    ),
+    _BuiltinAdapterSpec(
+        "amdgpu", "vice_core.adapters.amdgpu", "AmdgpuAdapter", ("hip",), True, True
+    ),
+    _BuiltinAdapterSpec(
+        "spirv", "vice_core.adapters.spirv", "SpirvAdapter", ("glsl", "hlsl", "opencl"), True, False
+    ),
+    _BuiltinAdapterSpec(
+        "swift", "vice_core.adapters.swift", "SwiftAdapter", ("swift",), True, True
+    ),
+    _BuiltinAdapterSpec(
+        "ocaml", "vice_core.adapters.ocaml", "OcamlAdapter", ("ocaml",), True, False
+    ),
+    _BuiltinAdapterSpec(
+        "haskell", "vice_core.adapters.haskell", "HaskellAsmAdapter", ("haskell",), True, False
+    ),
+    _BuiltinAdapterSpec(
+        "haskell-core",
+        "vice_core.adapters.haskell",
+        "HaskellCoreAdapter",
+        ("haskell",),
+        True,
+        False,
+    ),
+    _BuiltinAdapterSpec("nim", "vice_core.adapters.nim_odin", "NimAdapter", ("nim",), True, True),
+    _BuiltinAdapterSpec(
+        "odin", "vice_core.adapters.nim_odin", "OdinAdapter", ("odin",), True, True
+    ),
+)
+
+_BUILTIN_ALIASES: dict[str, str] = {
+    "clang++": "clang",
+    "g++": "gcc",
+    "ir": "llvm-ir",
+    "clang-ir": "llvm-ir",
+    "mca": "llvm-mca",
+    "disasm": "objdump",
+    "wat": "wasm",
+    "rust": "rustc",
+    "cl": "msvc",
+    "python": "python-dis",
+    "py": "python-dis",
+    "dis": "python-dis",
+    "ast": "python-ast",
+    "javac": "java",
+    "javap": "java",
+    "jvm": "java",
+    "pp": "preprocess",
+    "cpp-e": "preprocess",
+    "sql": "sqlite",
+    "vdbe": "sqlite",
+    "cuda": "cuda-ptx",
+    "ptx": "cuda-ptx",
+    "nvcc": "cuda-ptx",
+    "sass": "cuda-sass",
+    "mlir-opt": "mlir",
+    "js": "node-v8",
+    "v8": "node-v8",
+    "ignition": "node-v8",
+    "lua": "luajit",
+    "hip": "amdgpu",
+    "rocm": "amdgpu",
+    "amdgcn": "amdgpu",
+    "hipcc": "amdgpu",
+    "spv": "spirv",
+    "spirv-dis": "spirv",
+    "glslang": "spirv",
+    "vulkan": "spirv",
+    "glsl": "spirv",
+    "hlsl": "spirv",
+    "opencl": "spirv",
+    "swiftc": "swift",
+    "ocamlopt": "ocaml",
+    "ghc": "haskell",
+    "hs": "haskell",
+    "ghc-core": "haskell-core",
+    "haskell-simpl": "haskell-core",
+    "nimc": "nim",
+    "odinc": "odin",
+}
+
+
 class CompilerRegistry:
-    """Registry combining built-in adapters with user-owned ``compilers.toml`` adapters."""
+    """Registry combining lazy-loaded built-in adapters with user ``compilers.toml`` adapters."""
 
     def __init__(
         self,
@@ -194,88 +306,21 @@ class CompilerRegistry:
         demangler: Demangler | None = None,
     ) -> None:
         self._lock = threading.RLock()
+        self._demangler = demangler
         self._adapters: dict[str, CompilerAdapter] = {}
+        self._lazy_builtins: dict[str, _BuiltinAdapterSpec] = {}
+        self._builtin_order: list[str] = []
         self._aliases: dict[str, str] = {}
         self._plugin_errors: list[PluginLoadError] = []
         self._config_errors: list[str] = []
         if load_defaults:
-            self.register(ClangAdapter(adapter_id="clang", demangler=demangler))
-            self.register(GccAdapter(adapter_id="gcc", demangler=demangler))
-            self.register(LlvmIrAdapter(adapter_id="llvm-ir", demangler=demangler))
-            self.register(LlvmMcaAdapter(adapter_id="llvm-mca"))
-            self.register(ObjdumpAdapter(adapter_id="objdump", demangler=demangler))
-            self.register(WasmAdapter(adapter_id="wasm", demangler=demangler))
-            self.register(RustcAdapter(adapter_id="rustc", demangler=demangler))
-            self.register(MsvcAdapter(adapter_id="msvc", demangler=demangler))
-            self.register(ZigAdapter(adapter_id="zig", demangler=demangler))
-            self.register(GoAdapter(adapter_id="go"))
-            self.register(PythonDisAdapter(adapter_id="python-dis"))
-            self.register(PythonAstAdapter(adapter_id="python-ast"))
-            self.register(JavaAdapter(adapter_id="java"))
-            self.register(PreprocessAdapter(adapter_id="preprocess", demangler=demangler))
-            self.register(SqliteVdbeAdapter(adapter_id="sqlite"))
-            self.register(CudaPtxAdapter(adapter_id="cuda-ptx", demangler=demangler))
-            self.register(CudaSassAdapter(adapter_id="cuda-sass", demangler=demangler))
-            self.register(MlirAdapter(adapter_id="mlir"))
-            self.register(NodeV8Adapter())
-            self.register(LuaJitAdapter())
-            self.register(AmdgpuAdapter(adapter_id="amdgpu", demangler=demangler))
-            self.register(SpirvAdapter(adapter_id="spirv"))
-            self.register(SwiftAdapter(adapter_id="swift", demangler=demangler))
-            self.register(OcamlAdapter(adapter_id="ocaml"))
-            self.register(HaskellAsmAdapter(adapter_id="haskell"))
-            self.register(HaskellCoreAdapter(adapter_id="haskell-core"))
-            self.register(NimAdapter(adapter_id="nim", demangler=demangler))
-            self.register(OdinAdapter(adapter_id="odin", demangler=demangler))
-            self._aliases["clang++"] = "clang"
-            self._aliases["g++"] = "gcc"
-            self._aliases["ir"] = "llvm-ir"
-            self._aliases["clang-ir"] = "llvm-ir"
-            self._aliases["mca"] = "llvm-mca"
-            self._aliases["disasm"] = "objdump"
-            self._aliases["wat"] = "wasm"
-            self._aliases["rust"] = "rustc"
-            self._aliases["cl"] = "msvc"
-            self._aliases["python"] = "python-dis"
-            self._aliases["py"] = "python-dis"
-            self._aliases["dis"] = "python-dis"
-            self._aliases["ast"] = "python-ast"
-            self._aliases["javac"] = "java"
-            self._aliases["javap"] = "java"
-            self._aliases["jvm"] = "java"
-            self._aliases["pp"] = "preprocess"
-            self._aliases["cpp-e"] = "preprocess"
-            self._aliases["sql"] = "sqlite"
-            self._aliases["vdbe"] = "sqlite"
-            self._aliases["cuda"] = "cuda-ptx"
-            self._aliases["ptx"] = "cuda-ptx"
-            self._aliases["nvcc"] = "cuda-ptx"
-            self._aliases["sass"] = "cuda-sass"
-            self._aliases["mlir-opt"] = "mlir"
-            self._aliases["js"] = "node-v8"
-            self._aliases["v8"] = "node-v8"
-            self._aliases["ignition"] = "node-v8"
-            self._aliases["lua"] = "luajit"
-            self._aliases["hip"] = "amdgpu"
-            self._aliases["rocm"] = "amdgpu"
-            self._aliases["amdgcn"] = "amdgpu"
-            self._aliases["hipcc"] = "amdgpu"
-            self._aliases["spv"] = "spirv"
-            self._aliases["spirv-dis"] = "spirv"
-            self._aliases["glslang"] = "spirv"
-            self._aliases["vulkan"] = "spirv"
-            self._aliases["glsl"] = "spirv"
-            self._aliases["hlsl"] = "spirv"
-            self._aliases["opencl"] = "spirv"
-            self._aliases["swiftc"] = "swift"
-            self._aliases["ocamlopt"] = "ocaml"
-            self._aliases["ghc"] = "haskell"
-            self._aliases["hs"] = "haskell"
-            self._aliases["ghc-core"] = "haskell-core"
-            self._aliases["haskell-simpl"] = "haskell-core"
-            self._aliases["nimc"] = "nim"
-            self._aliases["odinc"] = "odin"
+            for spec in _BUILTIN_ADAPTER_SPECS:
+                self._lazy_builtins[spec.id] = spec
+                self._builtin_order.append(spec.id)
+            self._aliases.update(_BUILTIN_ALIASES)
             if load_plugins:
+                from vice_core.plugins import discover_plugin_adapters
+
                 plugin_adapters, plugin_errors = discover_plugin_adapters()
                 self._plugin_errors.extend(plugin_errors)
                 for plugin_adapter in plugin_adapters:
@@ -285,8 +330,11 @@ class CompilerRegistry:
             except (OSError, tomllib.TOMLDecodeError, ValueError) as exc:
                 self._config_errors.append(f"compilers.toml error: {exc}")
                 user_cfgs = []
-            for cfg in user_cfgs:
-                self.register(CustomAdapter(cfg, demangler=demangler))
+            if user_cfgs:
+                from vice_core.adapters.custom import CustomAdapter
+
+                for cfg in user_cfgs:
+                    self.register(CustomAdapter(cfg, demangler=demangler))
 
     @property
     def plugin_errors(self) -> tuple[PluginLoadError, ...]:
@@ -298,17 +346,72 @@ class CompilerRegistry:
 
     def register(self, adapter: CompilerAdapter) -> None:
         with self._lock:
+            self._lazy_builtins.pop(adapter.id, None)
             self._adapters[adapter.id] = adapter
+
+    def _load_builtin(self, adapter_id: str) -> CompilerAdapter | None:
+        with self._lock:
+            existing = self._adapters.get(adapter_id)
+            if existing is not None:
+                return existing
+            spec = self._lazy_builtins.get(adapter_id)
+        if spec is None:
+            return None
+        # Import outside self._lock to avoid lock-order inversion with Python's import lock.
+        mod = importlib.import_module(spec.module)
+        cls = getattr(mod, spec.class_name)
+        kwargs: dict[str, Any] = {}
+        if spec.pass_id:
+            kwargs["adapter_id"] = spec.id
+        if spec.pass_demangler:
+            kwargs["demangler"] = self._demangler
+        instance = cast(CompilerAdapter, cls(**kwargs))
+        with self._lock:
+            # Respect any concurrent register() override or parallel materialization.
+            existing = self._adapters.get(adapter_id)
+            if existing is not None:
+                return existing
+            self._lazy_builtins.pop(adapter_id, None)
+            self._adapters[adapter_id] = instance
+            return instance
+
+    def _iter_entries(self) -> list[tuple[str, tuple[str, ...]]]:
+        with self._lock:
+            seen: set[str] = set()
+            entries: list[tuple[str, tuple[str, ...]]] = []
+            for aid in self._builtin_order:
+                if aid in self._adapters:
+                    entries.append((aid, self._adapters[aid].languages))
+                    seen.add(aid)
+                elif aid in self._lazy_builtins:
+                    entries.append((aid, self._lazy_builtins[aid].languages))
+                    seen.add(aid)
+            for aid, adapter in self._adapters.items():
+                if aid not in seen:
+                    entries.append((aid, adapter.languages))
+            return entries
 
     def get(self, compiler_id: str) -> CompilerAdapter | None:
         with self._lock:
             canonical = self._aliases.get(compiler_id, compiler_id)
-            return self._adapters.get(canonical)
+            existing = self._adapters.get(canonical)
+            if existing is not None:
+                return existing
+            has_lazy = canonical in self._lazy_builtins
+        return self._load_builtin(canonical) if has_lazy else None
+
+    def all_adapters(self) -> list[CompilerAdapter]:
+        """Materialize and return all registered adapters in deterministic order."""
+        entries = self._iter_entries()
+        out: list[CompilerAdapter] = []
+        for aid, _ in entries:
+            adapter = self.get(aid)
+            if adapter is not None:
+                out.append(adapter)
+        return out
 
     def list_compilers(self) -> list[CompilerDescriptor]:
-        with self._lock:
-            adapters = list(self._adapters.values())
-        return [adapter.detect() for adapter in adapters]
+        return [adapter.detect() for adapter in self.all_adapters()]
 
     def resolve(
         self,
@@ -321,40 +424,43 @@ class CompilerRegistry:
             return self.get(compiler_id)
 
         # Auto-select the first available primary compiler matching inferred language.
-        # Filter by adapter.languages BEFORE calling detect() to avoid probing unrelated
-        # toolchains (e.g. spawning vswhere/clang/rustc when opening a .py file!).
+        # Filter by languages BEFORE importing or calling detect() to avoid probing
+        # or loading unrelated toolchains (e.g. clang/rustc/cuda when opening a .py file).
         target_lang = infer_source_language(filetype=filetype, source_path=source_path)
         probed: dict[str, bool] = {}
-        with self._lock:
-            adapters = list(self._adapters.values())
+        entries = self._iter_entries()
 
-        def _is_available(adapter: CompilerAdapter) -> bool:
+        def _is_available(aid: str) -> tuple[bool, CompilerAdapter | None]:
+            adapter = self.get(aid)
+            if adapter is None:
+                return False, None
             cached = probed.get(adapter.id)
             if cached is None:
                 cached = adapter.detect().available
                 probed[adapter.id] = cached
-            return cached
+            return cached, adapter
 
-        for adapter in adapters:
-            if adapter.id in _AUXILIARY_ANALYSIS_IDS:
+        for aid, langs in entries:
+            if aid in _AUXILIARY_ANALYSIS_IDS:
                 continue
-            langs = adapter.languages
             if langs and target_lang not in langs:
                 continue
-            if _is_available(adapter):
+            ok, adapter = _is_available(aid)
+            if ok and adapter is not None:
                 return adapter
 
         # Secondary pass: allow auxiliary views matching the language if no primary matched.
-        for adapter in adapters:
-            langs = adapter.languages
+        for aid, langs in entries:
             if langs and target_lang not in langs:
                 continue
-            if _is_available(adapter):
+            ok, adapter = _is_available(aid)
+            if ok and adapter is not None:
                 return adapter
 
         # Fallback: first available compiler regardless of language tag.
-        for adapter in adapters:
-            if _is_available(adapter):
+        for aid, _ in entries:
+            ok, adapter = _is_available(aid)
+            if ok and adapter is not None:
                 return adapter
         return None
 
@@ -424,6 +530,8 @@ def _load_project_context(
         if compiler_id == "auto" and proj_cfg.default_compiler:
             compiler_id = proj_cfg.default_compiler
 
+    from vice_core.compile_db import CompileDbTooLargeError, lookup_compile_flags
+
     try:
         db_match, untrusted_db = lookup_compile_flags(src_path, trust_store=store)
     except CompileDbTooLargeError as exc:
@@ -478,6 +586,8 @@ def _demangle_remarks(
     remarks: tuple[OptRemark, ...], demangler: Demangler | None
 ) -> tuple[OptRemark, ...]:
     """Demangle remark ``function`` names and mangled tokens in messages (one batch)."""
+    from vice_core.demangle import get_default_demangler, is_mangled
+
     symbols: set[str] = set()
     for remark in remarks:
         if remark.function and is_mangled(remark.function):
@@ -579,6 +689,8 @@ def _collect_remarks(
                 ),
             ),
         )
+    from vice_core.parsers.opt_remarks import MAX_REMARKS, filter_remarks, resolve_remarks
+
     raw = adapter.parse_remarks(getattr(run_res, "remarks_text", ""), run_res.stderr, req)
     raw = filter_remarks(raw, req.remarks)
     remarks, files = resolve_remarks(raw, files, source_path=req.source_path, limit=MAX_REMARKS)
@@ -693,11 +805,12 @@ def _result_from_run(
 
     parsed_asm = adapter.parse_assembly(run_res.stdout, req)
     remarks, files, remark_notes = _collect_remarks(adapter, req, run_res, parsed_asm.files)
-    raw_stderr = (
-        strip_rustc_remarks(run_res.stderr)
-        if adapter.id == "rustc" and req.remarks != "off"
-        else run_res.stderr
-    )
+    if adapter.id == "rustc" and req.remarks != "off":
+        from vice_core.parsers.opt_remarks import strip_rustc_remarks
+
+        raw_stderr = strip_rustc_remarks(run_res.stderr)
+    else:
+        raw_stderr = run_res.stderr
     return CompilationResult(
         request_id=req.request_id,
         buffer_tick=req.buffer_tick,
@@ -762,6 +875,8 @@ def compile_source(
         validate_adapter(adapter)
 
     if validate_extra_args is not None:
+        from vice_core.flag_policy import adapter_flag_policy
+
         validate_extra_args(req.extra_args, adapter_flag_policy(adapter))
 
     adapter_cls: Any = type(adapter)

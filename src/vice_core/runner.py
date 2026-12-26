@@ -86,10 +86,6 @@ _CANCEL_POLL_S = 0.05
 _READER_JOIN_S = 1.0
 
 
-def _creation_flags() -> int:
-    return popen_creation_flags()
-
-
 class _Capture:
     """Thread-safe capped byte sink fed by one reader thread."""
 
@@ -192,7 +188,7 @@ def run_captured_subprocess(
             cwd=cwd,
             env=dict(env) if env is not None else None,
             shell=False,
-            creationflags=_creation_flags(),
+            creationflags=popen_creation_flags(),
             start_new_session=popen_new_session(),
         )
     except FileNotFoundError as exc:

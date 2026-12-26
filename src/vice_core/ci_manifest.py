@@ -12,7 +12,7 @@ import os
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from vice_core._fs import (
     PathConfinementError,
@@ -37,6 +37,7 @@ from vice_core.config import SecurityBoundaryError, WorkspaceTrustStore
 from vice_core.flag_policy import FlagPolicyError, adapter_flag_policy, check_args
 from vice_core.git_source import GitSourceError, read_file_at_git_ref, validate_git_ref
 from vice_core.registry import CompilerRegistry
+from vice_core.schema import SyntaxFlavor
 
 STICKY_MARKER = "<!-- vice-ci-guard -->"
 
@@ -65,7 +66,7 @@ class CiDiffTarget:
     args: tuple[str, ...] = ()
     mca: bool = False
     fail_on_regression_pct: float | None = None
-    syntax: str = "intel"
+    syntax: SyntaxFlavor = "intel"
 
 
 @dataclass(frozen=True)
@@ -293,7 +294,7 @@ def load_ci_manifest(
                 args=args_tuple,
                 mca=mca,
                 fail_on_regression_pct=thresh,
-                syntax=syntax,
+                syntax=cast(SyntaxFlavor, syntax),
             )
         )
 
@@ -386,7 +387,7 @@ def run_ci_manifest(
             right_source_path=str(src_path),
             compiler_id=dt.compiler,
             extra_args=dt.args,
-            syntax=dt.syntax,  # type: ignore[arg-type]
+            syntax=dt.syntax,
             include_mca=dt.mca,
             fail_on_regression_pct=dt.fail_on_regression_pct,
             registry=reg,

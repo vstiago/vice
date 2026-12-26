@@ -89,10 +89,6 @@ def _parse_undname_lines(text: str, batch: Sequence[str]) -> list[str] | None:
     return out if pos == len(lines) else None
 
 
-def _creation_flags() -> int:
-    return creation_flags()
-
-
 def _find_executable(name: str) -> str | None:
     if name in ("llvm-cxxfilt", "llvm-undname"):
         return find_llvm_tool((name,))
@@ -298,7 +294,7 @@ class Demangler:
                 capture_output=True,
                 timeout=5.0,
                 shell=False,
-                creationflags=_creation_flags(),
+                creationflags=creation_flags(),
             )
         except (OSError, subprocess.SubprocessError):
             return None
@@ -314,7 +310,7 @@ class Demangler:
                 capture_output=True,
                 timeout=5.0,
                 shell=False,
-                creationflags=_creation_flags(),
+                creationflags=creation_flags(),
             )
         except (OSError, subprocess.SubprocessError):
             return None
@@ -339,7 +335,7 @@ class Demangler:
                     capture_output=True,
                     timeout=5.0,
                     shell=False,
-                    creationflags=_creation_flags(),
+                    creationflags=creation_flags(),
                 )
             except (OSError, subprocess.SubprocessError):
                 return None

@@ -21,6 +21,7 @@ import os
 import shlex
 import sys
 import threading
+from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -30,6 +31,7 @@ from vice_core.flag_policy import GNU_CC_PROJECT_DENIED, match_denied_flag
 
 MAX_RSP_BYTES: int = 1 * 1024 * 1024
 MAX_DB_CACHE_ENTRIES: int = 64
+MAX_DB_CACHE_BYTES: int = 64 * 1024 * 1024
 #: Upper bound for a trusted ``compile_commands.json`` (large monorepo DBs are legitimate).
 MAX_DB_BYTES: int = 256 * 1024 * 1024
 
@@ -128,14 +130,26 @@ class _CachedDb:
     entries_by_file: dict[str, dict[str, Any]]
 
 
-_DB_CACHE: dict[str, _CachedDb] = {}
+_DB_CACHE: OrderedDict[str, _CachedDb] = OrderedDict()
+_DB_CACHE_BYTES: int = 0
 _DB_CACHE_LOCK = threading.Lock()
+
+
+def _evict_db_cache_locked() -> None:
+    global _DB_CACHE_BYTES
+    while _DB_CACHE and (
+        len(_DB_CACHE) > MAX_DB_CACHE_ENTRIES or _DB_CACHE_BYTES > MAX_DB_CACHE_BYTES
+    ):
+        _k, evicted = _DB_CACHE.popitem(last=False)
+        _DB_CACHE_BYTES = max(0, _DB_CACHE_BYTES - evicted.size)
 
 
 def clear_compile_db_cache() -> None:
     """Clear the in-memory ``compile_commands.json`` cache (useful for tests)."""
+    global _DB_CACHE_BYTES
     with _DB_CACHE_LOCK:
         _DB_CACHE.clear()
+        _DB_CACHE_BYTES = 0
 
 
 def _split_windows_command_line(cmd: str) -> list[str]:
@@ -458,29 +472,34 @@ def _load_trusted_index(
         return None
     with _DB_CACHE_LOCK:
         cached = _DB_CACHE.get(key)
-    if (
-        cached is not None
-        and cached.mtime_ns == st.st_mtime_ns
-        and cached.size == st.st_size
-        and cached.content_hash == expected
-    ):
-        return cached.entries_by_file
+        if (
+            cached is not None
+            and cached.mtime_ns == st.st_mtime_ns
+            and cached.size == st.st_size
+            and cached.content_hash == expected
+        ):
+            _DB_CACHE.move_to_end(key)
+            return cached.entries_by_file
 
     trusted_bytes = store.read_trusted_bytes(db_path, max_bytes=MAX_DB_BYTES)
     if trusted_bytes is None:
         return None
     index = _build_index(trusted_bytes)
     # Only cache under ``expected`` if the trust record did not change mid-read.
-    if store.trusted_digest(db_path) == expected:
+    if st.st_size <= MAX_DB_CACHE_BYTES and store.trusted_digest(db_path) == expected:
+        global _DB_CACHE_BYTES
         with _DB_CACHE_LOCK:
-            if len(_DB_CACHE) >= MAX_DB_CACHE_ENTRIES:
-                _DB_CACHE.clear()
+            previous = _DB_CACHE.pop(key, None)
+            if previous is not None:
+                _DB_CACHE_BYTES = max(0, _DB_CACHE_BYTES - previous.size)
             _DB_CACHE[key] = _CachedDb(
                 mtime_ns=st.st_mtime_ns,
                 size=st.st_size,
                 content_hash=expected,
                 entries_by_file=index,
             )
+            _DB_CACHE_BYTES += st.st_size
+            _evict_db_cache_locked()
     return index
 
 

@@ -20,6 +20,7 @@ import tempfile
 import threading
 import time
 import tomllib
+from collections import OrderedDict
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -123,19 +124,46 @@ _TRUST_IO_RETRY_BUDGET_S = 2.0
 # Budget for acquiring the cross-process trust-store lock on Windows.
 _TRUST_LOCK_TIMEOUT_S = 30.0
 
-_PROCESS_LOCKS: dict[str, threading.Lock] = {}
+MAX_PROCESS_LOCKS = 128
+
+
+@dataclass
+class _RefCountedLock:
+    lock: threading.Lock
+    refs: int = 0
+
+
+_PROCESS_LOCKS: OrderedDict[str, _RefCountedLock] = OrderedDict()
 _PROCESS_LOCKS_GUARD = threading.Lock()
 
 
-def _process_lock_for(lock_path: Path) -> threading.Lock:
-    """Return the process-wide :class:`threading.Lock` guarding ``lock_path``."""
+@contextlib.contextmanager
+def _process_lock_for(lock_path: Path) -> Iterator[None]:
+    """Acquire the process-wide lock guarding ``lock_path`` with bounded idle eviction."""
     key = os.path.normcase(os.path.abspath(lock_path))
     with _PROCESS_LOCKS_GUARD:
-        lock = _PROCESS_LOCKS.get(key)
-        if lock is None:
-            lock = threading.Lock()
-            _PROCESS_LOCKS[key] = lock
-        return lock
+        entry = _PROCESS_LOCKS.get(key)
+        if entry is None:
+            entry = _RefCountedLock(threading.Lock(), 0)
+            _PROCESS_LOCKS[key] = entry
+        entry.refs += 1
+        _PROCESS_LOCKS.move_to_end(key)
+        lock = entry.lock
+    lock.acquire()
+    try:
+        yield
+    finally:
+        lock.release()
+        with _PROCESS_LOCKS_GUARD:
+            cur = _PROCESS_LOCKS.get(key)
+            if cur is entry:
+                entry.refs -= 1
+            if len(_PROCESS_LOCKS) > MAX_PROCESS_LOCKS:
+                for idle_key in list(_PROCESS_LOCKS):
+                    if len(_PROCESS_LOCKS) <= MAX_PROCESS_LOCKS:
+                        break
+                    if _PROCESS_LOCKS[idle_key].refs == 0:
+                        _PROCESS_LOCKS.pop(idle_key, None)
 
 
 def _msvcrt_lock_with_backoff(fileno: int, seek: Callable[[int], object]) -> None:

@@ -20,7 +20,7 @@ import json
 import os
 import re
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, BinaryIO, cast
 
@@ -528,6 +528,17 @@ class McpServer:
         self._workspace_root = (
             Path(workspace_root).resolve() if workspace_root else Path.cwd().resolve()
         )
+        self._tool_handlers: dict[str, Callable[[Mapping[str, Any]], dict[str, Any]]] = {
+            "list_compilers": self._tool_list_compilers,
+            "compile_code": self._tool_compile_code,
+            "compare_compilers": self._tool_compare_compilers,
+            "compare_implementations": self._tool_compare_implementations,
+            "analyze_performance": self._tool_analyze_performance,
+            "explain_opcode": self._tool_explain_opcode,
+            "inspect_binary": self._tool_inspect_binary,
+            "profile_hotspots": self._tool_profile_hotspots,
+            "binary_size": self._tool_binary_size,
+        }
 
     def _as_source_path(self, raw: Any) -> str | None:
         """Validate a client-controlled ``source_path`` against the workspace root."""
@@ -587,411 +598,377 @@ class McpServer:
             {"jsonrpc": JSONRPC_VERSION, "id": req_id, "error": {"code": code, "message": message}},
         )
 
+    @staticmethod
+    def _tool_response(payload: dict[str, Any], *, is_error: bool = False) -> dict[str, Any]:
+        return {
+            "content": [{"type": "text", "text": json.dumps(payload, indent=2)}],
+            "structuredContent": payload,
+            "isError": is_error,
+        }
+
     def _call_tool(self, name: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
-        if name == "list_compilers":
-            compilers_out: list[dict[str, object]] = []
-            for desc in self._registry.list_compilers():
-                adapter = self._registry.get(desc.id)
-                entry = desc.to_dict()
-                entry["safe_for_untrusted"] = (
-                    _is_mcp_adapter_allowed(adapter) if adapter is not None else False
+        handler = self._tool_handlers.get(name)
+        if handler is None:
+            raise KeyError(f"Unknown MCP tool: {name!r}")
+        return handler(arguments)
+
+    def _tool_list_compilers(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        _ = arguments
+        compilers_out: list[dict[str, object]] = []
+        for desc in self._registry.list_compilers():
+            adapter = self._registry.get(desc.id)
+            entry = desc.to_dict()
+            entry["safe_for_untrusted"] = (
+                _is_mcp_adapter_allowed(adapter) if adapter is not None else False
+            )
+            compilers_out.append(entry)
+        payload: dict[str, Any] = {
+            "compilers": compilers_out,
+            "plugin_errors": [e.to_dict() for e in self._registry.plugin_errors],
+        }
+        return self._tool_response(payload)
+
+    def _tool_compile_code(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        source_text = arguments.get("source_text")
+        if not isinstance(source_text, str):
+            raise ValueError("compile_code requires string 'source_text'")
+        req = CompileRequest(
+            source_text=source_text,
+            source_path=self._as_source_path(arguments.get("source_path")),
+            filetype=(
+                str(arguments["filetype"]) if arguments.get("filetype") is not None else None
+            ),
+            compiler_id=str(arguments.get("compiler_id", "auto")),
+            extra_args=_as_str_tuple(arguments.get("extra_args")),
+            syntax=_as_syntax(arguments.get("syntax")),
+            demangle=_as_bool(arguments.get("demangle"), default=True, field_name="demangle"),
+            remarks=_as_remarks_mode(arguments.get("remarks"), default="off"),
+        )
+        res = compile_source(
+            req,
+            registry=self._registry,
+            trust_store=self._trust_store,
+            validate_extra_args=_validate_mcp_extra_args,
+            validate_adapter=_validate_mcp_adapter,
+        )
+        return self._tool_response(res.to_dict(), is_error=not res.ok)
+
+    def _tool_compare_compilers(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        source_text = arguments.get("source_text")
+        if not isinstance(source_text, str):
+            raise ValueError("compare_compilers requires string 'source_text'")
+        src_path = self._as_source_path(arguments.get("source_path"))
+        ft = str(arguments["filetype"]) if arguments.get("filetype") is not None else None
+        syntax = _as_syntax(arguments.get("syntax"))
+        demangle = _as_bool(arguments.get("demangle"), default=True, field_name="demangle")
+
+        left_req = CompileRequest(
+            source_text=source_text,
+            source_path=src_path,
+            filetype=ft,
+            compiler_id=str(arguments.get("left_compiler", "auto")),
+            extra_args=_as_str_tuple(arguments.get("left_args", ["-O0"])),
+            syntax=syntax,
+            demangle=demangle,
+        )
+        right_req = CompileRequest(
+            source_text=source_text,
+            source_path=src_path,
+            filetype=ft,
+            compiler_id=str(arguments.get("right_compiler", "auto")),
+            extra_args=_as_str_tuple(arguments.get("right_args", ["-O3"])),
+            syntax=syntax,
+            demangle=demangle,
+        )
+        left_res = compile_source(
+            left_req,
+            registry=self._registry,
+            trust_store=self._trust_store,
+            validate_extra_args=_validate_mcp_extra_args,
+            validate_adapter=_validate_mcp_adapter,
+        )
+        right_res = compile_source(
+            right_req,
+            registry=self._registry,
+            trust_store=self._trust_store,
+            validate_extra_args=_validate_mcp_extra_args,
+            validate_adapter=_validate_mcp_adapter,
+        )
+        diff_dict = semantic_diff(
+            [line.text for line in left_res.lines],
+            [line.text for line in right_res.lines],
+        ).to_dict()
+        compare_payload: dict[str, Any] = {
+            "left": left_res.to_dict(),
+            "right": right_res.to_dict(),
+            "semantic_diff": diff_dict,
+        }
+        return self._tool_response(compare_payload, is_error=not (left_res.ok and right_res.ok))
+
+    def _tool_compare_implementations(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        code_a = arguments.get("code_a")
+        code_b = arguments.get("code_b")
+        if not isinstance(code_a, str) or not isinstance(code_b, str):
+            raise ValueError("compare_implementations requires string 'code_a' and 'code_b'")
+        mcpu = _as_safe_mcpu(arguments.get("mcpu"))
+        cmp_mca_args: tuple[str, ...] = (f"-mcpu={mcpu}",) if mcpu else ()
+        max_reg_raw = arguments.get("max_regression_pct")
+        max_reg: float | None = None
+        if max_reg_raw is not None:
+            if isinstance(max_reg_raw, bool) or not isinstance(max_reg_raw, (int, float)):
+                raise ValueError("max_regression_pct must be a number")
+            max_reg = float(max_reg_raw)
+        diff_res = compare_code_versions(
+            left_code=code_a,
+            right_code=code_b,
+            left_label=str(arguments.get("label_a", "before")),
+            right_label=str(arguments.get("label_b", "after")),
+            compiler_id=str(arguments.get("compiler_id", "auto")),
+            extra_args=_as_str_tuple(arguments.get("extra_args")),
+            filetype=(
+                str(arguments["filetype"]) if arguments.get("filetype") is not None else None
+            ),
+            syntax=_as_syntax(arguments.get("syntax")),
+            demangle=_as_bool(arguments.get("demangle"), default=True, field_name="demangle"),
+            include_mca=_as_bool(
+                arguments.get("include_mca"), default=False, field_name="include_mca"
+            ),
+            mca_args=cmp_mca_args,
+            fail_on_regression_pct=max_reg,
+            registry=self._registry,
+            trust_store=self._trust_store,
+            validate_extra_args=_validate_mcp_extra_args,
+            validate_adapter=_validate_mcp_adapter,
+        )
+        payload_cmp: dict[str, Any] = {
+            **diff_res.to_dict(),
+            "markdown": format_markdown_report(diff_res),
+        }
+        return self._tool_response(payload_cmp, is_error=not diff_res.ok)
+
+    def _tool_analyze_performance(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        source_text = arguments.get("source_text")
+        if not isinstance(source_text, str):
+            raise ValueError("analyze_performance requires string 'source_text'")
+        src_path = self._as_source_path(arguments.get("source_path"))
+        ft = str(arguments.get("filetype", "cpp"))
+        compiler_id = str(arguments.get("compiler_id", "clang"))
+        base_args = _as_str_tuple(arguments.get("extra_args", ["-O2"]))
+        mcpu = _as_safe_mcpu(arguments.get("mcpu"))
+        pattern = _as_safe_remarks_pattern(arguments.get("remarks_pattern"))
+        remarks_mode = _as_remarks_mode(arguments.get("remarks"), default="all", allow_off=False)
+        syntax = _as_syntax(arguments.get("syntax"))
+        demangle = _as_bool(arguments.get("demangle"), default=True, field_name="demangle")
+
+        # Remarks come from the same opt-in Schema v1.x pipeline as editors
+        # (parsers/opt_remarks.py): no ad-hoc -Rpass flags or note scraping.
+        comp_res = compile_source(
+            CompileRequest(
+                source_text=source_text,
+                source_path=src_path,
+                filetype=ft,
+                compiler_id=compiler_id,
+                extra_args=base_args,
+                syntax=syntax,
+                demangle=demangle,
+                remarks=remarks_mode,
+            ),
+            registry=self._registry,
+            trust_store=self._trust_store,
+            validate_extra_args=_validate_mcp_extra_args,
+            validate_adapter=_validate_mcp_adapter,
+        )
+
+        perf_mca_args: tuple[str, ...] = (*base_args, f"-mcpu={mcpu}") if mcpu else base_args
+        mca_res = compile_source(
+            CompileRequest(
+                source_text=source_text,
+                source_path=src_path,
+                filetype=ft,
+                compiler_id="llvm-mca",
+                extra_args=perf_mca_args,
+                syntax=syntax,
+                demangle=demangle,
+            ),
+            registry=self._registry,
+            trust_store=self._trust_store,
+            validate_extra_args=_validate_mcp_extra_args,
+            validate_adapter=_validate_mcp_adapter,
+        )
+        mca_metrics = extract_mca_metrics([ln.text for ln in mca_res.lines]) if mca_res.ok else None
+        metrics = extract_codegen_metrics(comp_res, mca=mca_metrics) if comp_res.ok else None
+        selected = [r for r in comp_res.remarks if _match_remarks_pattern(r.pass_name, pattern)]
+        perf_payload: dict[str, Any] = {
+            "ok": comp_res.ok,
+            "compiler": comp_res.compiler.to_dict(),
+            "metrics": metrics.to_dict() if metrics else None,
+            "remarks": [r.to_dict() for r in selected],
+            "remarks_summary": summarize_remarks(selected),
+            "files": list(comp_res.files),
+            "diagnostics": [d.to_dict() for d in comp_res.diagnostics],
+            "mca_available": mca_res.ok,
+            "mca_report_preview": [ln.text for ln in mca_res.lines[:40]] if mca_res.ok else [],
+            "error": None if comp_res.ok else (comp_res.error_kind or "compile_error"),
+        }
+        return self._tool_response(perf_payload, is_error=not comp_res.ok)
+
+    def _tool_explain_opcode(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        mnemonic = arguments.get("mnemonic")
+        if not isinstance(mnemonic, str) or not mnemonic.strip():
+            raise ValueError("explain_opcode requires a non-empty string 'mnemonic'")
+        arch = str(arguments.get("arch", "auto"))
+        comp_raw = arguments.get("compiler_id")
+        comp_id = comp_raw if isinstance(comp_raw, str) else None
+        tgt_raw = arguments.get("target")
+        target = tgt_raw if isinstance(tgt_raw, str) else None
+        info = explain_opcode(mnemonic, arch=arch, compiler_id=comp_id, target=target)
+        explain_payload: dict[str, Any] = (
+            {"found": False, "query": mnemonic}
+            if info is None
+            else {"found": True, **info.to_dict(), "lines": info.format_lines()}
+        )
+        return self._tool_response(explain_payload)
+
+    def _tool_inspect_binary(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        from vice_core.binary_inspect import (
+            BinaryInspectError,
+            disassemble_binary_symbol,
+            list_binary_symbols,
+        )
+
+        raw_path = arguments.get("path")
+        if not isinstance(raw_path, str) or not raw_path.strip():
+            raise ValueError("inspect_binary requires a non-empty string 'path'")
+        confined_path = self._confine_regular_file(raw_path, field_name="path")
+        sym_raw = arguments.get("symbol")
+        symbol = sym_raw.strip() if isinstance(sym_raw, str) and sym_raw.strip() else None
+        syntax = _as_syntax(arguments.get("syntax"))
+        demangle = _as_bool(arguments.get("demangle"), default=True, field_name="demangle")
+        max_lines_raw = arguments.get("max_lines", 500)
+        if not isinstance(max_lines_raw, int) or isinstance(max_lines_raw, bool):
+            raise ValueError("max_lines must be an integer")
+        capped_lines = max(1, min(max_lines_raw, 2000))
+        try:
+            if symbol is None:
+                bin_res = list_binary_symbols(confined_path, demangle=demangle, max_symbols=500)
+            else:
+                bin_res = disassemble_binary_symbol(
+                    confined_path,
+                    symbol,
+                    syntax=syntax,
+                    demangle=demangle,
+                    max_lines=capped_lines,
+                    workspace_root=self._workspace_root,
+                    confine_root=self._workspace_root,
                 )
-                compilers_out.append(entry)
-            payload: dict[str, Any] = {
-                "compilers": compilers_out,
-                "plugin_errors": [e.to_dict() for e in self._registry.plugin_errors],
-            }
-            return {
-                "content": [{"type": "text", "text": json.dumps(payload, indent=2)}],
-                "structuredContent": payload,
-                "isError": False,
-            }
+        except BinaryInspectError as exc:
+            raise ValueError(str(exc)) from exc
+        return self._tool_response(bin_res.to_dict(), is_error=not bin_res.ok)
 
-        if name == "compile_code":
-            source_text = arguments.get("source_text")
-            if not isinstance(source_text, str):
-                raise ValueError("compile_code requires string 'source_text'")
-            req = CompileRequest(
-                source_text=source_text,
-                source_path=self._as_source_path(arguments.get("source_path")),
-                filetype=(
-                    str(arguments["filetype"]) if arguments.get("filetype") is not None else None
-                ),
-                compiler_id=str(arguments.get("compiler_id", "auto")),
-                extra_args=_as_str_tuple(arguments.get("extra_args")),
-                syntax=_as_syntax(arguments.get("syntax")),
-                demangle=_as_bool(arguments.get("demangle"), default=True, field_name="demangle"),
-                remarks=_as_remarks_mode(arguments.get("remarks"), default="off"),
-            )
-            res = compile_source(
-                req,
-                registry=self._registry,
-                trust_store=self._trust_store,
-                validate_extra_args=_validate_mcp_extra_args,
-                validate_adapter=_validate_mcp_adapter,
-            )
-            res_dict = res.to_dict()
-            return {
-                "content": [{"type": "text", "text": json.dumps(res_dict, indent=2)}],
-                "structuredContent": res_dict,
-                "isError": not res.ok,
-            }
+    def _tool_profile_hotspots(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        from vice_core.binary_inspect import BinaryInspectError, disassemble_binary_symbol
+        from vice_core.profile import (
+            ProfileSecurityError,
+            load_profile_file,
+            map_profile_samples,
+        )
+        from vice_core.schema import AsmLine
 
-        if name == "compare_compilers":
-            source_text = arguments.get("source_text")
-            if not isinstance(source_text, str):
-                raise ValueError("compare_compilers requires string 'source_text'")
-            src_path = self._as_source_path(arguments.get("source_path"))
-            ft = str(arguments["filetype"]) if arguments.get("filetype") is not None else None
-            syntax = _as_syntax(arguments.get("syntax"))
-            demangle = _as_bool(arguments.get("demangle"), default=True, field_name="demangle")
+        raw_path = arguments.get("path")
+        if not isinstance(raw_path, str) or not raw_path.strip() or "\x00" in raw_path:
+            raise ValueError("profile_hotspots requires a non-empty string 'path'")
+        fmt = arguments.get("format", "auto")
+        if fmt not in ("auto", "perf_script", "perf_annotate", "csv"):
+            raise ValueError("Invalid profile format")
+        sym_raw = arguments.get("symbol")
+        if sym_raw is not None and not isinstance(sym_raw, str):
+            raise ValueError("symbol must be a string")
+        symbol = sym_raw.strip() if isinstance(sym_raw, str) and sym_raw.strip() else None
+        top_raw = arguments.get("top_n", 20)
+        if not isinstance(top_raw, int) or isinstance(top_raw, bool) or top_raw < 1:
+            raise ValueError("top_n must be a positive integer")
+        capped_top = max(1, min(top_raw, 100))
 
-            left_req = CompileRequest(
-                source_text=source_text,
-                source_path=src_path,
-                filetype=ft,
-                compiler_id=str(arguments.get("left_compiler", "auto")),
-                extra_args=_as_str_tuple(arguments.get("left_args", ["-O0"])),
-                syntax=syntax,
-                demangle=demangle,
+        ws_root = self._workspace_root or Path.cwd().resolve()
+        try:
+            parsed_prof = load_profile_file(
+                raw_path.strip(),
+                workspace_root=ws_root,
+                fmt=fmt,
             )
-            right_req = CompileRequest(
-                source_text=source_text,
-                source_path=src_path,
-                filetype=ft,
-                compiler_id=str(arguments.get("right_compiler", "auto")),
-                extra_args=_as_str_tuple(arguments.get("right_args", ["-O3"])),
-                syntax=syntax,
-                demangle=demangle,
-            )
-            left_res = compile_source(
-                left_req,
-                registry=self._registry,
-                trust_store=self._trust_store,
-                validate_extra_args=_validate_mcp_extra_args,
-                validate_adapter=_validate_mcp_adapter,
-            )
-            right_res = compile_source(
-                right_req,
-                registry=self._registry,
-                trust_store=self._trust_store,
-                validate_extra_args=_validate_mcp_extra_args,
-                validate_adapter=_validate_mcp_adapter,
-            )
-            diff_dict = semantic_diff(
-                [line.text for line in left_res.lines],
-                [line.text for line in right_res.lines],
-            ).to_dict()
-            compare_payload: dict[str, Any] = {
-                "left": left_res.to_dict(),
-                "right": right_res.to_dict(),
-                "semantic_diff": diff_dict,
-            }
-            return {
-                "content": [{"type": "text", "text": json.dumps(compare_payload, indent=2)}],
-                "structuredContent": compare_payload,
-                "isError": not (left_res.ok and right_res.ok),
-            }
+        except (ProfileSecurityError, ValueError) as exc:
+            raise ValueError(str(exc)) from exc
 
-        if name == "compare_implementations":
-            code_a = arguments.get("code_a")
-            code_b = arguments.get("code_b")
-            if not isinstance(code_a, str) or not isinstance(code_b, str):
-                raise ValueError("compare_implementations requires string 'code_a' and 'code_b'")
-            mcpu = _as_safe_mcpu(arguments.get("mcpu"))
-            cmp_mca_args: tuple[str, ...] = (f"-mcpu={mcpu}",) if mcpu else ()
-            max_reg_raw = arguments.get("max_regression_pct")
-            max_reg: float | None = None
-            if max_reg_raw is not None:
-                if isinstance(max_reg_raw, bool) or not isinstance(max_reg_raw, (int, float)):
-                    raise ValueError("max_regression_pct must be a number")
-                max_reg = float(max_reg_raw)
-            diff_res = compare_code_versions(
-                left_code=code_a,
-                right_code=code_b,
-                left_label=str(arguments.get("label_a", "before")),
-                right_label=str(arguments.get("label_b", "after")),
-                compiler_id=str(arguments.get("compiler_id", "auto")),
-                extra_args=_as_str_tuple(arguments.get("extra_args")),
-                filetype=(
-                    str(arguments["filetype"]) if arguments.get("filetype") is not None else None
-                ),
-                syntax=_as_syntax(arguments.get("syntax")),
-                demangle=_as_bool(arguments.get("demangle"), default=True, field_name="demangle"),
-                include_mca=_as_bool(
-                    arguments.get("include_mca"), default=False, field_name="include_mca"
-                ),
-                mca_args=cmp_mca_args,
-                fail_on_regression_pct=max_reg,
-                registry=self._registry,
-                trust_store=self._trust_store,
-                validate_extra_args=_validate_mcp_extra_args,
-                validate_adapter=_validate_mcp_adapter,
-            )
-            payload_cmp: dict[str, Any] = {
-                **diff_res.to_dict(),
-                "markdown": format_markdown_report(diff_res),
-            }
-            return {
-                "content": [{"type": "text", "text": json.dumps(payload_cmp, indent=2)}],
-                "structuredContent": payload_cmp,
-                "isError": not diff_res.ok,
-            }
-
-        if name == "analyze_performance":
-            source_text = arguments.get("source_text")
-            if not isinstance(source_text, str):
-                raise ValueError("analyze_performance requires string 'source_text'")
-            src_path = self._as_source_path(arguments.get("source_path"))
-            ft = str(arguments.get("filetype", "cpp"))
-            compiler_id = str(arguments.get("compiler_id", "clang"))
-            base_args = _as_str_tuple(arguments.get("extra_args", ["-O2"]))
-            mcpu = _as_safe_mcpu(arguments.get("mcpu"))
-            pattern = _as_safe_remarks_pattern(arguments.get("remarks_pattern"))
-            remarks_mode = _as_remarks_mode(
-                arguments.get("remarks"), default="all", allow_off=False
-            )
-            syntax = _as_syntax(arguments.get("syntax"))
-            demangle = _as_bool(arguments.get("demangle"), default=True, field_name="demangle")
-
-            # Remarks come from the same opt-in Schema v1.x pipeline as editors
-            # (parsers/opt_remarks.py): no ad-hoc -Rpass flags or note scraping.
-            comp_res = compile_source(
-                CompileRequest(
-                    source_text=source_text,
-                    source_path=src_path,
-                    filetype=ft,
-                    compiler_id=compiler_id,
-                    extra_args=base_args,
-                    syntax=syntax,
-                    demangle=demangle,
-                    remarks=remarks_mode,
-                ),
-                registry=self._registry,
-                trust_store=self._trust_store,
-                validate_extra_args=_validate_mcp_extra_args,
-                validate_adapter=_validate_mcp_adapter,
-            )
-
-            perf_mca_args: tuple[str, ...] = (*base_args, f"-mcpu={mcpu}") if mcpu else base_args
-            mca_res = compile_source(
-                CompileRequest(
-                    source_text=source_text,
-                    source_path=src_path,
-                    filetype=ft,
-                    compiler_id="llvm-mca",
-                    extra_args=perf_mca_args,
-                    syntax=syntax,
-                    demangle=demangle,
-                ),
-                registry=self._registry,
-                trust_store=self._trust_store,
-                validate_extra_args=_validate_mcp_extra_args,
-                validate_adapter=_validate_mcp_adapter,
-            )
-            mca_metrics = (
-                extract_mca_metrics([ln.text for ln in mca_res.lines]) if mca_res.ok else None
-            )
-            metrics = extract_codegen_metrics(comp_res, mca=mca_metrics) if comp_res.ok else None
-            selected = [r for r in comp_res.remarks if _match_remarks_pattern(r.pass_name, pattern)]
-            perf_payload: dict[str, Any] = {
-                "ok": comp_res.ok,
-                "compiler": comp_res.compiler.to_dict(),
-                "metrics": metrics.to_dict() if metrics else None,
-                "remarks": [r.to_dict() for r in selected],
-                "remarks_summary": summarize_remarks(selected),
-                "files": list(comp_res.files),
-                "diagnostics": [d.to_dict() for d in comp_res.diagnostics],
-                "mca_available": mca_res.ok,
-                "mca_report_preview": [ln.text for ln in mca_res.lines[:40]] if mca_res.ok else [],
-                "error": None if comp_res.ok else (comp_res.error_kind or "compile_error"),
-            }
-            return {
-                "content": [{"type": "text", "text": json.dumps(perf_payload, indent=2)}],
-                "structuredContent": perf_payload,
-                "isError": not comp_res.ok,
-            }
-
-        if name == "explain_opcode":
-            mnemonic = arguments.get("mnemonic")
-            if not isinstance(mnemonic, str) or not mnemonic.strip():
-                raise ValueError("explain_opcode requires a non-empty string 'mnemonic'")
-            arch = str(arguments.get("arch", "auto"))
-            comp_raw = arguments.get("compiler_id")
-            comp_id = comp_raw if isinstance(comp_raw, str) else None
-            tgt_raw = arguments.get("target")
-            target = tgt_raw if isinstance(tgt_raw, str) else None
-            info = explain_opcode(mnemonic, arch=arch, compiler_id=comp_id, target=target)
-            explain_payload: dict[str, Any] = (
-                {"found": False, "query": mnemonic}
-                if info is None
-                else {"found": True, **info.to_dict(), "lines": info.format_lines()}
-            )
-            return {
-                "content": [{"type": "text", "text": json.dumps(explain_payload, indent=2)}],
-                "structuredContent": explain_payload,
-                "isError": False,
-            }
-
-        if name == "inspect_binary":
-            from vice_core.binary_inspect import (
-                BinaryInspectError,
-                disassemble_binary_symbol,
-                list_binary_symbols,
-            )
-
-            raw_path = arguments.get("path")
-            if not isinstance(raw_path, str) or not raw_path.strip():
-                raise ValueError("inspect_binary requires a non-empty string 'path'")
-            confined_path = self._confine_regular_file(raw_path, field_name="path")
-            sym_raw = arguments.get("symbol")
-            symbol = sym_raw.strip() if isinstance(sym_raw, str) and sym_raw.strip() else None
-            syntax = _as_syntax(arguments.get("syntax"))
-            demangle = _as_bool(arguments.get("demangle"), default=True, field_name="demangle")
-            max_lines_raw = arguments.get("max_lines", 500)
-            if not isinstance(max_lines_raw, int) or isinstance(max_lines_raw, bool):
-                raise ValueError("max_lines must be an integer")
-            capped_lines = max(1, min(max_lines_raw, 2000))
+        asm_lines: tuple[AsmLine, ...] = ()
+        files: tuple[str, ...] = ()
+        bin_raw = arguments.get("binary_path")
+        if bin_raw is not None:
+            if not isinstance(bin_raw, str) or not bin_raw.strip():
+                raise ValueError("binary_path must be a non-empty string")
+            confined_bin = self._confine_regular_file(bin_raw, field_name="binary_path")
             try:
-                if symbol is None:
-                    bin_res = list_binary_symbols(confined_path, demangle=demangle, max_symbols=500)
-                else:
-                    bin_res = disassemble_binary_symbol(
-                        confined_path,
-                        symbol,
-                        syntax=syntax,
-                        demangle=demangle,
-                        max_lines=capped_lines,
-                        workspace_root=self._workspace_root,
-                        confine_root=self._workspace_root,
-                    )
+                dis = disassemble_binary_symbol(
+                    confined_bin,
+                    symbol or "*",
+                    max_lines=2000,
+                    workspace_root=ws_root,
+                    confine_root=ws_root,
+                )
+                if dis.ok:
+                    asm_lines = dis.lines
+                    files = dis.files
             except BinaryInspectError as exc:
                 raise ValueError(str(exc)) from exc
-            bin_payload = bin_res.to_dict()
-            return {
-                "content": [{"type": "text", "text": json.dumps(bin_payload, indent=2)}],
-                "structuredContent": bin_payload,
-                "isError": not bin_res.ok,
-            }
 
-        if name == "profile_hotspots":
-            from vice_core.binary_inspect import BinaryInspectError, disassemble_binary_symbol
-            from vice_core.profile import (
-                ProfileSecurityError,
-                load_profile_file,
-                map_profile_samples,
+        prof_report = map_profile_samples(
+            parsed_prof,
+            asm_lines=asm_lines,
+            files=files,
+            symbol_filter=symbol,
+            top_n=capped_top,
+        )
+        return self._tool_response(prof_report.to_dict(), is_error=not prof_report.ok)
+
+    def _tool_binary_size(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        from vice_core.binary_size import (
+            BinarySizeError,
+            analyze_binary_size,
+            diff_binary_sizes,
+        )
+
+        raw_path = arguments.get("path")
+        if not isinstance(raw_path, str) or not raw_path.strip() or "\x00" in raw_path:
+            raise ValueError("binary_size requires a non-empty string 'path'")
+        demangle = _as_bool(arguments.get("demangle"), default=True, field_name="demangle")
+        alloc_only = _as_bool(arguments.get("alloc_only"), default=False, field_name="alloc_only")
+        ws_root = self._workspace_root or Path.cwd().resolve()
+        try:
+            base_rep = analyze_binary_size(
+                raw_path.strip(),
+                workspace_root=ws_root,
+                demangle=demangle,
+                alloc_only=alloc_only,
+                max_symbols=500,
             )
-
-            raw_path = arguments.get("path")
-            if not isinstance(raw_path, str) or not raw_path.strip() or "\x00" in raw_path:
-                raise ValueError("profile_hotspots requires a non-empty string 'path'")
-            fmt = arguments.get("format", "auto")
-            if fmt not in ("auto", "perf_script", "perf_annotate", "csv"):
-                raise ValueError("Invalid profile format")
-            sym_raw = arguments.get("symbol")
-            if sym_raw is not None and not isinstance(sym_raw, str):
-                raise ValueError("symbol must be a string")
-            symbol = sym_raw.strip() if isinstance(sym_raw, str) and sym_raw.strip() else None
-            top_raw = arguments.get("top_n", 20)
-            if not isinstance(top_raw, int) or isinstance(top_raw, bool) or top_raw < 1:
-                raise ValueError("top_n must be a positive integer")
-            capped_top = max(1, min(top_raw, 100))
-
-            ws_root = self._workspace_root or Path.cwd().resolve()
-            try:
-                parsed_prof = load_profile_file(
-                    raw_path.strip(),
-                    workspace_root=ws_root,
-                    fmt=fmt,
-                )
-            except (ProfileSecurityError, ValueError) as exc:
-                raise ValueError(str(exc)) from exc
-
-            from vice_core.schema import AsmLine
-
-            asm_lines: tuple[AsmLine, ...] = ()
-            files: tuple[str, ...] = ()
-            bin_raw = arguments.get("binary_path")
-            if bin_raw is not None:
-                if not isinstance(bin_raw, str) or not bin_raw.strip():
-                    raise ValueError("binary_path must be a non-empty string")
-                confined_bin = self._confine_regular_file(bin_raw, field_name="binary_path")
-                try:
-                    dis = disassemble_binary_symbol(
-                        confined_bin,
-                        symbol or "*",
-                        max_lines=2000,
-                        workspace_root=ws_root,
-                        confine_root=ws_root,
-                    )
-                    if dis.ok:
-                        asm_lines = dis.lines
-                        files = dis.files
-                except BinaryInspectError as exc:
-                    raise ValueError(str(exc)) from exc
-
-            prof_report = map_profile_samples(
-                parsed_prof,
-                asm_lines=asm_lines,
-                files=files,
-                symbol_filter=symbol,
-                top_n=capped_top,
-            )
-            prof_payload = prof_report.to_dict()
-            return {
-                "content": [{"type": "text", "text": json.dumps(prof_payload, indent=2)}],
-                "structuredContent": prof_payload,
-                "isError": not prof_report.ok,
-            }
-
-        if name == "binary_size":
-            from vice_core.binary_size import (
-                BinarySizeError,
-                analyze_binary_size,
-                diff_binary_sizes,
-            )
-
-            raw_path = arguments.get("path")
-            if not isinstance(raw_path, str) or not raw_path.strip() or "\x00" in raw_path:
-                raise ValueError("binary_size requires a non-empty string 'path'")
-            demangle = _as_bool(arguments.get("demangle"), default=True, field_name="demangle")
-            alloc_only = _as_bool(
-                arguments.get("alloc_only"), default=False, field_name="alloc_only"
-            )
-            ws_root = self._workspace_root or Path.cwd().resolve()
-            try:
-                base_rep = analyze_binary_size(
-                    raw_path.strip(),
+            diff_raw = arguments.get("diff_path")
+            if diff_raw is not None:
+                if not isinstance(diff_raw, str) or not diff_raw.strip():
+                    raise ValueError("diff_path must be a non-empty string")
+                cand_rep = analyze_binary_size(
+                    diff_raw.strip(),
                     workspace_root=ws_root,
                     demangle=demangle,
                     alloc_only=alloc_only,
                     max_symbols=500,
                 )
-                diff_raw = arguments.get("diff_path")
-                if diff_raw is not None:
-                    if not isinstance(diff_raw, str) or not diff_raw.strip():
-                        raise ValueError("diff_path must be a non-empty string")
-                    cand_rep = analyze_binary_size(
-                        diff_raw.strip(),
-                        workspace_root=ws_root,
-                        demangle=demangle,
-                        alloc_only=alloc_only,
-                        max_symbols=500,
-                    )
-                    payload = diff_binary_sizes(base_rep, cand_rep).to_dict()
-                    ok_flag = bool(payload.get("ok"))
-                else:
-                    payload = base_rep.to_dict()
-                    ok_flag = base_rep.ok
-            except BinarySizeError as exc:
-                raise ValueError(str(exc)) from exc
-            return {
-                "content": [{"type": "text", "text": json.dumps(payload, indent=2)}],
-                "structuredContent": payload,
-                "isError": not ok_flag,
-            }
-
-        raise KeyError(f"Unknown MCP tool: {name!r}")
+                payload = diff_binary_sizes(base_rep, cand_rep).to_dict()
+                ok_flag = bool(payload.get("ok"))
+            else:
+                payload = base_rep.to_dict()
+                ok_flag = base_rep.ok
+        except BinarySizeError as exc:
+            raise ValueError(str(exc)) from exc
+        return self._tool_response(payload, is_error=not ok_flag)
 
     def handle_line(self, raw_line: bytes, out: BinaryIO) -> None:
         text = raw_line.decode("utf-8", errors="replace").strip()

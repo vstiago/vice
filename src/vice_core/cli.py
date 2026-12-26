@@ -8,23 +8,62 @@ import os
 import sys
 from collections.abc import Sequence
 from pathlib import Path
-from typing import cast
+from typing import TYPE_CHECKING, Any, cast
 
 from vice_core import __version__
-from vice_core.codegen_diff import (
-    compare_code_versions,
-    format_markdown_report,
-    format_text_report,
-)
-from vice_core.compile_db import split_command_line
-from vice_core.config import SecurityBoundaryError, WorkspaceTrustStore
-from vice_core.demangle import get_default_demangler
-from vice_core.mcp_server import McpServer, clear_trust_exec_env
-from vice_core.opcodes import explain_opcode
-from vice_core.opt_pipeline import run_opt_pipeline
-from vice_core.registry import CompilerRegistry, compile_source
-from vice_core.rpc import RpcServer
-from vice_core.schema import CompilationResult, CompileRequest, RemarksMode, SyntaxFlavor
+
+if TYPE_CHECKING:
+    from vice_core.schema import CompilationResult, RemarksMode, SyntaxFlavor
+
+# Populated lazily on first use so `vice --help` / `vice serve` avoid importing
+# heavy subcommand graphs; remains directly patchable by tests.
+CompilerRegistry: Any = None
+compile_source: Any = None
+McpServer: Any = None
+
+
+def _get_registry_cls() -> Any:
+    if CompilerRegistry is not None:
+        return CompilerRegistry
+    from vice_core.registry import CompilerRegistry as RegistryCls
+
+    return RegistryCls
+
+
+def _get_compile_source() -> Any:
+    if compile_source is not None:
+        return compile_source
+    from vice_core.registry import compile_source as fn
+
+    return fn
+
+
+def _read_source_input(
+    file_arg: str | None,
+    *,
+    label: str,
+    stdin_source_path: str | None = None,
+) -> tuple[str, str | None] | None:
+    """Read source text from stdin (``None``/``'-'``) or a file path; ``None`` on error."""
+    if file_arg is None or file_arg == "-":
+        return sys.stdin.read(), stdin_source_path
+    path = Path(file_arg)
+    if not path.is_file():
+        print(f"{label}: source file not found: {path}", file=sys.stderr)
+        return None
+    return path.read_text(encoding="utf-8"), str(path)
+
+
+def _parse_extra_args(raw_groups: Sequence[str] | None) -> list[str]:
+    """Split repeated ``--args`` strings into a flat argument list."""
+    if not raw_groups:
+        return []
+    from vice_core.compile_db import split_command_line
+
+    extra_args: list[str] = []
+    for raw_arg_group in raw_groups:
+        extra_args.extend(split_command_line(raw_arg_group))
+    return extra_args
 
 
 def _format_text_result(result: CompilationResult) -> str:
@@ -39,21 +78,13 @@ def _format_text_result(result: CompilationResult) -> str:
 
 
 def _cmd_compile(args: argparse.Namespace) -> int:
-    source_path: str | None = None
-    if args.file is None or args.file == "-":
-        source_text = sys.stdin.read()
-        source_path = args.source_path
-    else:
-        path = Path(args.file)
-        if not path.is_file():
-            print(f"vice: source file not found: {path}", file=sys.stderr)
-            return 2
-        source_text = path.read_text(encoding="utf-8")
-        source_path = str(path)
+    from vice_core.schema import CompileRequest
 
-    extra_args: list[str] = []
-    for raw_arg_group in args.args or []:
-        extra_args.extend(split_command_line(raw_arg_group))
+    loaded = _read_source_input(args.file, label="vice", stdin_source_path=args.source_path)
+    if loaded is None:
+        return 2
+    source_text, source_path = loaded
+    extra_args = _parse_extra_args(args.args)
 
     req = CompileRequest(
         source_text=source_text,
@@ -61,16 +92,16 @@ def _cmd_compile(args: argparse.Namespace) -> int:
         filetype=args.filetype,
         compiler_id=args.compiler,
         extra_args=tuple(extra_args),
-        syntax=cast(SyntaxFlavor, args.syntax),
+        syntax=cast("SyntaxFlavor", args.syntax),
         demangle=not args.no_demangle,
         filter_directives=not args.keep_directives,
         filter_comments=not args.keep_comments,
         filter_unused_labels=not args.keep_unused_labels,
         timeout_ms=args.timeout_ms,
-        remarks=cast(RemarksMode, args.remarks),
+        remarks=cast("RemarksMode", args.remarks),
     )
 
-    result = compile_source(req)
+    result = _get_compile_source()(req)
 
     if args.format == "json":
         indent = 2 if args.pretty else None
@@ -89,7 +120,9 @@ def _cmd_compile(args: argparse.Namespace) -> int:
 
 
 def _cmd_list_compilers(args: argparse.Namespace) -> int:
-    reg = CompilerRegistry()
+    from vice_core.demangle import get_default_demangler
+
+    reg = _get_registry_cls()()
     compilers = reg.list_compilers()
     if args.format == "json":
         payload = {
@@ -113,6 +146,8 @@ def _cmd_list_compilers(args: argparse.Namespace) -> int:
 
 
 def _cmd_trust(args: argparse.Namespace) -> int:
+    from vice_core.config import SecurityBoundaryError, WorkspaceTrustStore
+
     store = WorkspaceTrustStore()
     if args.list:
         entries = store.list_trusted()
@@ -146,20 +181,30 @@ def _cmd_trust(args: argparse.Namespace) -> int:
 
 
 def _cmd_serve(_args: argparse.Namespace) -> int:
+    from vice_core.rpc import RpcServer
+
     return RpcServer().serve_stdio()
 
 
 def _cmd_mcp(args: argparse.Namespace) -> int:
+    from vice_core.mcp_server import clear_trust_exec_env
+
     root = args.workspace_root or os.getcwd()
     if not os.path.isdir(root):
         print(f"vice mcp: --workspace-root is not a directory: {root}", file=sys.stderr)
         return 2
     clear_trust_exec_env()
     allow_plugins = bool(getattr(args, "allow_plugins", False))
-    return McpServer(workspace_root=root, allow_plugins=allow_plugins).serve_stdio()
+    if McpServer is not None:
+        return int(McpServer(workspace_root=root, allow_plugins=allow_plugins).serve_stdio())
+    from vice_core.mcp_server import McpServer as ServerCls
+
+    return int(ServerCls(workspace_root=root, allow_plugins=allow_plugins).serve_stdio())
 
 
 def _cmd_explain(args: argparse.Namespace) -> int:
+    from vice_core.opcodes import explain_opcode
+
     info = explain_opcode(args.mnemonic, arch=args.arch, compiler_id=args.compiler)
     if info is None:
         if args.format == "json":
@@ -177,21 +222,13 @@ def _cmd_explain(args: argparse.Namespace) -> int:
 
 
 def _cmd_passes(args: argparse.Namespace) -> int:
-    source_path: str | None = None
-    if args.file is None or args.file == "-":
-        source_text = sys.stdin.read()
-        source_path = args.source_path
-    else:
-        path = Path(args.file)
-        if not path.is_file():
-            print(f"vice passes: source file not found: {path}", file=sys.stderr)
-            return 2
-        source_text = path.read_text(encoding="utf-8")
-        source_path = str(path)
+    from vice_core.opt_pipeline import run_opt_pipeline
 
-    extra_args: list[str] = []
-    for raw_arg_group in args.args or []:
-        extra_args.extend(split_command_line(raw_arg_group))
+    loaded = _read_source_input(args.file, label="vice passes", stdin_source_path=args.source_path)
+    if loaded is None:
+        return 2
+    source_text, source_path = loaded
+    extra_args = _parse_extra_args(args.args)
 
     result = run_opt_pipeline(
         source_text=source_text,
@@ -226,6 +263,11 @@ def _cmd_passes(args: argparse.Namespace) -> int:
 
 
 def _cmd_diff(args: argparse.Namespace) -> int:
+    from vice_core.codegen_diff import (
+        compare_code_versions,
+        format_markdown_report,
+        format_text_report,
+    )
     from vice_core.git_source import GitSourceError, read_file_at_git_ref
 
     left_path = Path(args.left)
@@ -263,9 +305,7 @@ def _cmd_diff(args: argparse.Namespace) -> int:
         right_code = right_path.read_text(encoding="utf-8")
         right_label = right_path.name
 
-    extra_args: list[str] = []
-    for raw_arg_group in args.args or []:
-        extra_args.extend(split_command_line(raw_arg_group))
+    extra_args = _parse_extra_args(args.args)
 
     mca_args: list[str] = []
     if args.mcpu:
@@ -281,7 +321,7 @@ def _cmd_diff(args: argparse.Namespace) -> int:
         compiler_id=args.compiler,
         extra_args=extra_args,
         filetype=args.filetype,
-        syntax=cast(SyntaxFlavor, args.syntax),
+        syntax=cast("SyntaxFlavor", args.syntax),
         demangle=not args.no_demangle,
         include_mca=bool(args.mca),
         mca_args=mca_args,
@@ -505,26 +545,19 @@ def _cmd_ci_check(args: argparse.Namespace) -> int:
 
 def _cmd_cost(args: argparse.Namespace) -> int:
     from vice_core.parsers.llvm_mca import McaInstructionMetric, parse_llvm_mca_metrics
+    from vice_core.schema import CompileRequest
     from vice_core.source_cost import (
         compute_source_cost,
         format_source_cost_markdown,
         format_source_cost_text,
     )
 
-    source_path: str | None = None
-    if args.file is None or args.file == "-":
-        source_text = sys.stdin.read()
-    else:
-        path = Path(args.file)
-        if not path.is_file():
-            print(f"vice cost: source file not found: {path}", file=sys.stderr)
-            return 2
-        source_text = path.read_text(encoding="utf-8")
-        source_path = str(path)
-
-    extra_args: list[str] = []
-    for raw_arg_group in args.args or []:
-        extra_args.extend(split_command_line(raw_arg_group))
+    loaded = _read_source_input(args.file, label="vice cost")
+    if loaded is None:
+        return 2
+    source_text, source_path = loaded
+    extra_args = _parse_extra_args(args.args)
+    compile_fn = _get_compile_source()
 
     req = CompileRequest(
         source_text=source_text,
@@ -532,11 +565,11 @@ def _cmd_cost(args: argparse.Namespace) -> int:
         filetype=args.lang,
         compiler_id=args.compiler,
         extra_args=tuple(extra_args),
-        syntax=cast(SyntaxFlavor, args.syntax),
+        syntax=cast("SyntaxFlavor", args.syntax),
         demangle=not args.no_demangle,
         timeout_ms=args.timeout_ms,
     )
-    res = compile_source(req)
+    res = compile_fn(req)
     mca_metrics: tuple[McaInstructionMetric, ...] = ()
     if args.mca and res.ok:
         mca_req = CompileRequest(
@@ -545,11 +578,11 @@ def _cmd_cost(args: argparse.Namespace) -> int:
             filetype=args.lang,
             compiler_id="llvm-mca",
             extra_args=tuple(extra_args),
-            syntax=cast(SyntaxFlavor, args.syntax),
+            syntax=cast("SyntaxFlavor", args.syntax),
             demangle=not args.no_demangle,
             timeout_ms=args.timeout_ms,
         )
-        mca_res = compile_source(mca_req)
+        mca_res = compile_fn(mca_req)
         if mca_res.ok:
             mca_metrics = parse_llvm_mca_metrics("\n".join(ln.text for ln in mca_res.lines))
         else:
@@ -583,22 +616,13 @@ def _cmd_matrix(args: argparse.Namespace) -> int:
         select_default_matrix_compilers,
     )
 
-    source_path: str | None = None
-    if args.file is None or args.file == "-":
-        source_text = sys.stdin.read()
-    else:
-        path = Path(args.file)
-        if not path.is_file():
-            print(f"vice matrix: source file not found: {path}", file=sys.stderr)
-            return 2
-        source_text = path.read_text(encoding="utf-8")
-        source_path = str(path)
+    loaded = _read_source_input(args.file, label="vice matrix")
+    if loaded is None:
+        return 2
+    source_text, source_path = loaded
+    extra_args = _parse_extra_args(args.args)
 
-    extra_args: list[str] = []
-    for raw_arg_group in args.args or []:
-        extra_args.extend(split_command_line(raw_arg_group))
-
-    reg = CompilerRegistry()
+    reg = _get_registry_cls()()
     if args.discover:
         register_discovered_toolchains(reg, discover_versioned_toolchains())
 
@@ -642,7 +666,7 @@ def _cmd_matrix(args: argparse.Namespace) -> int:
         entries,
         source_path=source_path,
         filetype=args.lang,
-        syntax=cast(SyntaxFlavor, args.syntax),
+        syntax=cast("SyntaxFlavor", args.syntax),
         demangle=not args.no_demangle,
         include_mca=args.mca,
         timeout_ms=args.timeout_ms,
