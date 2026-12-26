@@ -60,7 +60,15 @@ def read_file_at_git_ref(
     effective_timeout_ms = max(500, timeout_ms)
 
     top_res = run_captured_subprocess(
-        [git_exe, "-C", str(parent_dir), "-c", "core.fsmonitor=false", "rev-parse", "--show-toplevel"],
+        [
+            git_exe,
+            "-C",
+            str(parent_dir),
+            "-c",
+            "core.fsmonitor=false",
+            "rev-parse",
+            "--show-toplevel",
+        ],
         timeout_ms=effective_timeout_ms,
         max_output_bytes=_MAX_GIT_TOPLEVEL_BYTES,
         max_stderr_bytes=_MAX_GIT_STDERR_BYTES,
@@ -88,7 +96,16 @@ def read_file_at_git_ref(
 
     spec = f"{safe_ref}:{rel_posix}"
     show_res = run_captured_subprocess(
-        [git_exe, "-C", str(repo_root), "-c", "core.fsmonitor=false", "show", "--no-textconv", spec],
+        [
+            git_exe,
+            "-C",
+            str(repo_root),
+            "-c",
+            "core.fsmonitor=false",
+            "show",
+            "--no-textconv",
+            spec,
+        ],
         timeout_ms=effective_timeout_ms,
         max_output_bytes=_MAX_GIT_STDOUT_BYTES,
         max_stderr_bytes=_MAX_GIT_STDERR_BYTES,

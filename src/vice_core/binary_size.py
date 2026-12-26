@@ -346,5 +346,7 @@ def format_size_diff_markdown(diff: SizeDiffReport) -> str:
     ]
     for d in diff.section_deltas:
         ds = "+" if d.delta_bytes > 0 else ""
-        lines.append(f"| {md_code(d.name)} | {d.base_bytes} | {d.cand_bytes} | {ds}{d.delta_bytes} |")
+        lines.append(
+            f"| {md_code(d.name)} | {d.base_bytes} | {d.cand_bytes} | {ds}{d.delta_bytes} |"
+        )
     return "\n".join(lines) + "\n"
