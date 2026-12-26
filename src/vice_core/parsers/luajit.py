@@ -44,7 +44,8 @@ def parse_luajit_bytecode(raw_text: str, *, primary_file: str = "<stdin>") -> Pa
         if m_insn is not None:
             ln_str = m_insn.group("line")
             if ln_str is not None:
-                cur_line = int(ln_str, 10)
+                line_num = int(ln_str, 10)
+                cur_line = line_num if line_num > 0 else None
             pc = m_insn.group("pc")
             op = m_insn.group("op")
             rest = m_insn.group("rest").rstrip()

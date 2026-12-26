@@ -91,8 +91,12 @@ def parse_preprocessed_output(
             in_system_header = is_builtin or ("3" in flags)
             if not in_system_header:
                 _flush_skipped()
-                cur_file_id = _file_id(fname)
-                cur_line = line_num
+                if line_num > 0:
+                    cur_file_id = _file_id(fname)
+                    cur_line = line_num
+                else:
+                    cur_file_id = None
+                    cur_line = None
             else:
                 cur_file_id = None
                 cur_line = None
@@ -119,8 +123,12 @@ def parse_preprocessed_output(
                 asm_line=len(out_lines) + 1,
                 text=text,
                 kind=kind,
-                source_file_id=cur_file_id,
-                source_line=cur_line if cur_file_id is not None else None,
+                source_file_id=cur_file_id if cur_line is not None and cur_line > 0 else None,
+                source_line=(
+                    cur_line
+                    if cur_file_id is not None and cur_line is not None and cur_line > 0
+                    else None
+                ),
             )
         )
         if cur_line is not None:

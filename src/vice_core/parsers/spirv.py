@@ -70,8 +70,13 @@ def parse_spirv_disassembly(
         if m_line is not None:
             fid_tok = m_line.group("fid")
             cur_fid = string_id_to_int.get(fid_tok)
-            cur_line = int(m_line.group("line"), 10)
-            cur_col = int(m_line.group("col"), 10)
+            line_num = int(m_line.group("line"), 10)
+            if line_num > 0:
+                cur_line = line_num
+                cur_col = int(m_line.group("col"), 10)
+            else:
+                cur_line = None
+                cur_col = None
             continue
 
         if stripped == "OpNoLine":
@@ -105,7 +110,8 @@ def parse_spirv_disassembly(
     lines: list[AsmLine] = []
     for text, kind, r_fid, s_line, s_col in entries:
         mapped_fid = raw_to_idx.get(r_fid) if r_fid is not None else None
-        if mapped_fid is None:
+        if mapped_fid is None or s_line is None or s_line < 1:
+            mapped_fid = None
             s_line = None
             s_col = None
         lines.append(
