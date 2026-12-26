@@ -540,3 +540,38 @@ def test_probe_tool_version_cached_reuses_cache(
     assert len(calls) == 1
     assert calls[0] == [str(exe), "-v"]
     process_utils.clear_probe_cache()
+
+
+def test_accepts_kwarg_invalidates_on_method_change(monkeypatch: pytest.MonkeyPatch) -> None:
+    from vice_core.registry import _accepts_kwarg
+
+    class _Dummy:
+        def execute(self, x: int, *, project_args: tuple[str, ...] = ()) -> int:
+            return x
+
+    assert _accepts_kwarg(_Dummy, "execute", "project_args") is True
+
+    def _without_kwarg(self: Any, x: int) -> int:
+        return x
+
+    monkeypatch.setattr(_Dummy, "execute", _without_kwarg)
+    assert _accepts_kwarg(_Dummy, "execute", "project_args") is False
+
+    def _with_kwargs(self: Any, x: int, **kwargs: Any) -> int:
+        return x
+
+    monkeypatch.setattr(_Dummy, "execute", _with_kwargs)
+    assert _accepts_kwarg(_Dummy, "execute", "project_args") is True
+
+    # Non-weakrefable callable must still work without raising.
+    class _Unweakrefable:
+        __slots__ = ()
+
+        def __call__(self, x: int, *, project_args: tuple[str, ...] = ()) -> int:
+            return x
+
+    monkeypatch.setattr(_Dummy, "execute", _Unweakrefable())
+    assert _accepts_kwarg(_Dummy, "execute", "project_args") is True
+
+    monkeypatch.undo()
+    assert _accepts_kwarg(_Dummy, "execute", "project_args") is True
