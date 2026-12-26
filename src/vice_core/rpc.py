@@ -175,6 +175,7 @@ class RpcServer:
             "opt_pipeline": self._handle_opt_pipeline,
             "cancel": self._handle_cancel,
             "trust": self._handle_trust,
+            "discover_untrusted": self._handle_discover_untrusted,
             "diff": self._handle_diff,
             "explain_opcode": self._handle_explain_opcode,
             "cfg_layout": self._handle_cfg_layout,
@@ -617,6 +618,49 @@ class RpcServer:
             self._send_error(out, req_id, ERR_INVALID_PARAMS, str(exc))
             return True
         self._send_result(out, req_id, {"trusted": True, "path": raw_path, "sha256": digest})
+        return True
+
+    def _handle_discover_untrusted(
+        self, out: BinaryIO, req_id: int | str | None, params: Mapping[str, Any]
+    ) -> bool:
+        raw_path = params.get("path")
+        if not isinstance(raw_path, str) or not raw_path:
+            self._send_error(
+                out, req_id, ERR_INVALID_PARAMS, "discover_untrusted requires a 'path' string"
+            )
+            return True
+        from vice_core.compile_db import MAX_DB_BYTES, find_all_compile_commands
+        from vice_core.config import find_project_config_file, is_symlink_path
+
+        raw = Path(raw_path)
+        if not raw.exists():
+            self._send_result(out, req_id, {"untrusted": [], "candidates": []})
+            return True
+        start = raw.parent if raw.is_file() else raw
+        all_candidates: list[Path] = []
+        untrusted: list[Path] = []
+
+        cfg_path = find_project_config_file(start)
+        if cfg_path is not None and not is_symlink_path(cfg_path):
+            all_candidates.append(cfg_path)
+            if self._trust_store.read_trusted_bytes(cfg_path) is None:
+                untrusted.append(cfg_path)
+
+        for db_path in find_all_compile_commands(start):
+            if is_symlink_path(db_path):
+                continue
+            all_candidates.append(db_path)
+            if self._trust_store.read_trusted_bytes(db_path, max_bytes=MAX_DB_BYTES) is None:
+                untrusted.append(db_path)
+
+        self._send_result(
+            out,
+            req_id,
+            {
+                "untrusted": [str(p) for p in untrusted],
+                "candidates": [str(p) for p in all_candidates],
+            },
+        )
         return True
 
     def _handle_diff(

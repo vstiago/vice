@@ -519,7 +519,8 @@ def _load_project_context(
                 severity="note",
                 message=(
                     f"Untrusted project config ignored: {untrusted_vice_toml}. "
-                    "Run :ViceTrust to allow project flags."
+                    "Run `vice trust <path>` or your editor's trust command "
+                    "to allow project flags."
                 ),
             )
         )
@@ -568,7 +569,8 @@ def _load_project_context(
                 severity="note",
                 message=(
                     f"Untrusted compile_commands.json ignored: {untrusted_db}. "
-                    "Run :ViceTrust to allow project compile flags."
+                    "Run `vice trust <path>` or your editor's trust command "
+                    "to allow project compile flags."
                 ),
             )
         )
