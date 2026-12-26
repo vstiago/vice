@@ -53,12 +53,14 @@ def _walk_ast(
     depth: int = 0,
     max_nodes: int | None = None,
     cancel_event: threading.Event | None = None,
+    _emitted: list[int] | None = None,
 ) -> None:
     if cancel_event is not None and cancel_event.is_set():
         raise InterruptedError("Compilation cancelled")
     if depth > 48:
         return
-    if max_nodes is not None and len(out) >= max_nodes:
+    emitted = _emitted if _emitted is not None else [0]
+    if max_nodes is not None and emitted[0] >= max_nodes:
         return
     lineno = getattr(node, "lineno", None)
     col_offset = getattr(node, "col_offset", None)
@@ -75,14 +77,22 @@ def _walk_ast(
     kind_tag = "L" if is_label else "I"
     indent = "" if is_label and depth <= 1 else ("  " * depth)
     out.append(f"{loc} | {kind_tag} | {indent}{_node_header(node)}")
+    emitted[0] += 1
 
     for child in ast.iter_child_nodes(node):
-        if max_nodes is not None and len(out) >= max_nodes:
+        if max_nodes is not None and emitted[0] >= max_nodes:
             return
         # Skip empty marker nodes (Load, Store, Mult, Add, etc.) already inlined above.
         if not list(ast.iter_child_nodes(child)) and not getattr(child, "_fields", ()):
             continue
-        _walk_ast(child, out, depth=depth + 1, max_nodes=max_nodes, cancel_event=cancel_event)
+        _walk_ast(
+            child,
+            out,
+            depth=depth + 1,
+            max_nodes=max_nodes,
+            cancel_event=cancel_event,
+            _emitted=emitted,
+        )
 
 
 def format_python_ast_to_text(
@@ -97,7 +107,14 @@ def format_python_ast_to_text(
         raise InterruptedError("Compilation cancelled")
     tree = ast.parse(source_text, filename=filename)
     lines: list[str] = [f"; file: {filename}"]
-    _walk_ast(tree, lines, depth=0, max_nodes=max_nodes, cancel_event=cancel_event)
+    _walk_ast(
+        tree,
+        lines,
+        depth=0,
+        max_nodes=max_nodes,
+        cancel_event=cancel_event,
+        _emitted=[0],
+    )
     return "\n".join(lines) + "\n"
 
 

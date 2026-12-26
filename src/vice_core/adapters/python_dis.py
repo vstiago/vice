@@ -138,7 +138,7 @@ class PythonDisAdapter:
                 req.source_text,
                 filename=filename,
                 optimize=opt,
-                max_lines=max(1, req.max_lines) + 2,
+                max_lines=max(1, req.max_lines) + 1,
                 cancel_event=cancel_event,
             )
         except InterruptedError:
