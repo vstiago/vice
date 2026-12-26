@@ -540,6 +540,14 @@ def disassemble_binary_symbol(
             cancel_event=cancel_event,
             on_process_start=on_process_start,
         )
+        if cancel_event is not None and cancel_event.is_set():
+            return BinaryInspectResult(
+                ok=False,
+                path=str(target),
+                mode="disasm",
+                symbol=symbol,
+                error="Binary inspection cancelled",
+            )
         if not table:
             table = parse_objdump_line_numbers(stdout_text)
         out_lines, out_files, out_mappings = enrich_asm_with_debug_lines(
