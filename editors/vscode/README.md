@@ -20,7 +20,7 @@ pip install vice-core
 - **Instruction Count CodeLens (`Vice: Toggle Instruction Count CodeLens`)**: Displays `[N insns]` above mapped source lines.
 - **Source Cost Heatmap (`Vice: Toggle Source Cost Heatmap`)**: Fetches per-source-line costs via `source_cost` (`vice.showSourceHeat`) and renders gutter/overview-ruler heat plus `[N insns · Bc · Kc]` after-line badges.
 - **Optimization Remarks (`Vice: Toggle Remarks`)**: Collects structured Clang/GCC/rustc optimization remarks (`vice.remarks` / `vice.remarksDefault`) and renders them as italic after-line decorations (missed > passed > analysis, `(+N)` for more) with the full list on hover.
-- **Diagnostics & Workspace Trust**: Maps compiler errors/warnings to VS Code Problems and exposes `Vice: Trust Project Config`.
+- **Diagnostics & Workspace Trust**: Maps compiler errors/warnings to VS Code Problems and exposes `Vice: Trust Project Config`. `vice.pythonPath` is restricted to user/application scope and is ignored in workspace settings and untrusted workspaces.
 
 ## Installation
 
