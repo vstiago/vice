@@ -307,8 +307,10 @@ class _GnuStyleAdapter:
                 argv.extend(["-iquote", source_dir])
 
         argv.extend(combined_user_args)
+        remark_start = len(argv)
         remark_flags = self.remark_args(req, version=version, exe=exe)
         argv.extend(remark_flags)
+        template_indices = tuple(range(remark_start, len(argv)))
 
         # Ensure `-x <lang>` is set for stdin compilation unless user explicitly overrode `-x`.
         has_x = any(
@@ -328,6 +330,7 @@ class _GnuStyleAdapter:
             stdin_filename="<stdin>",
             target=effective_target,
             remarks_placeholder=REMARKS_PLACEHOLDER if remark_flags else "",
+            template_indices=template_indices,
         )
 
     def parse_assembly(self, raw_text: str, req: CompileRequest) -> ParsedAssembly:

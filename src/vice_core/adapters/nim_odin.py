@@ -306,6 +306,7 @@ class OdinAdapter:
             temp_suffix=".odin",
             cwd=cwd_override or req.cwd,
             target="odin-llvm-asm",
+            template_indices=(2, len(argv) - 1),
         )
 
     def parse_assembly(self, raw_text: str, req: CompileRequest) -> ParsedAssembly:

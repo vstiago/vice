@@ -160,6 +160,7 @@ class CudaPtxAdapter:
             cwd=cwd_override or req.cwd or source_dir,
             temp_suffix=".cu",
             target="nvptx64",
+            template_indices=(len(argv) - 2, len(argv) - 1),
         )
 
     def parse_assembly(self, raw_text: str, req: CompileRequest) -> ParsedAssembly:
