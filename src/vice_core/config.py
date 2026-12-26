@@ -15,7 +15,6 @@ import contextlib
 import hashlib
 import json
 import os
-import stat
 import sys
 import tempfile
 import threading
@@ -26,6 +25,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, TypeVar, cast
 
+from vice_core._fs import is_symlink_path, read_regular_file_nofollow
 from vice_core.schema import VALID_INPUT_MODES, VALID_OUTPUT_MODES, InputMode, OutputMode
 
 ParserPreset = Literal["gas", "llvm-ir", "passthrough"]
@@ -103,56 +103,7 @@ def file_sha256(path: Path) -> str:
     return h.hexdigest()
 
 
-def is_symlink_path(path: Path) -> bool:
-    """True if the final component of ``path`` is a symbolic link (``lstat``)."""
-    try:
-        return stat.S_ISLNK(os.lstat(path).st_mode)
-    except OSError:
-        return False
-
-
-def read_regular_file_nofollow(path: Path, *, max_bytes: int) -> bytes | None:
-    """Read ``path`` only if it is a regular, non-symlinked file of at most ``max_bytes``.
-
-    The final component is checked with ``lstat`` and opened with ``O_NOFOLLOW``
-    where the platform provides it; the opened descriptor must be the same file
-    that was ``lstat``-ed, so it cannot be swapped for a link in between. On
-    Windows (no ``O_NOFOLLOW``) the ``lstat`` check rejects symlinks; directory
-    junctions above the file are resolved like any other parent directory.
-    Returns ``None`` on any error.
-    """
-    try:
-        lst = os.lstat(path)
-    except OSError:
-        return None
-    if not stat.S_ISREG(lst.st_mode) or lst.st_size > max_bytes:
-        return None
-    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
-    try:
-        fd = os.open(path, flags)
-    except OSError:
-        return None
-    try:
-        fst = os.fstat(fd)
-        if not stat.S_ISREG(fst.st_mode):
-            return None
-        if lst.st_ino and fst.st_ino and (lst.st_ino, lst.st_dev) != (fst.st_ino, fst.st_dev):
-            return None
-        chunks: list[bytes] = []
-        total = 0
-        while True:
-            chunk = os.read(fd, 65536)
-            if not chunk:
-                break
-            total += len(chunk)
-            if total > max_bytes:
-                return None
-            chunks.append(chunk)
-        return b"".join(chunks)
-    except OSError:
-        return None
-    finally:
-        os.close(fd)
+__all__ = ["is_symlink_path", "read_regular_file_nofollow"]
 
 
 def canonical_key(path: Path) -> str:

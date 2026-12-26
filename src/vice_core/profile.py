@@ -10,7 +10,6 @@ from __future__ import annotations
 import math
 import os
 import re
-import stat
 import subprocess
 import threading
 from collections.abc import Sequence
@@ -18,6 +17,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
+from vice_core._fs import (
+    PathConfinementError,
+    confine_regular_file,
+    read_regular_file_nofollow_strict,
+)
 from vice_core.parsers.debug_lines import DebugLineTable, normalize_debug_path
 from vice_core.parsers.llvm_mca import HeatLevel
 from vice_core.parsers.profile import ParsedProfile, ProfileFormat, parse_profile_text
@@ -334,31 +338,18 @@ def _open_confined_regular_file(
     max_bytes: int,
 ) -> tuple[Path, int]:
     """Verify ``raw_path`` is a non-symlink regular file strictly inside ``workspace_root``."""
-    root = Path(workspace_root).resolve()
-    candidate = Path(raw_path)
-    if not candidate.is_absolute():
-        candidate = root / candidate
-
-    # Reject symlinks at the target itself before resolving.
     try:
-        st = os.lstat(candidate)
-    except OSError as exc:
+        resolved, st = confine_regular_file(raw_path, workspace_root, max_bytes=max_bytes)
+    except PathConfinementError as exc:
+        if exc.reason == "symlink":
+            raise ProfileSecurityError(f"Symlinked profile files are disallowed: {raw_path}") from exc
+        if exc.reason == "not_regular":
+            raise ProfileSecurityError(f"Profile path is not a regular file: {raw_path}") from exc
+        if exc.reason == "escape":
+            raise ProfileSecurityError(f"Profile path escapes workspace root: {raw_path}") from exc
+        if exc.reason == "too_large":
+            raise ProfileSecurityError(f"{exc}: {raw_path}") from exc
         raise ProfileSecurityError(f"Profile file not accessible: {raw_path}") from exc
-    if stat.S_ISLNK(st.st_mode):
-        raise ProfileSecurityError(f"Symlinked profile files are disallowed: {raw_path}")
-    if not stat.S_ISREG(st.st_mode):
-        raise ProfileSecurityError(f"Profile path is not a regular file: {raw_path}")
-
-    resolved = candidate.resolve()
-    try:
-        resolved.relative_to(root)
-    except ValueError as exc:
-        raise ProfileSecurityError(f"Profile path escapes workspace root: {raw_path}") from exc
-
-    if st.st_size > max_bytes:
-        raise ProfileSecurityError(
-            f"Profile file exceeds {max_bytes} byte limit ({st.st_size} bytes): {raw_path}"
-        )
     return resolved, st.st_size
 
 
@@ -475,30 +466,16 @@ def load_profile_file(
             raise ProfileSecurityError(err or f"`perf script` exited with status {rc}")
         return parse_profile_text(stdout_b.decode("utf-8", "replace"), fmt="perf_script")
 
-    # Open text profile with O_NOFOLLOW when available (POSIX TOCTOU hardening).
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
     try:
-        fd = os.open(resolved, flags)
-    except OSError as exc:
-        raise ProfileSecurityError(f"Refused to open profile file: {exc}") from exc
-    try:
-        fst = os.fstat(fd)
-        if not stat.S_ISREG(fst.st_mode) or fst.st_size > max_bytes:
+        data = read_regular_file_nofollow_strict(resolved, max_bytes=max_bytes)
+    except PathConfinementError as exc:
+        if exc.reason == "too_large":
+            raise ProfileSecurityError(
+                f"Profile file exceeded {max_bytes} byte limit while reading"
+            ) from exc
+        if exc.reason in ("not_regular", "changed"):
             raise ProfileSecurityError(
                 f"Profile file failed post-open safety check: {resolved.name}"
-            )
-        chunks: list[bytes] = []
-        read_total = 0
-        while True:
-            chunk = os.read(fd, 65536)
-            if not chunk:
-                break
-            read_total += len(chunk)
-            if read_total > max_bytes:
-                raise ProfileSecurityError(
-                    f"Profile file exceeded {max_bytes} byte limit while reading"
-                )
-            chunks.append(chunk)
-    finally:
-        os.close(fd)
-    return parse_profile_text(b"".join(chunks).decode("utf-8", "replace"), fmt=fmt)
+            ) from exc
+        raise ProfileSecurityError(f"Refused to open profile file: {exc}") from exc
+    return parse_profile_text(data.decode("utf-8", "replace"), fmt=fmt)

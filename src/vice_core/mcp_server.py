@@ -19,13 +19,13 @@ import fnmatch
 import json
 import os
 import re
-import stat
 import sys
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, BinaryIO, cast
 
 from vice_core import __version__
+from vice_core._fs import PathConfinementError, confine_regular_file
 from vice_core.adapters.base import CompilerAdapter, is_safe_for_untrusted
 from vice_core.codegen_diff import (
     compare_code_versions,
@@ -547,30 +547,20 @@ class McpServer:
 
     def _confine_regular_file(self, raw: Any, *, field_name: str) -> str:
         """Validate that ``raw`` is a regular non-symlink file inside the workspace root."""
-        if not isinstance(raw, str) or not raw.strip() or "\x00" in raw:
+        if not isinstance(raw, str):
             raise ValueError(f"{field_name} must be a non-empty string")
-        cand = Path(raw)
-        if not cand.is_absolute():
-            cand = self._workspace_root / cand
-        if cand.name in ("", ".", ".."):
-            raise ValueError(f"{field_name} is outside the MCP workspace root")
-        parent_resolved = cand.parent.resolve()
-        if not parent_resolved.is_relative_to(self._workspace_root):
-            raise ValueError(f"{field_name} is outside the MCP workspace root")
-        leaf = parent_resolved / cand.name
-        if not leaf.is_relative_to(self._workspace_root):
-            raise ValueError(f"{field_name} is outside the MCP workspace root")
         try:
-            st = os.lstat(leaf)
-        except OSError as exc:
+            resolved, _st = confine_regular_file(raw, self._workspace_root)
+        except PathConfinementError as exc:
+            if exc.reason == "invalid":
+                raise ValueError(f"{field_name} must be a non-empty string") from exc
+            if exc.reason == "escape":
+                raise ValueError(f"{field_name} is outside the MCP workspace root") from exc
+            if exc.reason == "symlink":
+                raise ValueError(f"Symlinked {field_name} is disallowed in MCP") from exc
+            if exc.reason == "not_regular":
+                raise ValueError(f"{field_name} must be a regular file") from exc
             raise ValueError(f"{field_name} is not accessible: {raw}") from exc
-        if stat.S_ISLNK(st.st_mode):
-            raise ValueError(f"Symlinked {field_name} is disallowed in MCP")
-        if not stat.S_ISREG(st.st_mode):
-            raise ValueError(f"{field_name} must be a regular file")
-        resolved = leaf.resolve()
-        if not resolved.is_relative_to(self._workspace_root):
-            raise ValueError(f"{field_name} is outside the MCP workspace root")
         return str(resolved)
 
     def _write(self, out: BinaryIO, payload: dict[str, Any]) -> None:

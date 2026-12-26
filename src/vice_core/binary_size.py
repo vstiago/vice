@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 import math
-import os
-import stat
 import subprocess
 import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from vice_core._fs import PathConfinementError, confine_regular_file
 from vice_core.parsers.binary_size import (
     SectionSize,
     SymbolSize,
@@ -120,24 +119,16 @@ class SizeDiffReport:
 def _confine_binary_path(raw_path: str | Path, workspace_root: str | Path | None) -> Path:
     if "\x00" in str(raw_path):
         raise BinarySizeError("Invalid NUL byte in binary path")
-    candidate = Path(raw_path)
-    root = Path(workspace_root).resolve() if workspace_root is not None else None
-    if not candidate.is_absolute() and root is not None:
-        candidate = root / candidate
     try:
-        st = os.lstat(candidate)
-    except OSError as exc:
-        raise BinarySizeError(f"Binary not accessible: {raw_path}") from exc
-    if stat.S_ISLNK(st.st_mode):
-        raise BinarySizeError(f"Symlinked binary path disallowed: {raw_path}")
-    if not stat.S_ISREG(st.st_mode):
-        raise BinarySizeError(f"Binary path is not a regular file: {raw_path}")
-    resolved = candidate.resolve()
-    if root is not None:
-        try:
-            resolved.relative_to(root)
-        except ValueError as exc:
+        resolved, _st = confine_regular_file(raw_path, workspace_root)
+    except PathConfinementError as exc:
+        if exc.reason == "symlink":
+            raise BinarySizeError(f"Symlinked binary path disallowed: {raw_path}") from exc
+        if exc.reason == "not_regular":
+            raise BinarySizeError(f"Binary path is not a regular file: {raw_path}") from exc
+        if exc.reason == "escape":
             raise BinarySizeError(f"Binary path escapes workspace root: {raw_path}") from exc
+        raise BinarySizeError(f"Binary not accessible: {raw_path}") from exc
     return resolved
 
 
