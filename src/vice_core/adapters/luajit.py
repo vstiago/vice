@@ -95,12 +95,13 @@ class LuaJitAdapter:
     ) -> CommandSpec:
         exe = self._find_exe() or "luajit"
         src = req.source_path or "input.lua"
-        argv = (exe, "-bl", *project_args, *req.extra_args, "--", src)
+        argv = (exe, "-E", "-bl", *project_args, *req.extra_args, "--", src)
         return CommandSpec(
             argv=argv,
             input_mode="file",
             output_mode="stdout",
             cwd=cwd_override or req.cwd,
+            env={"LUA_INIT": "", "LUA_INIT_5_1": ""},
             target="luajit-bc",
         )
 
@@ -127,10 +128,11 @@ class LuaJitAdapter:
             except ValueError:
                 extra = req.extra_args
             run_spec = CommandSpec(
-                argv=(exe, "-bl", *extra, "--", str(tmp_file)),
+                argv=(exe, "-E", "-bl", *extra, "--", str(tmp_file)),
                 input_mode="file",
                 output_mode="stdout",
                 cwd=spec.cwd or tmpdir,
+                env={"LUA_INIT": "", "LUA_INIT_5_1": ""},
                 target="luajit-bc",
             )
             return run_command_spec(
