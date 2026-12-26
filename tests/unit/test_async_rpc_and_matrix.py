@@ -234,6 +234,7 @@ def test_profile_overlay_is_async_and_cancellable(
         release.wait(timeout=5.0)
         if cancel_event is not None and cancel_event.is_set():
             cancel_seen.set()
+            raise profile.ProfileSecurityError("Profile loading cancelled")
         return ParsedProfile(format="csv", samples=())
 
     monkeypatch.setattr(profile, "load_profile_file", slow_profile)
@@ -399,8 +400,12 @@ def test_strict_bool_and_int_validation_and_opt_pipeline_clamping(
         (MAX_OPT_PIPELINE_PASSES, MAX_OPT_PIPELINE_TIMEOUT_MS),
     ]
 
-    # 4. handlers dispatch dict is built once in __init__.
-    assert srv._handlers is srv._handlers
+    # 4. handlers dispatch dict is built once in __init__ and reused across requests.
+    handlers_before = srv._handlers
+    ping_out = io.BytesIO()
+    srv.handle_line(_req({"jsonrpc": "2.0", "id": 12, "method": "ping"}), ping_out)
+    assert json.loads(ping_out.getvalue())["result"]["pong"] is True
+    assert srv._handlers is handlers_before
     assert "ping" in srv._handlers and "size_report" in srv._handlers
 
 
@@ -429,7 +434,7 @@ def test_concurrent_job_cap_and_matrix_entry_cap(tmp_path: Path) -> None:
     assert msgs[3]["result"]["pong"] is True
     assert msgs[1]["result"]["ok"] is True
 
-    # Matrix entry cap enforced in RPC and matrix.py.
+    # Matrix entry cap enforced in RPC and matrix.py (with actual count in message).
     too_many = ["clang"] * (MAX_MATRIX_ENTRIES + 1)
     err_out = io.BytesIO()
     srv.handle_line(
@@ -443,13 +448,116 @@ def test_concurrent_job_cap_and_matrix_entry_cap(tmp_path: Path) -> None:
         ),
         err_out,
     )
-    assert json.loads(err_out.getvalue())["error"]["code"] == ERR_INVALID_PARAMS
+    err_msg = json.loads(err_out.getvalue())
+    assert err_msg["error"]["code"] == ERR_INVALID_PARAMS
+    assert str(MAX_MATRIX_ENTRIES + 1) in err_msg["error"]["message"]
 
     with pytest.raises(ValueError, match="Too many matrix entries"):
         run_compiler_matrix(
             "int x;",
             [MatrixEntrySpec(compiler_id="clang") for _ in range(MAX_MATRIX_ENTRIES + 1)],
         )
+
+
+def test_job_cap_applies_when_reusing_pane_id_and_worker_start_failure_cleans_up(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # (a) Reusing the same pane_id while at live-thread cap must return ERR_BUSY
+    #     without mutating/cancelling the active job.
+    release = threading.Event()
+    entered = threading.Event()
+    srv = _server(tmp_path, max_concurrent_jobs=1)
+    out = _ThreadSafeBuffer()
+
+    def blocker(job: Any) -> dict[str, Any]:
+        entered.set()
+        release.wait(timeout=5.0)
+        assert not job.cancel_event.is_set()
+        return {"ok": True}
+
+    srv._spawn_job(out, 1, "same-pane", blocker, "cancelled")
+    assert entered.wait(timeout=2.0)
+
+    srv._spawn_job(out, 2, "same-pane", lambda _j: {"ok": True}, "cancelled")
+    release.set()
+
+    msgs = {m["id"]: m for m in _wait_for(out, 2)}
+    assert msgs[2]["error"]["code"] == ERR_BUSY
+    assert msgs[1]["result"]["ok"] is True
+
+    # (b) worker.start() raising leaves zero leaked active slots or tracked threads.
+    def boom_start(self: threading.Thread) -> None:
+        _ = self
+        raise RuntimeError("cannot spawn thread")
+
+    monkeypatch.setattr(threading.Thread, "start", boom_start)
+    with pytest.raises(RuntimeError, match="cannot spawn thread"):
+        srv._spawn_job(out, 3, "leak-check", lambda _j: {"ok": True}, "cancelled")
+
+    assert srv._active_by_pane == {}
+    assert srv._active_by_id == {}
+    assert srv._threads == set()
+    assert srv._finishing_threads == set()
+
+
+def test_compile_matrix_preset_exceeding_max_entries_returns_invalid_params(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from vice_core import config
+
+    oversized = config.MatrixPreset(
+        name="huge",
+        compilers=tuple(["clang"] * (MAX_MATRIX_ENTRIES + 1)),
+    )
+    monkeypatch.setattr(config, "load_user_matrix_presets", lambda: [oversized])
+    srv = _server(tmp_path)
+    out = _ThreadSafeBuffer()
+    srv.handle_line(
+        _req(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "compile_matrix",
+                "params": {"source_text": "int x;", "preset": "huge"},
+            }
+        ),
+        out,
+    )
+    msg = _wait_for(out, 1)[0]
+    assert msg["error"]["code"] == ERR_INVALID_PARAMS
+    assert str(MAX_MATRIX_ENTRIES + 1) in msg["error"]["message"]
+
+
+def test_disassemble_binary_symbol_returns_cancelled_after_debug_lines(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bin_file = tmp_path / "sample.o"
+    bin_file.write_bytes(b"\x7fELF")
+    cancel = threading.Event()
+
+    def fake_run(argv: list[str], **_: Any) -> CapturedRun:
+        _ = argv
+        return CapturedRun(
+            exit_code=0,
+            stdout_bytes=b"0000000000000000 <foo>:\n   0:\t90\tnop\n",
+            stderr_bytes=b"",
+        )
+
+    def fake_load_debug(*_: Any, **__: Any) -> Any:
+        cancel.set()
+        return binary_inspect.DebugLineTable()
+
+    monkeypatch.setattr(binary_inspect, "run_captured_subprocess", fake_run)
+    monkeypatch.setattr(binary_inspect, "load_debug_line_table", fake_load_debug)
+    res = binary_inspect.disassemble_binary_symbol(
+        bin_file,
+        "foo",
+        objdump_override="/usr/bin/objdump",
+        debug_lines=True,
+        cancel_event=cancel,
+    )
+    assert res.ok is False
+    assert res.error == "Binary inspection cancelled"
 
 
 def test_default_matrix_compilers_filtered_by_language(
@@ -589,3 +697,103 @@ def test_matrix_include_mca_analyzes_actual_compiled_output(
     assert report_no_mca.ok is True
     assert report_no_mca.entries[0].metrics is not None
     assert report_no_mca.entries[0].metrics.mca is None
+
+
+def test_matrix_mca_nonzero_exit_syntax_att_and_flag_splitting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen_compile_args: list[tuple[str, ...]] = []
+    seen_mca_calls: list[tuple[list[str], str, int]] = []
+
+    def fake_compile(req: CompileRequest, **_: Any) -> CompilationResult:
+        seen_compile_args.append(req.extra_args)
+        return CompilationResult(
+            ok=True,
+            compiler=CompilerInfo(
+                id=req.compiler_id, executable=req.compiler_id, version="18", target="x86_64"
+            ),
+            files=("<stdin>",),
+            lines=(AsmLine(1, "  movl $1, %eax", "instruction", 0, 1),),
+        )
+
+    def fake_mca_ok(
+        argv: list[str], *, stdin_bytes: bytes | None = None, timeout_ms: int = 0, **_: Any
+    ) -> CapturedRun:
+        seen_mca_calls.append((argv, (stdin_bytes or b"").decode("utf-8"), timeout_ms))
+        return CapturedRun(
+            exit_code=0,
+            stdout_bytes=b"Iterations: 10\nBlock RThroughput: 1.0\nIPC: 1.0\n",
+            stderr_bytes=b"",
+        )
+
+    monkeypatch.setattr(matrix, "find_llvm_tool", lambda names: "/usr/bin/llvm-mca")
+    monkeypatch.setattr(matrix, "run_captured_subprocess", fake_mca_ok)
+
+    # (a) syntax="att" skips .intel_syntax noprefix, and MCA-only flags are split pre-compile.
+    r_att = run_compiler_matrix(
+        "int f() { return 1; }\n",
+        [MatrixEntrySpec("clang", ("-O2", "-mcpu=skylake", "-timeline"))],
+        syntax="att",
+        include_mca=True,
+        compile_fn=fake_compile,
+    )
+    assert r_att.ok is True
+    assert seen_compile_args[-1] == ("-O2",)
+    assert not seen_mca_calls[-1][1].startswith(".intel_syntax")
+    assert "-mcpu=skylake" in seen_mca_calls[-1][0]
+    assert "-timeline" in seen_mca_calls[-1][0]
+
+    # (b) -masm=att in extra_args skips .intel_syntax noprefix even when syntax="intel".
+    run_compiler_matrix(
+        "int f() { return 1; }\n",
+        [MatrixEntrySpec("gcc", ("-O2", "-masm=att"))],
+        syntax="intel",
+        include_mca=True,
+        compile_fn=fake_compile,
+    )
+    assert not seen_mca_calls[-1][1].startswith(".intel_syntax")
+
+    # (c) Unsafe separate-value MCA flag skips llvm-mca cleanly.
+    before_calls = len(seen_mca_calls)
+    r_unsafe = run_compiler_matrix(
+        "int f() { return 1; }\n",
+        [MatrixEntrySpec("clang", ("-O2", "-mcpu", "-bad"))],
+        syntax="att",
+        include_mca=True,
+        compile_fn=fake_compile,
+    )
+    assert r_unsafe.ok is True
+    assert len(seen_mca_calls) == before_calls
+    assert r_unsafe.entries[0].metrics is not None and r_unsafe.entries[0].metrics.mca is None
+
+    # (d) Non-zero llvm-mca exit skips MCA metrics cleanly.
+    monkeypatch.setattr(
+        matrix,
+        "run_captured_subprocess",
+        lambda *a, **k: CapturedRun(exit_code=1, stdout_bytes=b"", stderr_bytes=b"parse error"),
+    )
+    r_fail = run_compiler_matrix(
+        "int f() { return 1; }\n",
+        [MatrixEntrySpec("clang")],
+        include_mca=True,
+        compile_fn=fake_compile,
+    )
+    assert r_fail.ok is True
+    assert r_fail.entries[0].metrics is not None and r_fail.entries[0].metrics.mca is None
+
+    # (e) objdump, haskell, and ocaml are skipped cleanly for MCA.
+    called_ids: list[str] = []
+
+    def track_mca(*a: Any, **k: Any) -> CapturedRun:
+        called_ids.append(str(a))
+        return CapturedRun(exit_code=0, stdout_bytes=b"Block RThroughput: 1.0\n", stderr_bytes=b"")
+
+    monkeypatch.setattr(matrix, "run_captured_subprocess", track_mca)
+    r_skip = run_compiler_matrix(
+        "main = 1\n",
+        [MatrixEntrySpec("objdump"), MatrixEntrySpec("haskell"), MatrixEntrySpec("ocaml")],
+        include_mca=True,
+        compile_fn=fake_compile,
+    )
+    assert r_skip.ok is True
+    assert called_ids == []
