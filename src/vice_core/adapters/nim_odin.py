@@ -81,6 +81,9 @@ class NimAdapter:
         argv = (
             exe,
             "c",
+            "--skipParentCfg",
+            "--skipProjCfg",
+            "--skipUserCfg",
             "--noLinking",
             "--lineDir:on",
             "--passC:-S",
@@ -127,6 +130,9 @@ class NimAdapter:
                 argv=(
                     exe,
                     "c",
+                    "--skipParentCfg",
+                    "--skipProjCfg",
+                    "--skipUserCfg",
                     "--noLinking",
                     "--lineDir:on",
                     f"--nimcache:{cache_dir}",
@@ -148,15 +154,32 @@ class NimAdapter:
                 cancel_event=cancel_event,
                 on_process_start=on_process_start,
             )
-            if res.exit_code == 0:
-                asm_files = sorted(p for p in cache_dir.iterdir() if p.suffix in (".o", ".s"))
+            if res.exit_code == 0 and not res.cancelled and not res.timed_out:
+                asm_files = sorted(
+                    p
+                    for p in cache_dir.iterdir()
+                    if p.suffix in (".o", ".s") and not p.is_symlink() and p.is_file()
+                )
                 anchored = [
                     p for p in asm_files if p.name.startswith((f"@m{stem}.nim.", f"{stem}.nim."))
                 ]
                 chosen = anchored or [p for p in asm_files if stem in p.name]
                 if chosen:
-                    asm_text = chosen[0].read_text(encoding="utf-8", errors="replace")
-                    return replace(res, stdout=asm_text, raw_bytes=len(asm_text.encode("utf-8")))
+                    cap = max(0, req.max_output_bytes)
+                    total_bytes = chosen[0].stat().st_size
+                    with chosen[0].open("rb") as fh:
+                        raw = fh.read(cap + 1)
+                    truncated = res.truncated or len(raw) > cap
+                    if len(raw) > cap:
+                        raw = raw[:cap]
+                    asm_text = raw.decode("utf-8", errors="replace").replace("\r\n", "\n")
+                    return replace(
+                        res,
+                        stdout=asm_text,
+                        raw_bytes=len(raw),
+                        total_bytes=total_bytes,
+                        truncated=truncated,
+                    )
             return res
 
     def parse_assembly(self, raw_text: str, req: CompileRequest) -> ParsedAssembly:
