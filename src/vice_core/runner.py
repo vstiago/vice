@@ -310,11 +310,13 @@ def _supervise(
         tree.kill()
         for thread in readers:
             thread.join(timeout=_READER_JOIN_S)
+    stdin_done = stdin_thread is None or not stdin_thread.is_alive()
     readers_done = not any(t.is_alive() for t in readers)
 
     for pipe in (proc.stdin, proc.stdout, proc.stderr):
-        # Never close a pipe under a still-running reader thread.
-        if pipe is not None and (readers_done or pipe is proc.stdin):
+        # Never close a pipe under a still-running writer or reader thread.
+        can_close = stdin_done if pipe is proc.stdin else readers_done
+        if pipe is not None and can_close:
             with contextlib.suppress(OSError):
                 pipe.close()
 

@@ -157,6 +157,7 @@ class ProcessTree:
     def __init__(self, proc: subprocess.Popen[bytes]) -> None:
         self.proc = proc
         self._job_lock = threading.Lock()
+        self._closed = False
         self._job: _WindowsJob | None = None
         if sys.platform == "win32":
             job = _WindowsJob()
@@ -167,7 +168,8 @@ class ProcessTree:
 
     @property
     def uses_job_object(self) -> bool:
-        return self._job is not None
+        with self._job_lock:
+            return self._job is not None
 
     def kill(self, grace_s: float = 0.5) -> None:
         """Terminate the child and all of its descendants (idempotent)."""
@@ -177,6 +179,9 @@ class ProcessTree:
             self._kill_posix(grace_s)
 
     def _kill_posix(self, grace_s: float) -> None:
+        with self._job_lock:
+            if self._closed:
+                return
         pgid = self.proc.pid
         killpg = getattr(os, "killpg", None)
         if killpg is None:  # pragma: no cover - non-POSIX fallback
@@ -205,6 +210,8 @@ class ProcessTree:
 
     def _kill_windows(self) -> None:
         with self._job_lock:
+            if self._closed:
+                return
             terminated = self._job is not None and self._job.terminate()
         if terminated:
             with contextlib.suppress(subprocess.TimeoutExpired):
@@ -233,6 +240,7 @@ class ProcessTree:
     def close(self) -> None:
         """Release OS resources; on Windows closing the job kills any survivors."""
         with self._job_lock:
+            self._closed = True
             if self._job is not None:
                 self._job.close()
                 self._job = None

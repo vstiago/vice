@@ -18,7 +18,7 @@ from typing import Any, Literal
 from vice_core.codegen_diff import CodegenMetrics, extract_codegen_metrics, extract_mca_metrics
 from vice_core.config import WorkspaceTrustStore
 from vice_core.process_utils import creation_flags, probe_compiler_cached
-from vice_core.proctree import ProcessTree
+from vice_core.proctree import kill_registered_tree
 from vice_core.registry import CompilerRegistry, compile_source
 from vice_core.schema import CompilationResult, CompileRequest, SyntaxFlavor
 
@@ -518,11 +518,7 @@ def run_compiler_matrix(
             on_process_start(proc)
             return
         if cancel_event is not None and cancel_event.is_set() and proc.poll() is None:
-            tree = ProcessTree(proc)
-            try:
-                tree.kill(grace_s=0.1)
-            finally:
-                tree.close()
+            kill_registered_tree(proc, grace_s=0.1)
 
     workers = max(1, min(max_workers or _MAX_MATRIX_WORKERS, _MAX_MATRIX_WORKERS, len(entries)))
     results: list[MatrixEntryResult | None] = [None] * len(entries)
