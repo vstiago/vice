@@ -872,7 +872,8 @@ function! s:echo_remark_on_cursor(sess) abort
   endif
 endfunction
 
-function! vice#view#on_compile_response(src_bufnr, pane_id, sent_tick, err, res) abort
+function! vice#view#on_compile_response(src_bufnr, pane_id, sent_tick, err, res, ...) abort
+  let l:sent_req_id = a:0 > 0 ? a:1 : 0
   let l:sess = vice#core#get_session(a:src_bufnr)
   if empty(l:sess) || !has_key(l:sess.mirrors, a:pane_id)
     return
@@ -882,14 +883,30 @@ function! vice#view#on_compile_response(src_bufnr, pane_id, sent_tick, err, res)
     return
   endif
 
-  " Ignore cancelled RPC responses silently.
+  " Drop stale async responses superseded by a newer buffer tick or request_id.
+  let l:resp_tick = type(a:res) == v:t_dict ? get(a:res, 'buffer_tick', a:sent_tick) : a:sent_tick
+  if type(l:resp_tick) == v:t_number && l:resp_tick < l:pane.last_tick
+    return
+  endif
+  let l:resp_req_id = type(a:res) == v:t_dict ? get(a:res, 'request_id', v:null) : v:null
+  if type(l:resp_req_id) != v:t_number && l:sent_req_id > 0
+    let l:resp_req_id = l:sent_req_id
+  endif
+  if type(l:resp_req_id) == v:t_number && l:pane.last_request_id > 0 && l:resp_req_id < l:pane.last_request_id
+    return
+  endif
+
+  " Handle RPC errors after stale filtering so superseded errors cannot clobber newer runs.
   if type(a:err) == v:t_dict
     if get(a:err, 'code', 0) == -32800
+      let l:pane.compiling = 0
+      call vice#view#update_pane_status(l:pane)
       return
     endif
     let l:pane.compiling = 0
     let l:pane.stale = 1
     call vice#view#update_pane_status(l:pane, 'rpc_error')
+    call vice#compat#set_stale_dim(l:pane.dst_bufnr, 1)
     call vice#compat#notify('RPC error: ' . get(a:err, 'message', ''), 'error')
     return
   endif
@@ -898,16 +915,8 @@ function! vice#view#on_compile_response(src_bufnr, pane_id, sent_tick, err, res)
     let l:pane.compiling = 0
     let l:pane.stale = 1
     call vice#view#update_pane_status(l:pane, 'rpc_error')
-    return
-  endif
-
-  " Drop stale async responses superseded by a newer buffer tick or request_id.
-  let l:resp_tick = get(a:res, 'buffer_tick', a:sent_tick)
-  if type(l:resp_tick) == v:t_number && l:resp_tick < l:pane.last_tick
-    return
-  endif
-  let l:resp_req_id = get(a:res, 'request_id', v:null)
-  if type(l:resp_req_id) == v:t_number && l:pane.last_request_id > 0 && l:resp_req_id < l:pane.last_request_id
+    call vice#compat#set_stale_dim(l:pane.dst_bufnr, 1)
+    call vice#compat#notify('RPC error: invalid compile response', 'error')
     return
   endif
 
@@ -934,8 +943,9 @@ function! vice#view#on_compile_response(src_bufnr, pane_id, sent_tick, err, res)
     call vice#view#render_source_heat(l:sess)
     call vice#view#refresh_semantic_diff(l:sess)
   elseif get(a:res, 'error_kind', '') ==# 'cancelled'
-    " Schema v1.x: a cancelled run was superseded by a newer request; leave the
-    " pane content as-is instead of rendering a failure.
+    " Schema v1.x: clear the in-flight indicator for the latest cancelled run while
+    " leaving pane content as-is.
+    call vice#view#update_pane_status(l:pane)
     return
   else
     let l:pane.stale = 1
