@@ -726,13 +726,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_explain = sub.add_parser(
         "explain",
-        help="Explain an x86-64, ARM64, PTX, RISC-V, Python, JVM, or WebAssembly opcode offline",
+        help="Explain an x86-64, ARM64, PTX, AMDGPU, SPIR-V, RISC-V, Python, JVM, or WebAssembly opcode offline",
     )
     p_explain.add_argument("mnemonic", help="Opcode mnemonic or full assembly line")
     p_explain.add_argument(
         "--arch",
         default="auto",
-        choices=("auto", "x86-64", "arm64", "ptx", "riscv", "python", "jvm", "wasm"),
+        choices=("auto", "x86-64", "arm64", "ptx", "amdgpu", "spirv", "riscv", "python", "jvm", "wasm"),
         help="Target ISA/runtime hint (default: auto)",
     )
     p_explain.add_argument("--compiler", default=None, help="Optional vice compiler ID hint")
