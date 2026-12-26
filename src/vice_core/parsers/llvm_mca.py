@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from vice_core.parsers.gas import ParsedAssembly
+from vice_core.parsers._common import ParsedAssembly
 from vice_core.schema import AsmLine, LineKind, LineMappings
 
 HeatLevel = Literal["cool", "warm", "hot"]

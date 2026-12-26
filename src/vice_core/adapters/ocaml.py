@@ -17,8 +17,9 @@ from pathlib import Path
 
 from vice_core.adapters.base import CompilerDescriptor
 from vice_core.flag_policy import OCAML_POLICY, FlagPolicy
+from vice_core.parsers._common import ParsedAssembly
 from vice_core.parsers.diagnostics import parse_diagnostics as parse_stderr_diagnostics
-from vice_core.parsers.gas import ParsedAssembly, parse_gas_assembly
+from vice_core.parsers.gas import parse_gas_assembly
 from vice_core.runner import RunResult, run_command_spec
 from vice_core.schema import CommandSpec, CompileRequest, CompilerInfo, Diagnostic
 
@@ -117,21 +118,27 @@ class OcamlAdapter:
         req: CompileRequest,
         spec: CommandSpec,
         *,
+        project_args: Sequence[str] | None = None,
         cancel_event: threading.Event | None = None,
         on_process_start: Callable[[subprocess.Popen[bytes]], None] | None = None,
     ) -> RunResult:
         exe = self._exe_override or shutil.which("ocamlopt") or "ocamlopt"
-        argv_list = list(spec.argv)
-        try:
-            c_idx = argv_list.index("-c")
-            extra = tuple(argv_list[c_idx + 1 : -1]) if c_idx + 1 < len(argv_list) else ()
-        except ValueError:
-            extra = req.extra_args
+        if project_args is not None:
+            extra: tuple[str, ...] = (*project_args, *req.extra_args)
+        else:
+            argv_list = list(spec.argv)
+            try:
+                c_idx = argv_list.index("-c")
+                extra = tuple(argv_list[c_idx + 1 : -1]) if c_idx + 1 < len(argv_list) else ()
+            except ValueError:
+                extra = req.extra_args
         raw_name = Path(req.source_path).name if req.source_path else "module.ml"
         stem = Path(raw_name).stem or "module"
         if not stem.replace("_", "").isalnum():
             stem = "module"
-        with tempfile.TemporaryDirectory(prefix="vice-ocaml-") as tmpdir:
+        with tempfile.TemporaryDirectory(
+            prefix="vice-ocaml-", ignore_cleanup_errors=True
+        ) as tmpdir:
             src_file = Path(tmpdir) / f"{stem}.ml"
             asm_file = Path(tmpdir) / f"{stem}.s"
             src_file.write_text(req.source_text, encoding="utf-8")

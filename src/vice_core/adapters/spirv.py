@@ -181,6 +181,7 @@ class SpirvAdapter:
         req: CompileRequest,
         spec: CommandSpec,
         *,
+        project_args: Sequence[str] | None = None,
         cancel_event: threading.Event | None = None,
         on_process_start: Callable[[subprocess.Popen[bytes]], None] | None = None,
     ) -> RunResult:
@@ -194,7 +195,11 @@ class SpirvAdapter:
                 not_found=True,
             )
         fe_kind, fe_exe, dis_exe = tools
-        extra = self._extract_extra_from_spec(spec, fe_kind, req.extra_args)
+        extra = (
+            (*project_args, *req.extra_args)
+            if project_args is not None
+            else self._extract_extra_from_spec(spec, fe_kind, req.extra_args)
+        )
         ext = Path(req.source_path).suffix if req.source_path else ".comp"
         if ext.lower() not in (
             ".comp",
@@ -208,7 +213,9 @@ class SpirvAdapter:
             ".cl",
         ):
             ext = ".comp"
-        with tempfile.TemporaryDirectory(prefix="vice-spirv-") as tmpdir:
+        with tempfile.TemporaryDirectory(
+            prefix="vice-spirv-", ignore_cleanup_errors=True
+        ) as tmpdir:
             src_file = Path(tmpdir) / f"shader{ext}"
             spv_file = Path(tmpdir) / "module.spv"
             src_file.write_text(req.source_text, encoding="utf-8")
@@ -265,6 +272,7 @@ class SpirvAdapter:
             raw_text,
             primary_file=req.source_path or "shader.comp",
             filter_directives=req.filter_directives,
+            max_lines=req.max_lines,
         )
 
     def parse_diagnostics(self, stderr: str, req: CompileRequest) -> tuple[Diagnostic, ...]:

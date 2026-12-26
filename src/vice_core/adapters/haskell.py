@@ -104,17 +104,23 @@ class _GhcBaseAdapter:
         req: CompileRequest,
         spec: CommandSpec,
         *,
+        project_args: Sequence[str] | None = None,
         cancel_event: threading.Event | None = None,
         on_process_start: Callable[[subprocess.Popen[bytes]], None] | None = None,
     ) -> RunResult:
         exe = self._exe_override or shutil.which("ghc") or "ghc"
-        extra = self._extract_extra(spec, req.extra_args)
+        if project_args is not None:
+            combined = (*project_args, *req.extra_args)
+            opt = () if any(a.startswith("-O") for a in combined) else ("-O2",)
+            extra: tuple[str, ...] = (*opt, *combined)
+        else:
+            extra = self._extract_extra(spec, req.extra_args)
         ext = ".lhs" if (req.source_path or "").lower().endswith(".lhs") else ".hs"
         raw_name = Path(req.source_path).name if req.source_path else f"Main{ext}"
         stem = Path(raw_name).stem or "Main"
         if not stem.replace("_", "").isalnum():
             stem = "Main"
-        with tempfile.TemporaryDirectory(prefix="vice-ghc-") as tmpdir:
+        with tempfile.TemporaryDirectory(prefix="vice-ghc-", ignore_cleanup_errors=True) as tmpdir:
             src_file = Path(tmpdir) / f"{stem}{ext}"
             src_file.write_text(req.source_text, encoding="utf-8")
             run_spec = CommandSpec(
@@ -201,4 +207,8 @@ class HaskellCoreAdapter(_GhcBaseAdapter):
         )
 
     def parse_assembly(self, raw_text: str, req: CompileRequest) -> ParsedAssembly:
-        return parse_ghc_core(raw_text, primary_file=req.source_path or "Main.hs")
+        return parse_ghc_core(
+            raw_text,
+            primary_file=req.source_path or "Main.hs",
+            max_lines=req.max_lines,
+        )

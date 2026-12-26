@@ -13,7 +13,7 @@ from pathlib import Path
 
 from vice_core.adapters.base import CompilerDescriptor
 from vice_core.flag_policy import GO_POLICY, FlagPolicy
-from vice_core.parsers.gas import ParsedAssembly
+from vice_core.parsers._common import ParsedAssembly
 from vice_core.parsers.plan9 import parse_plan9_assembly
 from vice_core.runner import RunResult, run_command_spec
 from vice_core.schema import CommandSpec, CompileRequest, CompilerInfo, Diagnostic

@@ -15,8 +15,8 @@ from vice_core.adapters.base import CompilerDescriptor
 from vice_core.adapters.c_cpp import infer_c_cpp_language
 from vice_core.demangle import Demangler
 from vice_core.flag_policy import MSVC_POLICY, FlagPolicy
+from vice_core.parsers._common import ParsedAssembly
 from vice_core.parsers.diagnostics import parse_diagnostics as parse_stderr_diagnostics
-from vice_core.parsers.gas import ParsedAssembly
 from vice_core.parsers.masm import parse_masm_assembly
 from vice_core.process_utils import creation_flags
 from vice_core.runner import RunResult, run_command_spec

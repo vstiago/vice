@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from vice_core.parsers._common import ParsedAssembly
 from vice_core.parsers.diagnostics import parse_diagnostics
-from vice_core.parsers.gas import ParsedAssembly, parse_gas_assembly
+from vice_core.parsers.gas import parse_gas_assembly
 from vice_core.parsers.javap import parse_javap_bytecode
 from vice_core.parsers.llvm_ir import parse_llvm_ir
 from vice_core.parsers.llvm_mca import parse_llvm_mca_report

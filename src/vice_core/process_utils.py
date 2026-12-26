@@ -183,3 +183,38 @@ def probe_rustc_cached(
         return version, target
 
     return _cached_probe(executable, "rustc", _run, failure_ttl_s=failure_ttl_s)
+
+
+def probe_tool_version_cached(
+    executable: str,
+    *,
+    version_flag: str = "--version",
+    allow_stderr: bool = False,
+    timeout: float = 5.0,
+    failure_ttl_s: float = DEFAULT_PROBE_FAILURE_TTL_S,
+) -> str:
+    """Return cached first-line version string for an external tool executable."""
+
+    def _run() -> tuple[str, str]:
+        try:
+            proc = subprocess.run(  # noqa: S603 - argv list, shell=False (AGENTS.md rule 3)
+                [executable, version_flag],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=timeout,
+                check=False,
+                shell=False,
+                creationflags=creation_flags(),
+            )
+        except (OSError, subprocess.SubprocessError):
+            return "", ""
+        if proc.returncode != 0:
+            return "", ""
+        raw = proc.stdout or (proc.stderr if allow_stderr else b"")
+        text = raw.decode("utf-8", errors="replace").strip()
+        version = text.splitlines()[0].strip() if text else ""
+        return version, ""
+
+    mode = f"ver:{version_flag}:{'err' if allow_stderr else 'out'}"
+    ver, _target = _cached_probe(executable, mode, _run, failure_ttl_s=failure_ttl_s)
+    return ver

@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, Protocol, runtime_checkable
 
-from vice_core.parsers.gas import ParsedAssembly
+from vice_core.parsers._common import ParsedAssembly
 from vice_core.schema import CommandSpec, CompileRequest, CompilerInfo, Diagnostic
 
 if TYPE_CHECKING:

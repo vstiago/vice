@@ -10,8 +10,9 @@ from vice_core.adapters.base import CompilerDescriptor
 from vice_core.config import CustomCompilerConfig
 from vice_core.demangle import Demangler
 from vice_core.flag_policy import FlagPolicy, policy_from_user_allowlist
+from vice_core.parsers._common import ParsedAssembly
 from vice_core.parsers.diagnostics import parse_diagnostics as parse_stderr_diagnostics
-from vice_core.parsers.gas import ParsedAssembly, parse_gas_assembly
+from vice_core.parsers.gas import parse_gas_assembly
 from vice_core.parsers.llvm_ir import parse_llvm_ir
 from vice_core.schema import (
     AsmLine,

@@ -18,8 +18,8 @@ from vice_core.adapters.c_cpp import (
 )
 from vice_core.demangle import Demangler
 from vice_core.flag_policy import GNU_CC_POLICY, FlagPolicy
+from vice_core.parsers._common import ParsedAssembly
 from vice_core.parsers.diagnostics import parse_diagnostics as parse_stderr_diagnostics
-from vice_core.parsers.gas import ParsedAssembly
 from vice_core.parsers.wasm import parse_wasm_disassembly
 from vice_core.process_utils import find_llvm_tool
 from vice_core.runner import RunResult, run_command_spec

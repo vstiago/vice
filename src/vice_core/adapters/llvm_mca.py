@@ -16,8 +16,8 @@ from vice_core.adapters.c_cpp import (
     is_x86_target,
 )
 from vice_core.flag_policy import LLVM_MCA_POLICY, FlagPolicy
+from vice_core.parsers._common import ParsedAssembly
 from vice_core.parsers.diagnostics import parse_diagnostics as parse_stderr_diagnostics
-from vice_core.parsers.gas import ParsedAssembly
 from vice_core.parsers.llvm_mca import parse_llvm_mca_report
 from vice_core.process_utils import find_llvm_tool
 from vice_core.runner import RunResult, run_command_spec

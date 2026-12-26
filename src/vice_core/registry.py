@@ -8,9 +8,9 @@ import re
 import subprocess
 import threading
 import tomllib
+import weakref
 from collections.abc import Callable, Sequence
 from dataclasses import replace
-from functools import lru_cache
 from pathlib import Path
 from typing import Any, cast
 
@@ -502,12 +502,13 @@ def _demangle_remarks(
     )
 
 
-@lru_cache(maxsize=256)
-def _accepts_kwarg(cls: type, method_name: str, kwarg: str) -> bool:
-    """Return True if ``cls.<method_name>`` accepts ``kwarg`` explicitly or via ``**kwargs``."""
-    method = getattr(cls, method_name, None)
-    if not callable(method):
-        return False
+_ACCEPT_KWARG_LOCK = threading.Lock()
+_ACCEPT_KWARG_CACHE: weakref.WeakKeyDictionary[
+    type, dict[tuple[str, str], tuple[weakref.ReferenceType[Any], bool]]
+] = weakref.WeakKeyDictionary()
+
+
+def _inspect_accepts_kwarg(method: Any, kwarg: str) -> bool:
     try:
         params = inspect.signature(method).parameters.values()
     except (TypeError, ValueError):
@@ -520,6 +521,31 @@ def _accepts_kwarg(cls: type, method_name: str, kwarg: str) -> bool:
         or p.kind is inspect.Parameter.VAR_KEYWORD
         for p in params
     )
+
+
+def _accepts_kwarg(cls: type, method_name: str, kwarg: str) -> bool:
+    """Return True if ``cls.<method_name>`` accepts ``kwarg`` explicitly or via ``**kwargs``."""
+    method = getattr(cls, method_name, None)
+    if not callable(method):
+        return False
+    subkey = (method_name, kwarg)
+    with _ACCEPT_KWARG_LOCK:
+        per_cls = _ACCEPT_KWARG_CACHE.get(cls)
+        cached = per_cls.get(subkey) if per_cls is not None else None
+        if cached is not None and cached[0]() is method:
+            return cached[1]
+    result = _inspect_accepts_kwarg(method, kwarg)
+    try:
+        method_ref = weakref.ref(method)
+    except TypeError:
+        return result
+    with _ACCEPT_KWARG_LOCK:
+        per_cls = _ACCEPT_KWARG_CACHE.get(cls)
+        if per_cls is None:
+            per_cls = {}
+            _ACCEPT_KWARG_CACHE[cls] = per_cls
+        per_cls[subkey] = (method_ref, result)
+    return result
 
 
 def _collect_remarks(

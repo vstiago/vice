@@ -11,8 +11,8 @@ from collections.abc import Callable, Sequence
 
 from vice_core.adapters.base import CompilerDescriptor
 from vice_core.flag_policy import OPT_LEVEL_ONLY_POLICY, FlagPolicy
+from vice_core.parsers._common import ParsedAssembly
 from vice_core.parsers.diagnostics import parse_diagnostics as parse_stderr_diagnostics
-from vice_core.parsers.gas import ParsedAssembly
 from vice_core.parsers.python_dis import (
     disassemble_python_to_text,
     parse_optimize_level,

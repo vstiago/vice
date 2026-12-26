@@ -15,8 +15,8 @@ from vice_core.adapters.base import CompilerDescriptor
 from vice_core.adapters.c_cpp import _probe_compiler
 from vice_core.config import SecurityBoundaryError
 from vice_core.flag_policy import JAVAC_POLICY, JAVAC_PROJECT_DENIED, FlagPolicy, find_denied_flag
+from vice_core.parsers._common import ParsedAssembly
 from vice_core.parsers.diagnostics import parse_diagnostics as parse_stderr_diagnostics
-from vice_core.parsers.gas import ParsedAssembly
 from vice_core.parsers.javap import parse_javap_bytecode
 from vice_core.runner import RunResult, run_command_spec
 from vice_core.schema import CommandSpec, CompileRequest, CompilerInfo, Diagnostic

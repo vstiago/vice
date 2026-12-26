@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import re
 
-from vice_core.parsers._common import ParsedAssembly
-from vice_core.schema import AsmLine, LineMappings
+from vice_core.parsers._common import ParsedAssembly, finalize_parsed_assembly, normalize_path
+from vice_core.schema import AsmLine
 
 _HDR_RE = re.compile(r"^--\s*BYTECODE\s*--\s*(?P<loc>.+?)\s*$")
 _INSN_RE = re.compile(
@@ -17,9 +17,14 @@ _INSN_RE = re.compile(
 )
 
 
-def parse_luajit_bytecode(raw_text: str, *, primary_file: str = "<stdin>") -> ParsedAssembly:
+def parse_luajit_bytecode(
+    raw_text: str,
+    *,
+    primary_file: str = "<stdin>",
+    max_lines: int = 50_000,
+) -> ParsedAssembly:
     """Parse ``luajit -bl`` output into :class:`ParsedAssembly`."""
-    files = (primary_file,)
+    files = (normalize_path(primary_file),)
     lines: list[AsmLine] = []
     cur_line: int | None = None
 
@@ -60,11 +65,4 @@ def parse_luajit_bytecode(raw_text: str, *, primary_file: str = "<stdin>") -> Pa
                 )
             )
 
-    out = tuple(lines)
-    insns = sum(1 for ln in out if ln.kind == "instruction")
-    return ParsedAssembly(
-        files=files,
-        lines=out,
-        mappings=LineMappings.from_lines(out, primary_file_id=0),
-        instruction_count=insns,
-    )
+    return finalize_parsed_assembly(lines, files, max_lines=max_lines)

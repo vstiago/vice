@@ -12,8 +12,8 @@ from collections.abc import Callable, Sequence
 from vice_core.adapters.base import CompilerDescriptor
 from vice_core.adapters.python_dis import MAX_PYTHON_SOURCE_BYTES, _truncate_utf8_lines
 from vice_core.flag_policy import OPT_LEVEL_ONLY_POLICY, FlagPolicy
+from vice_core.parsers._common import ParsedAssembly
 from vice_core.parsers.diagnostics import parse_diagnostics as parse_stderr_diagnostics
-from vice_core.parsers.gas import ParsedAssembly
 from vice_core.parsers.python_ast import format_python_ast_to_text, parse_python_ast_text
 from vice_core.runner import RunResult
 from vice_core.schema import CommandSpec, CompileRequest, CompilerInfo, Diagnostic

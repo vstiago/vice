@@ -28,7 +28,7 @@ from vice_core.flag_policy import NODE_V8_POLICY, FlagPolicy
 from vice_core.parsers._common import ParsedAssembly
 from vice_core.parsers.diagnostics import parse_diagnostics as parse_stderr_diagnostics
 from vice_core.parsers.v8_bytecode import BEGIN_MARKER, END_MARKER, parse_v8_bytecode
-from vice_core.process_utils import creation_flags
+from vice_core.process_utils import probe_tool_version_cached
 from vice_core.runner import RunResult, run_command_spec
 from vice_core.schema import CommandSpec, CompileRequest, CompilerInfo, Diagnostic
 
@@ -75,7 +75,6 @@ class NodeV8Adapter:
 
     def __init__(self, *, executable_override: str | None = None) -> None:
         self._exe_override = executable_override
-        self._cached_version: str | None = None
 
     @property
     def id(self) -> str:
@@ -106,30 +105,14 @@ class NodeV8Adapter:
                 available=False,
                 target="v8-ignition",
             )
-        if self._cached_version is None:
-            try:
-                proc = subprocess.run(  # noqa: S603
-                    [exe, "--version"],
-                    stdin=subprocess.DEVNULL,
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    timeout=5.0,
-                    check=False,
-                    shell=False,
-                    creationflags=creation_flags(),
-                )
-                self._cached_version = proc.stdout.strip() if proc.returncode == 0 else ""
-            except (OSError, subprocess.TimeoutExpired):
-                self._cached_version = ""
+        version = probe_tool_version_cached(exe, version_flag="--version")
         return CompilerDescriptor(
             id=self.id,
             name=self.name,
             executable=exe,
             languages=self.languages,
             available=True,
-            version=self._cached_version,
+            version=version,
             target="v8-ignition",
         )
 
@@ -166,6 +149,7 @@ class NodeV8Adapter:
         req: CompileRequest,
         spec: CommandSpec,
         *,
+        project_args: Sequence[str] | None = None,
         cancel_event: threading.Event | None = None,
         on_process_start: Callable[[subprocess.Popen[bytes]], None] | None = None,
     ) -> RunResult:
@@ -174,18 +158,21 @@ class NodeV8Adapter:
         begin_marker = f"===VICE_V8_BEGIN_{nonce}==="
         end_marker = f"===VICE_V8_END_{nonce}==="
         harness = _build_harness(begin_marker, end_marker)
-        with tempfile.TemporaryDirectory(prefix="vice-v8-") as tmpdir:
+        with tempfile.TemporaryDirectory(prefix="vice-v8-", ignore_cleanup_errors=True) as tmpdir:
             src_name = Path(req.source_path).name if req.source_path else "input.js"
             if not src_name.endswith((".js", ".mjs", ".cjs")):
                 src_name = "input.js"
             tmp_file = Path(tmpdir) / src_name
             tmp_file.write_text(req.source_text, encoding="utf-8")
-            argv_list = list(spec.argv)
-            try:
-                e_idx = argv_list.index("-e")
-            except ValueError:
-                e_idx = -1
-            extra = tuple(argv_list[4:e_idx]) if e_idx >= 4 else req.extra_args
+            if project_args is not None:
+                extra = (*project_args, *req.extra_args)
+            else:
+                argv_list = list(spec.argv)
+                try:
+                    e_idx = argv_list.index("-e")
+                except ValueError:
+                    e_idx = -1
+                extra = tuple(argv_list[4:e_idx]) if e_idx >= 4 else req.extra_args
             argv = (
                 exe,
                 "--no-lazy",
@@ -229,7 +216,12 @@ class NodeV8Adapter:
 
     def parse_assembly(self, raw_text: str, req: CompileRequest) -> ParsedAssembly:
         primary = req.source_path or "<stdin>"
-        return parse_v8_bytecode(raw_text, primary_file=primary, source_text=req.source_text)
+        return parse_v8_bytecode(
+            raw_text,
+            primary_file=primary,
+            source_text=req.source_text,
+            max_lines=req.max_lines,
+        )
 
     def parse_diagnostics(self, stderr: str, req: CompileRequest) -> tuple[Diagnostic, ...]:
         return parse_stderr_diagnostics(stderr)

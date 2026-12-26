@@ -13,7 +13,7 @@ import threading
 import types
 from collections.abc import Sequence
 
-from vice_core.parsers.gas import ParsedAssembly
+from vice_core.parsers._common import ParsedAssembly
 from vice_core.schema import AsmLine, LineMappings
 
 _HEADER_FILE_RE = re.compile(r"^;\s*file:\s*(?P<file>.+?)\s*$")

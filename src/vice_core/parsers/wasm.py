@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass
 
 from vice_core.demangle import Demangler, get_default_demangler, is_mangled
-from vice_core.parsers.gas import ParsedAssembly
+from vice_core.parsers._common import ParsedAssembly
 from vice_core.schema import AsmLine, LineKind, LineMappings
 
 _OBJDUMP_FUNC_RE = re.compile(r"^[0-9a-fA-F]+\s+<(?P<sym>.+)>:\s*$")

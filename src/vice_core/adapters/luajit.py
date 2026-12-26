@@ -14,7 +14,7 @@ from vice_core.flag_policy import LUAJIT_POLICY, FlagPolicy
 from vice_core.parsers._common import ParsedAssembly
 from vice_core.parsers.diagnostics import parse_diagnostics as parse_stderr_diagnostics
 from vice_core.parsers.luajit import parse_luajit_bytecode
-from vice_core.process_utils import creation_flags
+from vice_core.process_utils import probe_tool_version_cached
 from vice_core.runner import RunResult, run_command_spec
 from vice_core.schema import CommandSpec, CompileRequest, CompilerInfo, Diagnostic
 
@@ -24,7 +24,6 @@ class LuaJitAdapter:
 
     def __init__(self, *, executable_override: str | None = None) -> None:
         self._exe_override = executable_override
-        self._cached_version: str | None = None
 
     @property
     def id(self) -> str:
@@ -55,34 +54,14 @@ class LuaJitAdapter:
                 available=False,
                 target="luajit-bc",
             )
-        if self._cached_version is None:
-            try:
-                proc = subprocess.run(  # noqa: S603
-                    [exe, "-v"],
-                    stdin=subprocess.DEVNULL,
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    timeout=5.0,
-                    check=False,
-                    shell=False,
-                    creationflags=creation_flags(),
-                )
-                self._cached_version = (
-                    (proc.stdout or proc.stderr).strip().splitlines()[0]
-                    if proc.returncode == 0 and (proc.stdout or proc.stderr).strip()
-                    else ""
-                )
-            except (OSError, subprocess.TimeoutExpired):
-                self._cached_version = ""
+        version = probe_tool_version_cached(exe, version_flag="-v", allow_stderr=True)
         return CompilerDescriptor(
             id=self.id,
             name=self.name,
             executable=exe,
             languages=self.languages,
             available=True,
-            version=self._cached_version,
+            version=version,
             target="luajit-bc",
         )
 
@@ -110,6 +89,7 @@ class LuaJitAdapter:
         req: CompileRequest,
         spec: CommandSpec,
         *,
+        project_args: Sequence[str] | None = None,
         cancel_event: threading.Event | None = None,
         on_process_start: Callable[[subprocess.Popen[bytes]], None] | None = None,
     ) -> RunResult:
@@ -122,13 +102,16 @@ class LuaJitAdapter:
                 src_name = "input.lua"
             tmp_file = Path(tmpdir) / src_name
             tmp_file.write_text(req.source_text, encoding="utf-8")
-            argv_list = list(spec.argv)
-            try:
-                bl_idx = argv_list.index("-bl")
-                dd_idx = argv_list.index("--", bl_idx + 1)
-                extra = tuple(argv_list[bl_idx + 1 : dd_idx])
-            except ValueError:
-                extra = req.extra_args
+            if project_args is not None:
+                extra: tuple[str, ...] = (*project_args, *req.extra_args)
+            else:
+                argv_list = list(spec.argv)
+                try:
+                    bl_idx = argv_list.index("-bl")
+                    dd_idx = argv_list.index("--", bl_idx + 1)
+                    extra = tuple(argv_list[bl_idx + 1 : dd_idx])
+                except ValueError:
+                    extra = req.extra_args
             run_spec = CommandSpec(
                 argv=(exe, "-E", "-bl", *extra, "--", str(tmp_file)),
                 input_mode="file",
@@ -147,7 +130,11 @@ class LuaJitAdapter:
             )
 
     def parse_assembly(self, raw_text: str, req: CompileRequest) -> ParsedAssembly:
-        return parse_luajit_bytecode(raw_text, primary_file=req.source_path or "<stdin>")
+        return parse_luajit_bytecode(
+            raw_text,
+            primary_file=req.source_path or "<stdin>",
+            max_lines=req.max_lines,
+        )
 
     def parse_diagnostics(self, stderr: str, req: CompileRequest) -> tuple[Diagnostic, ...]:
         return parse_stderr_diagnostics(stderr)

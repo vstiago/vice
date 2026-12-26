@@ -7,7 +7,7 @@ import re
 from dataclasses import dataclass
 
 from vice_core.demangle import Demangler, get_default_demangler, is_mangled
-from vice_core.parsers.gas import ParsedAssembly
+from vice_core.parsers._common import ParsedAssembly
 from vice_core.schema import AsmLine, LineKind, LineMappings
 
 # Function symbol header: `0000000000000000 <vice_demo::square(int)>:`
