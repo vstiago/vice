@@ -197,10 +197,15 @@ class PreprocessAdapter(ClangAdapter):
             default_lang=self._default_lang,
         )
         exe = self._resolve_driver(lang)
-        _, default_target = self._get_version_and_target(exe)
+        version, default_target = self._get_version_and_target(exe)
         combined = [*project_args, *req.extra_args]
+        if version or self._version_override:
+            is_clang = self._is_clang(version=version, exe=exe)
+        else:
+            is_clang = "clang" in Path(exe).stem.lower()
+        no_color = "-fno-color-diagnostics" if is_clang else "-fdiagnostics-color=never"
 
-        argv: list[str] = [exe, "-E", "-fno-color-diagnostics"]
+        argv: list[str] = [exe, "-E", no_color]
         source_dir: str | None = None
         if req.source_path:
             parent = Path(req.source_path).parent
