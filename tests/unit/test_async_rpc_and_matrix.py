@@ -505,7 +505,7 @@ def test_compile_matrix_preset_exceeding_max_entries_returns_invalid_params(
 ) -> None:
     from vice_core import config
 
-    oversized = config.MatrixPreset(
+    oversized = config.MatrixPresetConfig(
         name="huge",
         compilers=tuple(["clang"] * (MAX_MATRIX_ENTRIES + 1)),
     )
