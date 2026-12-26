@@ -18,7 +18,7 @@ from vice_core.adapters.mlir import MlirAdapter
 from vice_core.compile_db import lookup_compile_flags
 from vice_core.config import SecurityBoundaryError, WorkspaceTrustStore, load_project_config
 from vice_core.parsers.opt_pipeline import OptPipelineResult, parse_opt_pipeline
-from vice_core.runner import run_command_spec
+from vice_core.runner import RunResult, run_command_spec
 from vice_core.schema import CommandSpec
 
 
@@ -30,6 +30,91 @@ def _is_mlir_request(filetype: str | None, source_path: str | None) -> bool:
     if filetype and filetype.strip().lower() == "mlir":
         return True
     return bool(source_path and Path(source_path).suffix.lower() == ".mlir")
+
+
+def _build_opt_pipeline_result(
+    run_res: RunResult,
+    *,
+    exe: str,
+    combined_args: Sequence[str],
+    changed_only: bool,
+    strip_metadata: bool,
+    demangle: bool,
+    max_passes: int,
+    timeout_ms: int,
+    cancelled_error: str,
+    timeout_label: str,
+    driver_label: str,
+    empty_error: str,
+) -> OptPipelineResult:
+    """Map a completed ``RunResult`` into an ``OptPipelineResult`` for LLVM or MLIR."""
+    args_tuple = tuple(combined_args)
+    if run_res.not_found:
+        return OptPipelineResult(
+            ok=False,
+            changed_only=changed_only,
+            compile_ms=run_res.compile_ms,
+            compiler=exe,
+            args=args_tuple,
+            error=f"Compiler not found: {exe}",
+        )
+    if run_res.cancelled:
+        return OptPipelineResult(
+            ok=False,
+            changed_only=changed_only,
+            compile_ms=run_res.compile_ms,
+            compiler=exe,
+            args=args_tuple,
+            error=cancelled_error,
+        )
+    if run_res.timed_out:
+        return OptPipelineResult(
+            ok=False,
+            changed_only=changed_only,
+            compile_ms=run_res.compile_ms,
+            compiler=exe,
+            args=args_tuple,
+            error=f"{timeout_label} timed out after {timeout_ms} ms.",
+        )
+    if run_res.exit_code != 0:
+        err_preview = "\n".join(run_res.stderr.splitlines()[:12]).strip()
+        return OptPipelineResult(
+            ok=False,
+            changed_only=changed_only,
+            compile_ms=run_res.compile_ms,
+            compiler=exe,
+            args=args_tuple,
+            error=err_preview or f"{driver_label} exited with status {run_res.exit_code}",
+        )
+
+    passes, total_raw, passes_truncated = parse_opt_pipeline(
+        run_res.stderr,
+        changed_only=changed_only,
+        strip_metadata=strip_metadata,
+        demangle=demangle,
+        max_passes=max_passes,
+    )
+    if not passes:
+        return OptPipelineResult(
+            ok=False,
+            total_raw_passes=total_raw,
+            changed_only=changed_only,
+            compile_ms=run_res.compile_ms,
+            compiler=exe,
+            args=args_tuple,
+            error=empty_error,
+        )
+    return OptPipelineResult(
+        ok=True,
+        passes=tuple(passes),
+        total_raw_passes=total_raw,
+        changed_only=changed_only,
+        truncated=run_res.truncated or passes_truncated,
+        compile_ms=run_res.compile_ms,
+        compiler=exe,
+        args=args_tuple,
+        error=None,
+    )
 
 
 def _run_mlir_opt_pipeline(
@@ -90,71 +175,19 @@ def _run_mlir_opt_pipeline(
         cancel_event=cancel_event,
         on_process_start=on_process_start,
     )
-    if run_res.not_found:
-        return OptPipelineResult(
-            ok=False,
-            changed_only=changed_only,
-            compile_ms=run_res.compile_ms,
-            compiler=exe,
-            args=tuple(combined_args),
-            error=f"Compiler not found: {exe}",
-        )
-    if run_res.cancelled:
-        return OptPipelineResult(
-            ok=False,
-            changed_only=changed_only,
-            compile_ms=run_res.compile_ms,
-            compiler=exe,
-            args=tuple(combined_args),
-            error="MLIR pass dump cancelled.",
-        )
-    if run_res.timed_out:
-        return OptPipelineResult(
-            ok=False,
-            changed_only=changed_only,
-            compile_ms=run_res.compile_ms,
-            compiler=exe,
-            args=tuple(combined_args),
-            error=f"MLIR pass dump timed out after {timeout_ms} ms.",
-        )
-    if run_res.exit_code != 0:
-        err_preview = "\n".join(run_res.stderr.splitlines()[:12]).strip()
-        return OptPipelineResult(
-            ok=False,
-            changed_only=changed_only,
-            compile_ms=run_res.compile_ms,
-            compiler=exe,
-            args=tuple(combined_args),
-            error=err_preview or f"mlir-opt exited with status {run_res.exit_code}",
-        )
-
-    passes, total_raw, passes_truncated = parse_opt_pipeline(
-        run_res.stderr,
+    return _build_opt_pipeline_result(
+        run_res,
+        exe=exe,
+        combined_args=combined_args,
         changed_only=changed_only,
         strip_metadata=strip_metadata,
         demangle=demangle,
         max_passes=max_passes,
-    )
-    if not passes:
-        return OptPipelineResult(
-            ok=False,
-            total_raw_passes=total_raw,
-            changed_only=changed_only,
-            compile_ms=run_res.compile_ms,
-            compiler=exe,
-            args=tuple(combined_args),
-            error="No MLIR passes were captured (pass flags like --canonicalize or --pass-pipeline=...).",
-        )
-    return OptPipelineResult(
-        ok=True,
-        passes=tuple(passes),
-        total_raw_passes=total_raw,
-        changed_only=changed_only,
-        truncated=run_res.truncated or passes_truncated,
-        compile_ms=run_res.compile_ms,
-        compiler=exe,
-        args=tuple(combined_args),
-        error=None,
+        timeout_ms=timeout_ms,
+        cancelled_error="MLIR pass dump cancelled.",
+        timeout_label="MLIR pass dump",
+        driver_label="mlir-opt",
+        empty_error="No MLIR passes were captured (pass flags like --canonicalize or --pass-pipeline=...).",
     )
 
 
@@ -278,70 +311,17 @@ def run_opt_pipeline(
         on_process_start=on_process_start,
     )
 
-    if run_res.not_found:
-        return OptPipelineResult(
-            ok=False,
-            changed_only=changed_only,
-            compile_ms=run_res.compile_ms,
-            compiler=exe,
-            args=tuple(combined_args),
-            error=f"Compiler not found: {exe}",
-        )
-    if run_res.cancelled:
-        return OptPipelineResult(
-            ok=False,
-            changed_only=changed_only,
-            compile_ms=run_res.compile_ms,
-            compiler=exe,
-            args=tuple(combined_args),
-            error="Optimization pass dump cancelled.",
-        )
-    if run_res.timed_out:
-        return OptPipelineResult(
-            ok=False,
-            changed_only=changed_only,
-            compile_ms=run_res.compile_ms,
-            compiler=exe,
-            args=tuple(combined_args),
-            error=f"Optimization pass dump timed out after {timeout_ms} ms.",
-        )
-    if run_res.exit_code != 0:
-        err_preview = "\n".join(run_res.stderr.splitlines()[:12]).strip()
-        return OptPipelineResult(
-            ok=False,
-            changed_only=changed_only,
-            compile_ms=run_res.compile_ms,
-            compiler=exe,
-            args=tuple(combined_args),
-            error=err_preview or f"Clang exited with status {run_res.exit_code}",
-        )
-
-    passes, total_raw, passes_truncated = parse_opt_pipeline(
-        run_res.stderr,
+    return _build_opt_pipeline_result(
+        run_res,
+        exe=exe,
+        combined_args=combined_args,
         changed_only=changed_only,
         strip_metadata=strip_metadata,
         demangle=demangle,
         max_passes=max_passes,
-    )
-    if not passes:
-        return OptPipelineResult(
-            ok=False,
-            total_raw_passes=total_raw,
-            changed_only=changed_only,
-            compile_ms=run_res.compile_ms,
-            compiler=exe,
-            args=tuple(combined_args),
-            error="No LLVM optimization passes were captured (try -O1, -O2, or -O3).",
-        )
-
-    return OptPipelineResult(
-        ok=True,
-        passes=tuple(passes),
-        total_raw_passes=total_raw,
-        changed_only=changed_only,
-        truncated=run_res.truncated or passes_truncated,
-        compile_ms=run_res.compile_ms,
-        compiler=exe,
-        args=tuple(combined_args),
-        error=None,
+        timeout_ms=timeout_ms,
+        cancelled_error="Optimization pass dump cancelled.",
+        timeout_label="Optimization pass dump",
+        driver_label="Clang",
+        empty_error="No LLVM optimization passes were captured (try -O1, -O2, or -O3).",
     )
