@@ -94,7 +94,7 @@ def confine_regular_file(
     return resolved, st
 
 
-def _iter_regular_file_nofollow(path: Path, *, max_bytes: int | None) -> tuple[int, os.stat_result]:
+def _open_regular_file_nofollow(path: Path, *, max_bytes: int | None) -> tuple[int, os.stat_result]:
     """Open ``path`` safely with ``O_NOFOLLOW`` and verify it matches ``lstat``."""
     try:
         lst = os.lstat(path)
@@ -150,7 +150,7 @@ def read_regular_file_nofollow_strict(path: Path, *, max_bytes: int) -> bytes:
     descriptor must be the same regular file ``(st_ino, st_dev)`` that was
     ``lstat``-ed. Raises :class:`PathConfinementError` on failure.
     """
-    fd, _fst = _iter_regular_file_nofollow(path, max_bytes=max_bytes)
+    fd, _fst = _open_regular_file_nofollow(path, max_bytes=max_bytes)
     try:
         chunks: list[bytes] = []
         total = 0
@@ -180,7 +180,7 @@ def sha256_regular_file_nofollow(path: Path, *, max_bytes: int | None = None) ->
     Avoids buffering large files (e.g. ``compile_commands.json``) in memory while
     still rejecting symlinks, non-regular files, inode swaps, and oversized inputs.
     """
-    fd, _fst = _iter_regular_file_nofollow(path, max_bytes=max_bytes)
+    fd, _fst = _open_regular_file_nofollow(path, max_bytes=max_bytes)
     h = hashlib.sha256()
     try:
         total = 0

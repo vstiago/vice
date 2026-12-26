@@ -287,14 +287,14 @@ def _explain_sql(
     timeout_ms: int | None = None,
     cancel_event: threading.Event | None = None,
     max_output_bytes: int = _DEFAULT_MAX_OUTPUT_BYTES,
+    max_source_bytes: int = _MAX_SQL_SOURCE_BYTES,
 ) -> tuple[bool, str, str, str | None, bool]:
     """Like :func:`explain_sql_to_vdbe`, plus ``(abort_reason, truncated)``."""
-    source_cap = min(_MAX_SQL_SOURCE_BYTES, max(1, max_output_bytes))
-    if len(source_text.encode("utf-8")) > source_cap:
+    if len(source_text.encode("utf-8")) > max_source_bytes:
         return (
             False,
             "",
-            f"<stdin>:1:1: error: SQL source exceeds safety limit ({source_cap} bytes)",
+            f"<stdin>:1:1: error: SQL source exceeds safety limit ({max_source_bytes} bytes)",
             None,
             False,
         )

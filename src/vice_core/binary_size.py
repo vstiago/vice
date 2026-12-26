@@ -318,9 +318,9 @@ def format_size_text(report: SizeReport, *, top_n: int = 20) -> str:
 
 def format_size_markdown(report: SizeReport, *, top_n: int = 20) -> str:
     if not report.ok:
-        return f"**Size error:** {report.error or 'unknown error'}\n"
+        return f"**Size error:** {md_code(report.error or 'unknown error')}\n"
     lines = [
-        f"### Binary Size: `{Path(report.path).name}` "
+        f"### Binary Size: {md_code(Path(report.path).name)} "
         f"(sections: {report.total_section_bytes} B, symbols: {report.total_symbol_bytes} B)",
         "",
         "| Section | Bytes |",

@@ -114,7 +114,7 @@ class LuaJitAdapter:
         on_process_start: Callable[[subprocess.Popen[bytes]], None] | None = None,
     ) -> RunResult:
         exe = self._find_exe() or "luajit"
-        with tempfile.TemporaryDirectory(prefix="vice-luajit-") as tmpdir:
+        with tempfile.TemporaryDirectory(prefix="vice-luajit-", ignore_cleanup_errors=True) as tmpdir:
             src_name = Path(req.source_path).name if req.source_path else "input.lua"
             if not src_name.endswith(".lua"):
                 src_name = "input.lua"

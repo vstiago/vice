@@ -8,6 +8,7 @@ import sys
 import tempfile
 import threading
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from pathlib import Path
 
 from vice_core.adapters.base import CompilerDescriptor
@@ -166,27 +167,17 @@ class MsvcAdapter:
         with tempfile.TemporaryDirectory(prefix="vice_msvc_", ignore_cleanup_errors=True) as tmpdir:
             obj_path = str(Path(tmpdir) / "source.obj")
             argv_list = list(spec.argv)
-            insert_pos = 5 if len(argv_list) >= 5 else len(argv_list)
+            try:
+                insert_pos = argv_list.index("/Fa{output}") + 1
+            except ValueError:
+                insert_pos = len(argv_list) - 1 if argv_list else 0
             argv_list.insert(insert_pos, f"/Fo{obj_path}")
             new_indices: tuple[int, ...] | None = None
             if spec.template_indices is not None:
                 new_indices = tuple(
                     idx + 1 if idx >= insert_pos else idx for idx in spec.template_indices
                 )
-            run_spec = CommandSpec(
-                argv=tuple(argv_list),
-                input_mode=spec.input_mode,
-                output_mode=spec.output_mode,
-                cwd=spec.cwd,
-                env=spec.env,
-                stdin_filename=spec.stdin_filename,
-                temp_suffix=spec.temp_suffix,
-                input_placeholder=spec.input_placeholder,
-                output_placeholder=spec.output_placeholder,
-                remarks_placeholder=spec.remarks_placeholder,
-                target=spec.target,
-                template_indices=new_indices,
-            )
+            run_spec = replace(spec, argv=tuple(argv_list), template_indices=new_indices)
             return run_command_spec(
                 run_spec,
                 req.source_text,
