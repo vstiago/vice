@@ -348,7 +348,7 @@ def _open_confined_regular_file(
         if exc.reason == "escape":
             raise ProfileSecurityError(f"Profile path escapes workspace root: {raw_path}") from exc
         if exc.reason == "too_large":
-            raise ProfileSecurityError(f"{exc}: {raw_path}") from exc
+            raise ProfileSecurityError(str(exc)) from exc
         raise ProfileSecurityError(f"Profile file not accessible: {raw_path}") from exc
     return resolved, st.st_size
 
@@ -378,9 +378,10 @@ def load_profile_file(
         if perf_exe is None:
             raise ProfileSecurityError("`perf` is not installed; export with `perf script` first.")
         argv = [perf_exe, "script", "-i", str(resolved), "-F", "ip,sym,symoff,period"]
+        effective_timeout_ms = max(1000, timeout_ms)
         res = run_captured_subprocess(
             argv,
-            timeout_ms=max(1000, timeout_ms),
+            timeout_ms=effective_timeout_ms,
             max_output_bytes=max_subprocess_bytes,
             max_stderr_bytes=65536,
         )
@@ -388,7 +389,7 @@ def load_profile_file(
             raise ProfileSecurityError(f"Failed to run `perf script`: {res.error}")
         if res.timed_out:
             raise ProfileSecurityError(
-                f"Failed to run `perf script`: timed out after {timeout_ms}ms"
+                f"Failed to run `perf script`: timed out after {effective_timeout_ms}ms"
             )
         if res.stdout_truncated:
             raise ProfileSecurityError(

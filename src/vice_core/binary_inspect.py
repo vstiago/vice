@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
+from vice_core._fs import PathConfinementError, confine_regular_file
 from vice_core.demangle import Demangler, get_default_demangler, is_mangled
 from vice_core.parsers.debug_lines import (
     DebugLineTable,
@@ -190,9 +191,10 @@ def list_binary_symbols(
         argv = [nm_exe, "-U", str(target)]
     else:
         argv = [nm_exe, "--defined-only", "-S", str(target)]
+    effective_timeout_ms = max(1000, timeout_ms)
     res = run_captured_subprocess(
         argv,
-        timeout_ms=max(1000, timeout_ms),
+        timeout_ms=effective_timeout_ms,
         max_output_bytes=_MAX_TOOL_STDOUT_BYTES,
         max_stderr_bytes=_MAX_TOOL_STDERR_BYTES,
     )
@@ -208,7 +210,7 @@ def list_binary_symbols(
             ok=False,
             path=str(target),
             mode="symbols",
-            error=f"Failed to run {nm_exe}: timed out after {timeout_ms}ms",
+            error=f"Failed to run {nm_exe}: timed out after {effective_timeout_ms}ms",
         )
     if res.stdout_truncated:
         return BinaryInspectResult(
@@ -245,14 +247,11 @@ def _run_tool_capture(argv: list[str], timeout_ms: int) -> str:
 
 
 def _is_confined_pdb(pdb_path: Path, confine_root: Path | None) -> bool:
-    if not pdb_path.is_file() or pdb_path.is_symlink():
-        return False
-    if confine_root is None:
-        return True
     try:
-        return pdb_path.resolve().is_relative_to(confine_root.resolve())
-    except (OSError, ValueError):
+        confine_regular_file(pdb_path, confine_root)
+    except PathConfinementError:
         return False
+    return True
 
 
 def load_debug_line_table(
@@ -428,9 +427,10 @@ def disassemble_binary_symbol(
             argv.extend(["-M", "intel"])
     argv.append(str(target))
 
+    effective_timeout_ms = max(1000, timeout_ms)
     res = run_captured_subprocess(
         argv,
-        timeout_ms=max(1000, timeout_ms),
+        timeout_ms=effective_timeout_ms,
         max_output_bytes=_MAX_TOOL_STDOUT_BYTES,
         max_stderr_bytes=_MAX_TOOL_STDERR_BYTES,
     )
@@ -448,7 +448,7 @@ def disassemble_binary_symbol(
             path=str(target),
             mode="disasm",
             symbol=symbol,
-            error=f"Failed to run {objd_exe}: timed out after {timeout_ms}ms",
+            error=f"Failed to run {objd_exe}: timed out after {effective_timeout_ms}ms",
         )
     if res.stdout_truncated:
         return BinaryInspectResult(

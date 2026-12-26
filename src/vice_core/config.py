@@ -25,7 +25,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, TypeVar, cast
 
-from vice_core._fs import is_symlink_path, read_regular_file_nofollow
+from vice_core._fs import is_symlink_path as is_symlink_path
+from vice_core._fs import read_regular_file_nofollow as read_regular_file_nofollow
 from vice_core.schema import VALID_INPUT_MODES, VALID_OUTPUT_MODES, InputMode, OutputMode
 
 ParserPreset = Literal["gas", "llvm-ir", "passthrough"]
@@ -101,9 +102,6 @@ def file_sha256(path: Path) -> str:
         for chunk in iter(lambda: fh.read(65536), b""):
             h.update(chunk)
     return h.hexdigest()
-
-
-__all__ = ["is_symlink_path", "read_regular_file_nofollow"]
 
 
 def canonical_key(path: Path) -> str:

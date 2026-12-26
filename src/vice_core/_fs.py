@@ -62,7 +62,10 @@ def confine_regular_file(
         if root is not None:
             raise PathConfinementError("escape", f"Path escapes workspace root: {raw_path}")
         raise PathConfinementError("not_regular", f"Path is not a regular file: {raw_path}")
-    parent_resolved = cand.parent.resolve()
+    try:
+        parent_resolved = cand.parent.resolve()
+    except (OSError, RuntimeError) as exc:
+        raise PathConfinementError("not_accessible", f"Path is not accessible: {raw_path}") from exc
     if root is not None and not parent_resolved.is_relative_to(root):
         raise PathConfinementError("escape", f"Path escapes workspace root: {raw_path}")
     leaf = parent_resolved / cand.name
@@ -76,7 +79,10 @@ def confine_regular_file(
         raise PathConfinementError("symlink", f"Symlinked path disallowed: {raw_path}")
     if not stat.S_ISREG(st.st_mode):
         raise PathConfinementError("not_regular", f"Path is not a regular file: {raw_path}")
-    resolved = leaf.resolve()
+    try:
+        resolved = leaf.resolve()
+    except (OSError, RuntimeError) as exc:
+        raise PathConfinementError("not_accessible", f"Path is not accessible: {raw_path}") from exc
     if root is not None and not resolved.is_relative_to(root):
         raise PathConfinementError("escape", f"Path escapes workspace root: {raw_path}")
     if max_bytes is not None and st.st_size > max_bytes:
@@ -108,7 +114,12 @@ def read_regular_file_nofollow_strict(path: Path, *, max_bytes: int) -> bytes:
             "too_large",
             f"File exceeds {max_bytes} byte limit ({lst.st_size} bytes): {path.name}",
         )
-    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_BINARY", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
     try:
         fd = os.open(path, flags)
     except OSError as exc:
@@ -123,7 +134,7 @@ def read_regular_file_nofollow_strict(path: Path, *, max_bytes: int) -> bytes:
         fst = os.fstat(fd)
         if not stat.S_ISREG(fst.st_mode):
             raise PathConfinementError("not_regular", f"Not a regular file: {path.name}")
-        if lst.st_ino and fst.st_ino and (lst.st_ino, lst.st_dev) != (fst.st_ino, fst.st_dev):
+        if (lst.st_ino or fst.st_ino) and (lst.st_ino, lst.st_dev) != (fst.st_ino, fst.st_dev):
             raise PathConfinementError("changed", f"File changed while opening: {path.name}")
         if fst.st_size > max_bytes:
             raise PathConfinementError(
@@ -133,7 +144,7 @@ def read_regular_file_nofollow_strict(path: Path, *, max_bytes: int) -> bytes:
         chunks: list[bytes] = []
         total = 0
         while True:
-            chunk = os.read(fd, 65536)
+            chunk = os.read(fd, min(65536, max(1, max_bytes - total + 1)))
             if not chunk:
                 break
             total += len(chunk)
