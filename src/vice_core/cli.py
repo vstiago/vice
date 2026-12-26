@@ -19,7 +19,7 @@ from vice_core.codegen_diff import (
 from vice_core.compile_db import split_command_line
 from vice_core.config import SecurityBoundaryError, WorkspaceTrustStore
 from vice_core.demangle import get_default_demangler
-from vice_core.mcp_server import McpServer
+from vice_core.mcp_server import McpServer, clear_trust_exec_env
 from vice_core.opcodes import explain_opcode
 from vice_core.opt_pipeline import run_opt_pipeline
 from vice_core.registry import CompilerRegistry, compile_source
@@ -154,7 +154,9 @@ def _cmd_mcp(args: argparse.Namespace) -> int:
     if not os.path.isdir(root):
         print(f"vice mcp: --workspace-root is not a directory: {root}", file=sys.stderr)
         return 2
-    return McpServer(workspace_root=root).serve_stdio()
+    clear_trust_exec_env()
+    allow_plugins = bool(getattr(args, "allow_plugins", False))
+    return McpServer(workspace_root=root, allow_plugins=allow_plugins).serve_stdio()
 
 
 def _cmd_explain(args: argparse.Namespace) -> int:
@@ -721,6 +723,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         metavar="DIR",
         help="Reject MCP source_path values outside DIR (default: current directory)",
+    )
+    p_mcp.add_argument(
+        "--allow-plugins",
+        action="store_true",
+        default=False,
+        help="Enable entry-point compiler plugins inside vice mcp (disabled by default)",
     )
     p_mcp.set_defaults(handler=_cmd_mcp)
 

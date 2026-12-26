@@ -17,7 +17,9 @@ from __future__ import annotations
 
 import fnmatch
 import json
+import os
 import re
+import stat
 import sys
 from collections.abc import Mapping
 from pathlib import Path
@@ -33,7 +35,7 @@ from vice_core.codegen_diff import (
 )
 from vice_core.config import SecurityBoundaryError, WorkspaceTrustStore
 from vice_core.diff import semantic_diff
-from vice_core.flag_policy import FlagPolicy, check_args
+from vice_core.flag_policy import FlagPolicy, FlagPolicyError, check_args, normalize_flag
 from vice_core.opcodes import explain_opcode
 from vice_core.parsers.opt_remarks import summarize_remarks
 from vice_core.registry import CompilerRegistry, compile_source
@@ -363,13 +365,61 @@ def _as_str_tuple(raw: Any) -> tuple[str, ...]:
     return tuple(raw)
 
 
+_TRUST_EXEC_ENV_PREFIX = "VICE_"
+_TRUST_EXEC_ENV_SUFFIX = "_TRUST_EXEC"
+
+
+def clear_trust_exec_env() -> tuple[str, ...]:
+    """Remove ``VICE_*_TRUST_EXEC`` opt-in env vars from the current process."""
+    removed = tuple(
+        key
+        for key in list(os.environ)
+        if key.upper().startswith(_TRUST_EXEC_ENV_PREFIX)
+        and key.upper().endswith(_TRUST_EXEC_ENV_SUFFIX)
+    )
+    for key in removed:
+        os.environ.pop(key, None)
+    return removed
+
+
+_MCP_DISABLED_ADAPTER_IDS: frozenset[str] = frozenset({"preprocess"})
+_MCP_DISALLOWED_LANGS: frozenset[str] = frozenset({"assembler", "assembler-with-cpp"})
+
+
+def _is_mcp_adapter_allowed(adapter: CompilerAdapter) -> bool:
+    return is_safe_for_untrusted(adapter) and adapter.id not in _MCP_DISABLED_ADAPTER_IDS
+
+
 def _validate_mcp_adapter(adapter: CompilerAdapter) -> None:
-    """Reject adapters marked unsafe for untrusted MCP callers."""
-    if not is_safe_for_untrusted(adapter):
+    """Reject adapters disabled or marked unsafe for untrusted MCP callers."""
+    if not _is_mcp_adapter_allowed(adapter):
         raise SecurityBoundaryError(
             f"Adapter {adapter.id!r} is disabled in untrusted MCP contexts "
             "(run via CLI or editor directly)"
         )
+
+
+def _reject_mcp_assembler_lang(args: tuple[str, ...]) -> None:
+    """Reject assembler input language selectors in untrusted MCP calls."""
+    i = 0
+    n = len(args)
+    while i < n:
+        tok = args[i]
+        norm = normalize_flag(tok, "gnu")
+        if norm == "-x" and i + 1 < n:
+            if args[i + 1].strip().lower() in _MCP_DISALLOWED_LANGS:
+                raise FlagPolicyError(
+                    f"Disallowed compiler flag in MCP request: {tok!r} {args[i + 1]!r}"
+                )
+            i += 2
+            continue
+        if (
+            norm.startswith("-x")
+            and len(norm) > 2
+            and norm[2:].lstrip("=").strip().lower() in _MCP_DISALLOWED_LANGS
+        ):
+            raise FlagPolicyError(f"Disallowed compiler flag in MCP request: {tok!r}")
+        i += 1
 
 
 def _validate_mcp_extra_args(args: tuple[str, ...], policy: FlagPolicy | None) -> None:
@@ -381,6 +431,7 @@ def _validate_mcp_extra_args(args: tuple[str, ...], policy: FlagPolicy | None) -
     compiler. Custom compilers only accept flags listed in their user-owned
     ``mcp_allowed_args`` opt-in (``compilers.toml``).
     """
+    _reject_mcp_assembler_lang(args)
     check_args(args, policy, source="MCP request")
 
 
@@ -462,12 +513,21 @@ class McpServer:
         registry: CompilerRegistry | None = None,
         trust_store: WorkspaceTrustStore | None = None,
         workspace_root: str | Path | None = None,
+        allow_plugins: bool = False,
     ) -> None:
-        self._registry = registry or CompilerRegistry()
-        self._trust_store = trust_store or WorkspaceTrustStore()
-        # When set (``vice mcp`` defaults it to the cwd), client-supplied
-        # ``source_path`` values must resolve inside this directory.
-        self._workspace_root = Path(workspace_root).resolve() if workspace_root else None
+        self._allow_plugins = bool(allow_plugins)
+        self._registry = (
+            registry if registry is not None else CompilerRegistry(load_plugins=self._allow_plugins)
+        )
+        self._trust_store = (
+            trust_store
+            if trust_store is not None
+            else WorkspaceTrustStore(store_path=Path(os.devnull))
+        )
+        # Always confine client-supplied paths to workspace_root (default: cwd).
+        self._workspace_root = (
+            Path(workspace_root).resolve() if workspace_root else Path.cwd().resolve()
+        )
 
     def _as_source_path(self, raw: Any) -> str | None:
         """Validate a client-controlled ``source_path`` against the workspace root."""
@@ -483,6 +543,34 @@ class McpServer:
         resolved = candidate.resolve()
         if not resolved.is_relative_to(self._workspace_root):
             raise ValueError("source_path is outside the MCP workspace root")
+        return str(resolved)
+
+    def _confine_regular_file(self, raw: Any, *, field_name: str) -> str:
+        """Validate that ``raw`` is a regular non-symlink file inside the workspace root."""
+        if not isinstance(raw, str) or not raw.strip() or "\x00" in raw:
+            raise ValueError(f"{field_name} must be a non-empty string")
+        cand = Path(raw)
+        if not cand.is_absolute():
+            cand = self._workspace_root / cand
+        if cand.name in ("", ".", ".."):
+            raise ValueError(f"{field_name} is outside the MCP workspace root")
+        parent_resolved = cand.parent.resolve()
+        if not parent_resolved.is_relative_to(self._workspace_root):
+            raise ValueError(f"{field_name} is outside the MCP workspace root")
+        leaf = parent_resolved / cand.name
+        if not leaf.is_relative_to(self._workspace_root):
+            raise ValueError(f"{field_name} is outside the MCP workspace root")
+        try:
+            st = os.lstat(leaf)
+        except OSError as exc:
+            raise ValueError(f"{field_name} is not accessible: {raw}") from exc
+        if stat.S_ISLNK(st.st_mode):
+            raise ValueError(f"Symlinked {field_name} is disallowed in MCP")
+        if not stat.S_ISREG(st.st_mode):
+            raise ValueError(f"{field_name} must be a regular file")
+        resolved = leaf.resolve()
+        if not resolved.is_relative_to(self._workspace_root):
+            raise ValueError(f"{field_name} is outside the MCP workspace root")
         return str(resolved)
 
     def _write(self, out: BinaryIO, payload: dict[str, Any]) -> None:
@@ -516,7 +604,7 @@ class McpServer:
                 adapter = self._registry.get(desc.id)
                 entry = desc.to_dict()
                 entry["safe_for_untrusted"] = (
-                    is_safe_for_untrusted(adapter) if adapter is not None else False
+                    _is_mcp_adapter_allowed(adapter) if adapter is not None else False
                 )
                 compilers_out.append(entry)
             payload: dict[str, Any] = {
@@ -765,9 +853,7 @@ class McpServer:
             raw_path = arguments.get("path")
             if not isinstance(raw_path, str) or not raw_path.strip():
                 raise ValueError("inspect_binary requires a non-empty string 'path'")
-            confined_path = self._as_source_path(raw_path)
-            if confined_path is None:
-                raise ValueError("inspect_binary requires a valid 'path'")
+            confined_path = self._confine_regular_file(raw_path, field_name="path")
             sym_raw = arguments.get("symbol")
             symbol = sym_raw.strip() if isinstance(sym_raw, str) and sym_raw.strip() else None
             syntax = _as_syntax(arguments.get("syntax"))
@@ -839,9 +925,7 @@ class McpServer:
             if bin_raw is not None:
                 if not isinstance(bin_raw, str) or not bin_raw.strip():
                     raise ValueError("binary_path must be a non-empty string")
-                confined_bin = self._as_source_path(bin_raw)
-                if confined_bin is None:
-                    raise ValueError("binary_path escapes workspace root")
+                confined_bin = self._confine_regular_file(bin_raw, field_name="binary_path")
                 try:
                     dis = disassemble_binary_symbol(
                         confined_bin,
@@ -1022,4 +1106,5 @@ class McpServer:
         return 0
 
     def serve_stdio(self) -> int:
+        clear_trust_exec_env()
         return self.serve(sys.stdin.buffer, sys.stdout.buffer)
