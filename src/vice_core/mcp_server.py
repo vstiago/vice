@@ -17,7 +17,9 @@ from __future__ import annotations
 
 import fnmatch
 import json
+import os
 import re
+import stat
 import sys
 from collections.abc import Mapping
 from pathlib import Path
@@ -462,12 +464,21 @@ class McpServer:
         registry: CompilerRegistry | None = None,
         trust_store: WorkspaceTrustStore | None = None,
         workspace_root: str | Path | None = None,
+        allow_plugins: bool = False,
     ) -> None:
-        self._registry = registry or CompilerRegistry()
-        self._trust_store = trust_store or WorkspaceTrustStore()
-        # When set (``vice mcp`` defaults it to the cwd), client-supplied
-        # ``source_path`` values must resolve inside this directory.
-        self._workspace_root = Path(workspace_root).resolve() if workspace_root else None
+        self._allow_plugins = bool(allow_plugins)
+        self._registry = (
+            registry if registry is not None else CompilerRegistry(load_plugins=self._allow_plugins)
+        )
+        self._trust_store = (
+            trust_store
+            if trust_store is not None
+            else WorkspaceTrustStore(store_path=Path(os.devnull))
+        )
+        # Always confine client-supplied paths to workspace_root (default: cwd).
+        self._workspace_root = (
+            Path(workspace_root).resolve() if workspace_root else Path.cwd().resolve()
+        )
 
     def _as_source_path(self, raw: Any) -> str | None:
         """Validate a client-controlled ``source_path`` against the workspace root."""
