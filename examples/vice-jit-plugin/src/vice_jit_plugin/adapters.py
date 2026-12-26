@@ -169,7 +169,7 @@ class DotNetJitAdapter:
             )
 
     def parse_assembly(self, raw_text: str, req: CompileRequest) -> ParsedAssembly:
-        return parse_gas_assembly(raw_text, primary_file=req.source_path or "Program.cs")
+        return parse_gas_assembly(raw_text, source_path=req.source_path or "Program.cs")
 
     def parse_diagnostics(self, stderr: str, req: CompileRequest) -> tuple[Diagnostic, ...]:
         return parse_stderr_diagnostics(stderr)
@@ -282,7 +282,7 @@ class JuliaNativeAdapter:
             )
 
     def parse_assembly(self, raw_text: str, req: CompileRequest) -> ParsedAssembly:
-        return parse_gas_assembly(raw_text, primary_file=req.source_path or "snippet.jl")
+        return parse_gas_assembly(raw_text, source_path=req.source_path or "snippet.jl")
 
     def parse_diagnostics(self, stderr: str, req: CompileRequest) -> tuple[Diagnostic, ...]:
         return parse_stderr_diagnostics(stderr)
