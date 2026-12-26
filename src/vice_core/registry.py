@@ -733,8 +733,9 @@ def compile_source(
     if validate_extra_args is not None:
         validate_extra_args(req.extra_args, adapter_flag_policy(adapter))
 
+    adapter_cls: Any = type(adapter)
     try:
-        if _accepts_kwarg(type(adapter), "build_command", "trusted_root"):
+        if _accepts_kwarg(adapter_cls, "build_command", "trusted_root"):
             spec = cast(TrustedRootBuildCommand, adapter).build_command(
                 req,
                 project_args=project_args,
@@ -771,7 +772,7 @@ def compile_source(
     comp_info = adapter.compiler_info(spec)
 
     if isinstance(adapter, ExecutableAdapter):
-        if _accepts_kwarg(type(adapter), "execute", "project_args"):
+        if _accepts_kwarg(adapter_cls, "execute", "project_args"):
             run_res = cast(ProjectArgsExecutableAdapter, adapter).execute(
                 req,
                 spec,
