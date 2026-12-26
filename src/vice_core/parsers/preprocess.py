@@ -37,8 +37,9 @@ def parse_preprocessed_output(
     max_lines: int = 50_000,
 ) -> ParsedAssembly:
     """Parse ``clang -E`` / ``gcc -E`` output into Schema v1 ``ParsedAssembly``."""
-    files: list[str] = [primary_file]
-    file_to_id: dict[str, int] = {primary_file: 0}
+    primary_norm = normalize_path(primary_file)
+    files: list[str] = [primary_norm]
+    file_to_id: dict[str, int] = {primary_norm: 0}
 
     cur_file_id: int | None = 0
     cur_line: int | None = 1
@@ -48,14 +49,15 @@ def parse_preprocessed_output(
     out_lines: list[AsmLine] = []
 
     def _file_id(path: str) -> int:
-        if _is_primary_file(path, primary_file):
+        norm = normalize_path(path)
+        if _is_primary_file(norm, primary_norm):
             return 0
-        existing = file_to_id.get(path)
+        existing = file_to_id.get(norm)
         if existing is not None:
             return existing
         fid = len(files)
-        files.append(path)
-        file_to_id[path] = fid
+        files.append(norm)
+        file_to_id[norm] = fid
         return fid
 
     def _flush_skipped() -> None:
