@@ -374,7 +374,8 @@ def clear_trust_exec_env() -> tuple[str, ...]:
     removed = tuple(
         key
         for key in list(os.environ)
-        if key.startswith(_TRUST_EXEC_ENV_PREFIX) and key.endswith(_TRUST_EXEC_ENV_SUFFIX)
+        if key.upper().startswith(_TRUST_EXEC_ENV_PREFIX)
+        and key.upper().endswith(_TRUST_EXEC_ENV_SUFFIX)
     )
     for key in removed:
         os.environ.pop(key, None)
@@ -415,7 +416,7 @@ def _reject_mcp_assembler_lang(args: tuple[str, ...]) -> None:
         if (
             norm.startswith("-x")
             and len(norm) > 2
-            and norm[2:].strip().lower() in _MCP_DISALLOWED_LANGS
+            and norm[2:].lstrip("=").strip().lower() in _MCP_DISALLOWED_LANGS
         ):
             raise FlagPolicyError(f"Disallowed compiler flag in MCP request: {tok!r}")
         i += 1
@@ -1105,4 +1106,5 @@ class McpServer:
         return 0
 
     def serve_stdio(self) -> int:
+        clear_trust_exec_env()
         return self.serve(sys.stdin.buffer, sys.stdout.buffer)
