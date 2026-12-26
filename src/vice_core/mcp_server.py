@@ -24,13 +24,14 @@ from pathlib import Path
 from typing import Any, BinaryIO, cast
 
 from vice_core import __version__
+from vice_core.adapters.base import CompilerAdapter, is_safe_for_untrusted
 from vice_core.codegen_diff import (
     compare_code_versions,
     extract_codegen_metrics,
     extract_mca_metrics,
     format_markdown_report,
 )
-from vice_core.config import WorkspaceTrustStore
+from vice_core.config import SecurityBoundaryError, WorkspaceTrustStore
 from vice_core.diff import semantic_diff
 from vice_core.flag_policy import FlagPolicy, check_args
 from vice_core.opcodes import explain_opcode
@@ -362,6 +363,12 @@ def _as_str_tuple(raw: Any) -> tuple[str, ...]:
     return tuple(raw)
 
 
+def _validate_mcp_adapter(adapter: CompilerAdapter) -> None:
+    """Reject adapters marked unsafe for untrusted MCP callers."""
+    if not is_safe_for_untrusted(adapter):
+        raise SecurityBoundaryError(f"Adapter {adapter.id!r} is disabled in untrusted MCP contexts")
+
+
 def _validate_mcp_extra_args(args: tuple[str, ...], policy: FlagPolicy | None) -> None:
     """Allowlist gate for MCP compiler flags (default = reject).
 
@@ -532,6 +539,7 @@ class McpServer:
                 registry=self._registry,
                 trust_store=self._trust_store,
                 validate_extra_args=_validate_mcp_extra_args,
+                validate_adapter=_validate_mcp_adapter,
             )
             res_dict = res.to_dict()
             return {
@@ -572,12 +580,14 @@ class McpServer:
                 registry=self._registry,
                 trust_store=self._trust_store,
                 validate_extra_args=_validate_mcp_extra_args,
+                validate_adapter=_validate_mcp_adapter,
             )
             right_res = compile_source(
                 right_req,
                 registry=self._registry,
                 trust_store=self._trust_store,
                 validate_extra_args=_validate_mcp_extra_args,
+                validate_adapter=_validate_mcp_adapter,
             )
             diff_dict = semantic_diff(
                 [line.text for line in left_res.lines],
@@ -627,6 +637,7 @@ class McpServer:
                 registry=self._registry,
                 trust_store=self._trust_store,
                 validate_extra_args=_validate_mcp_extra_args,
+                validate_adapter=_validate_mcp_adapter,
             )
             payload_cmp: dict[str, Any] = {
                 **diff_res.to_dict(),
@@ -670,6 +681,7 @@ class McpServer:
                 registry=self._registry,
                 trust_store=self._trust_store,
                 validate_extra_args=_validate_mcp_extra_args,
+                validate_adapter=_validate_mcp_adapter,
             )
 
             perf_mca_args: tuple[str, ...] = (*base_args, f"-mcpu={mcpu}") if mcpu else base_args
@@ -686,6 +698,7 @@ class McpServer:
                 registry=self._registry,
                 trust_store=self._trust_store,
                 validate_extra_args=_validate_mcp_extra_args,
+                validate_adapter=_validate_mcp_adapter,
             )
             mca_metrics = (
                 extract_mca_metrics([ln.text for ln in mca_res.lines]) if mca_res.ok else None
