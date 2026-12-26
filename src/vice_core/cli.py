@@ -732,7 +732,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_explain.add_argument(
         "--arch",
         default="auto",
-        choices=("auto", "x86-64", "arm64", "ptx", "amdgpu", "spirv", "riscv", "python", "jvm", "wasm"),
+        choices=(
+            "auto",
+            "x86-64",
+            "arm64",
+            "ptx",
+            "amdgpu",
+            "spirv",
+            "riscv",
+            "python",
+            "jvm",
+            "wasm",
+        ),
         help="Target ISA/runtime hint (default: auto)",
     )
     p_explain.add_argument("--compiler", default=None, help="Optional vice compiler ID hint")
