@@ -390,9 +390,9 @@ def _is_mca_compatible_entry(compiler_id: str, target: str) -> bool:
     if not cid or cid in _MCA_UNSUPPORTED_COMPILERS or cid.startswith("msvc-"):
         return False
     lowered_target = target.strip().lower()
-    if lowered_target and any(m in lowered_target for m in _MCA_UNSUPPORTED_TARGET_MARKERS):
-        return False
-    return True
+    return not (
+        lowered_target and any(m in lowered_target for m in _MCA_UNSUPPORTED_TARGET_MARKERS)
+    )
 
 
 def _analyze_entry_mca(
@@ -428,11 +428,7 @@ def _analyze_entry_mca(
     mca_argv.extend(mca_extra)
 
     asm_text = "\n".join(insn_lines) + "\n"
-    if (
-        syntax == "intel"
-        and is_x86_target(target)
-        and ".intel_syntax" not in asm_text.lower()
-    ):
+    if syntax == "intel" and is_x86_target(target) and ".intel_syntax" not in asm_text.lower():
         asm_text = ".intel_syntax noprefix\n" + asm_text
 
     mca_run = run_captured_subprocess(

@@ -989,7 +989,9 @@ class RpcServer:
                 return {}
 
             try:
-                compile_req = CompileRequest.from_dict({"source_text": source_text, **base_req_dict})
+                compile_req = CompileRequest.from_dict(
+                    {"source_text": source_text, **base_req_dict}
+                )
             except ValueError as exc:
                 raise _ParamsError(str(exc)) from exc
 
@@ -1018,9 +1020,7 @@ class RpcServer:
                 "line_count": len(lines),
             }
 
-        self._spawn_job(
-            out, req_id, f"__git_snapshot__:{req_id!r}", _run, "Git snapshot cancelled"
-        )
+        self._spawn_job(out, req_id, f"__git_snapshot__:{req_id!r}", _run, "Git snapshot cancelled")
         return True
 
     def _handle_inspect_binary(
@@ -1052,7 +1052,9 @@ class RpcServer:
         syntax = str(raw_syntax)
         demangle = _param_bool(params, "demangle", True)
         debug_lines = _param_bool(params, "debug_lines", True)
-        max_lines = _param_int(params, "max_lines", 10_000, min_value=100, max_value=50_000, clamp=True)
+        max_lines = _param_int(
+            params, "max_lines", 10_000, min_value=100, max_value=50_000, clamp=True
+        )
         src_path_raw = params.get("source_path")
         if src_path_raw is not None and not isinstance(src_path_raw, str):
             self._send_error(
@@ -1172,7 +1174,9 @@ class RpcServer:
                     bin_resolved = bin_candidate.resolve()
                     bin_resolved.relative_to(Path(ws_root).resolve())
                 except ValueError as exc:
-                    raise _ParamsError("profile_overlay 'binary_path' escapes workspace root") from exc
+                    raise _ParamsError(
+                        "profile_overlay 'binary_path' escapes workspace root"
+                    ) from exc
                 try:
                     dis = disassemble_binary_symbol(
                         bin_resolved,
