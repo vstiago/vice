@@ -25,9 +25,9 @@ McpServer: Any = None
 def _get_registry_cls() -> Any:
     if CompilerRegistry is not None:
         return CompilerRegistry
-    from vice_core.registry import CompilerRegistry as cls
+    from vice_core.registry import CompilerRegistry as RegistryCls
 
-    return cls
+    return RegistryCls
 
 
 def _get_compile_source() -> Any:
@@ -195,10 +195,11 @@ def _cmd_mcp(args: argparse.Namespace) -> int:
         return 2
     clear_trust_exec_env()
     allow_plugins = bool(getattr(args, "allow_plugins", False))
-    server_cls = McpServer
-    if server_cls is None:
-        from vice_core.mcp_server import McpServer as server_cls
-    return int(server_cls(workspace_root=root, allow_plugins=allow_plugins).serve_stdio())
+    if McpServer is not None:
+        return int(McpServer(workspace_root=root, allow_plugins=allow_plugins).serve_stdio())
+    from vice_core.mcp_server import McpServer as ServerCls
+
+    return int(ServerCls(workspace_root=root, allow_plugins=allow_plugins).serve_stdio())
 
 
 def _cmd_explain(args: argparse.Namespace) -> int:
@@ -544,13 +545,12 @@ def _cmd_ci_check(args: argparse.Namespace) -> int:
 
 def _cmd_cost(args: argparse.Namespace) -> int:
     from vice_core.parsers.llvm_mca import McaInstructionMetric, parse_llvm_mca_metrics
+    from vice_core.schema import CompileRequest
     from vice_core.source_cost import (
         compute_source_cost,
         format_source_cost_markdown,
         format_source_cost_text,
     )
-
-    from vice_core.schema import CompileRequest
 
     loaded = _read_source_input(args.file, label="vice cost")
     if loaded is None:

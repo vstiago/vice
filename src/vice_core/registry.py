@@ -43,6 +43,8 @@ from vice_core.schema import (
 )
 
 if TYPE_CHECKING:
+    import subprocess
+
     from vice_core.demangle import Demangler
     from vice_core.flag_policy import FlagPolicy
     from vice_core.plugins import PluginLoadError
