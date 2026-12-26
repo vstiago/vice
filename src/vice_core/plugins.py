@@ -7,6 +7,11 @@ Packages can advertise custom adapters in their ``pyproject.toml``:
     [project.entry-points."vice.compilers"]
     my_lang = "my_pkg.vice_adapter:create_adapter"
 
+Adapters implementing a custom ``execute()`` hook (see
+:class:`vice_core.adapters.base.ExecutableAdapter`) must accept
+``on_process_start`` and forward it to ``run_command_spec()`` when spawning
+subprocesses.
+
 Plugin load errors are isolated and reported without breaking built-in adapters.
 """
 
