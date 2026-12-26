@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from vice_core.parsers.gas import ParsedAssembly
+from vice_core.parsers._common import ParsedAssembly
 from vice_core.schema import AsmLine, LineKind, LineMappings
 
 _STMT_HDR_RE = re.compile(r"^--\s*stmt@(?P<line>\d+):\s*(?P<label>.+)$")

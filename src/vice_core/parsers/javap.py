@@ -6,7 +6,7 @@ import bisect
 import re
 from dataclasses import dataclass
 
-from vice_core.parsers.gas import ParsedAssembly
+from vice_core.parsers._common import ParsedAssembly
 from vice_core.schema import AsmLine, LineKind, LineMappings
 
 _COMPILED_FROM_RE = re.compile(r'^Compiled from "(?P<file>[^"]+)"\s*$')

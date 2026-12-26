@@ -20,8 +20,9 @@ from pathlib import Path
 from vice_core.adapters.base import CompilerDescriptor
 from vice_core.demangle import Demangler
 from vice_core.flag_policy import GNU_CC_POLICY, FlagPolicy
+from vice_core.parsers._common import ParsedAssembly
 from vice_core.parsers.diagnostics import parse_diagnostics as parse_stderr_diagnostics
-from vice_core.parsers.gas import ParsedAssembly, parse_gas_assembly
+from vice_core.parsers.gas import parse_gas_assembly
 from vice_core.parsers.opt_remarks import (
     MAX_REMARKS,
     RawRemark,

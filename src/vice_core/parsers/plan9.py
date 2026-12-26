@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import re
 
-from vice_core.parsers.gas import ParsedAssembly
+from vice_core.parsers._common import ParsedAssembly
 from vice_core.schema import AsmLine, LineKind, LineMappings
 
 # Function header: `main.add STEXT nosplit size=16 args=0x10 locals=0x0`
