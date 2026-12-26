@@ -18,6 +18,7 @@ from vice_core.adapters import python_ast as py_ast_adapter
 from vice_core.adapters import python_dis as py_dis_adapter
 from vice_core.adapters.sqlite_vdbe import (
     SqliteVdbeAdapter,
+    _explain_sql,
     _make_authorizer,
     _sandboxed_connection,
     explain_sql_to_vdbe,
@@ -100,17 +101,15 @@ class TestSqlitePhaseAuthorizerAndCaps:
             conn.close()
 
     def test_sqlite_source_and_output_caps(self) -> None:
-        adapter = SqliteVdbeAdapter()
-        req_big = CompileRequest(
-            source_text="SELECT 1;\n" * 50,
-            filetype="sql",
-            max_output_bytes=120,
+        ok, _out, err, _abort, _trunc = _explain_sql(
+            "SELECT 1;\n" * 50,
+            max_source_bytes=120,
         )
-        res_big = adapter.execute(req_big, adapter.build_command(req_big))
-        assert res_big.exit_code == 1
-        assert "safety limit" in res_big.stderr
+        assert not ok
+        assert "safety limit" in err
 
         # Query whose EXPLAIN output exceeds max_output_bytes sets truncated=True.
+        adapter = SqliteVdbeAdapter()
         req_trunc = CompileRequest(
             source_text="CREATE TABLE t(a, b, c);\nSELECT a, b, c FROM t WHERE a = 1 AND b = 2;\n",
             filetype="sql",
@@ -324,10 +323,18 @@ class TestGitPythonAndMarkdownHardening:
         src = "\n".join(f"x_{i} = {i} + 1" for i in range(40)) + "\n"
 
         ast_text = format_python_ast_to_text(src, max_nodes=8)
-        assert len(ast_text.splitlines()) <= 8
+        ast_non_header = [ln for ln in ast_text.splitlines() if ln and not ln.startswith(";")]
+        assert len(ast_non_header) == 8
 
-        dis_text = disassemble_python_to_text(src, max_lines=10)
-        assert len(dis_text.splitlines()) <= 10
+        nested_src = (
+            "def outer(a):\n"
+            "    def inner(b):\n"
+            "        return b + 1\n"
+            "    return inner(a) + 2\n" + "\n".join(f"y_{i} = outer({i})" for i in range(10)) + "\n"
+        )
+        dis_text = disassemble_python_to_text(nested_src, max_lines=10)
+        dis_non_header = [ln for ln in dis_text.splitlines() if ln and not ln.startswith(";")]
+        assert len(dis_non_header) == 10
 
         cancel = threading.Event()
         cancel.set()
@@ -344,6 +351,18 @@ class TestGitPythonAndMarkdownHardening:
         dis_adapter = py_dis_adapter.PythonDisAdapter()
         res_dis = dis_adapter.execute(req, dis_adapter.build_command(req), cancel_event=cancel)
         assert res_dis.cancelled is True
+
+        # Sentinel +1 emitted line guarantees parse_assembly reports truncated=True.
+        res_ast_ok = ast_adapter.execute(req, ast_adapter.build_command(req))
+        assert res_ast_ok.exit_code == 0
+        parsed_ast = ast_adapter.parse_assembly(res_ast_ok.stdout, req)
+        assert parsed_ast.truncated is True
+
+        req_nested = CompileRequest(source_text=nested_src, filetype="python", max_lines=5)
+        res_dis_ok = dis_adapter.execute(req_nested, dis_adapter.build_command(req_nested))
+        assert res_dis_ok.exit_code == 0
+        parsed_dis = dis_adapter.parse_assembly(res_dis_ok.stdout, req_nested)
+        assert parsed_dis.truncated is True
 
     def test_markdown_reports_escape_dynamic_fields(self) -> None:
         tricky = "a`b<!--c-->\nnext"
@@ -386,9 +405,14 @@ class TestGitPythonAndMarkdownHardening:
         md_ok = format_markdown_report(diff_ok)
         assert "<!--" not in md_ok and "-->" not in md_ok
 
+        size_err_rep = SizeReport(ok=False, path=tricky, error=tricky)
+        size_err_md = format_size_markdown(size_err_rep)
+        assert "<!--" not in size_err_md and "-->" not in size_err_md
+        assert "\n" not in size_err_md.rstrip("\n")
+
         size_rep = SizeReport(
             ok=True,
-            path="bin",
+            path=tricky,
             sections=(SectionSize(name=tricky, size=10),),
             symbols=(
                 SymbolSize(
