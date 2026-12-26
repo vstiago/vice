@@ -10,7 +10,9 @@ from __future__ import annotations
 import math
 import os
 import re
-from collections.abc import Sequence
+import subprocess
+import threading
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -362,6 +364,8 @@ def load_profile_file(
     max_subprocess_bytes: int = _DEFAULT_MAX_SUBPROCESS_BYTES,
     perf_override: str | None = None,
     timeout_ms: int = 15_000,
+    cancel_event: threading.Event | None = None,
+    on_process_start: Callable[[subprocess.Popen[bytes]], None] | None = None,
 ) -> ParsedProfile:
     """Safely ingest a read-only profile file confined to ``workspace_root``.
 
@@ -384,7 +388,11 @@ def load_profile_file(
             timeout_ms=effective_timeout_ms,
             max_output_bytes=max_subprocess_bytes,
             max_stderr_bytes=65536,
+            cancel_event=cancel_event,
+            on_process_start=on_process_start,
         )
+        if res.cancelled:
+            raise ProfileSecurityError("Profile loading cancelled")
         if res.not_found or res.error:
             raise ProfileSecurityError(f"Failed to run `perf script`: {res.error}")
         if res.timed_out:

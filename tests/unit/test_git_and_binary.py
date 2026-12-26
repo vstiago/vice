@@ -6,6 +6,7 @@ import io
 import json
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -89,6 +90,11 @@ def test_read_file_at_git_ref_and_git_snapshot_rpc(tmp_path: Path) -> None:
         + b"\n"
     )
     srv.handle_line(req, out)
+    deadline = time.monotonic() + 5.0
+    while not out.getvalue() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    for t in list(srv._threads):
+        t.join(timeout=2.0)
     resp = json.loads(out.getvalue().decode("utf-8"))
     assert resp["id"] == 21
     assert resp["result"]["ok"] is True
@@ -159,6 +165,11 @@ def test_binary_inspect_live_object_file_and_rpc(tmp_path: Path) -> None:
         ),
         out1,
     )
+    deadline = time.monotonic() + 5.0
+    while not out1.getvalue() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    for t in list(srv._threads):
+        t.join(timeout=2.0)
     r1 = json.loads(out1.getvalue().decode("utf-8"))
     assert r1["result"]["ok"] is True
     assert r1["result"]["mode"] == "symbols"
@@ -178,6 +189,11 @@ def test_binary_inspect_live_object_file_and_rpc(tmp_path: Path) -> None:
         ),
         out2,
     )
+    deadline = time.monotonic() + 5.0
+    while not out2.getvalue() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    for t in list(srv._threads):
+        t.join(timeout=2.0)
     r2 = json.loads(out2.getvalue().decode("utf-8"))
     assert r2["result"]["ok"] is True
     assert r2["result"]["mode"] == "disasm"

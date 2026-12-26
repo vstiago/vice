@@ -28,7 +28,13 @@ from vice_core.diff import semantic_diff
 from vice_core.opcodes import explain_opcode
 from vice_core.opt_pipeline import run_opt_pipeline
 from vice_core.registry import CompilerRegistry, compile_source
-from vice_core.schema import SCHEMA_VERSION, AsmLine, CompilationResult, CompileRequest
+from vice_core.schema import (
+    MAX_TIMEOUT_MS,
+    SCHEMA_VERSION,
+    AsmLine,
+    CompilationResult,
+    CompileRequest,
+)
 
 JSONRPC_VERSION = "2.0"
 MAX_RPC_LINE_BYTES = 16 * 1024 * 1024
@@ -38,7 +44,16 @@ ERR_INVALID_REQUEST = -32600
 ERR_METHOD_NOT_FOUND = -32601
 ERR_INVALID_PARAMS = -32602
 ERR_INTERNAL = -32603
+ERR_BUSY = -32000
 ERR_CANCELLED = -32800
+
+#: Maximum number of simultaneous active worker jobs (ping/cancel/shutdown bypass this).
+MAX_CONCURRENT_JOBS = 16
+#: Safe bounds for ``opt_pipeline`` parameters.
+MIN_OPT_PIPELINE_PASSES = 1
+MAX_OPT_PIPELINE_PASSES = 1000
+MIN_OPT_PIPELINE_TIMEOUT_MS = 500
+MAX_OPT_PIPELINE_TIMEOUT_MS = MAX_TIMEOUT_MS
 
 #: Total wall-clock budget for joining all worker threads on shutdown/EOF.
 SHUTDOWN_JOIN_DEADLINE_S = 2.0
@@ -64,6 +79,32 @@ def _param_bool(params: Mapping[str, Any], name: str, default: bool) -> bool:
     value = params.get(name, default)
     if not isinstance(value, bool):
         raise _ParamsError(f"{name} must be a boolean")
+    return value
+
+
+def _param_int(
+    params: Mapping[str, Any],
+    name: str,
+    default: int,
+    *,
+    min_value: int | None = None,
+    max_value: int | None = None,
+    clamp: bool = False,
+) -> int:
+    """Strictly read a JSON integer param (rejecting ``bool`` and non-ints)."""
+    value = params.get(name, default)
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise _ParamsError(f"{name} must be an integer")
+    if clamp:
+        if min_value is not None:
+            value = max(min_value, value)
+        if max_value is not None:
+            value = min(max_value, value)
+        return value
+    if min_value is not None and value < min_value:
+        raise _ParamsError(f"{name} must be >= {min_value}")
+    if max_value is not None and value > max_value:
+        raise _ParamsError(f"{name} must be <= {max_value}")
     return value
 
 
@@ -109,9 +150,11 @@ class RpcServer:
         *,
         registry: CompilerRegistry | None = None,
         trust_store: WorkspaceTrustStore | None = None,
+        max_concurrent_jobs: int = MAX_CONCURRENT_JOBS,
     ) -> None:
         self._registry = registry or CompilerRegistry()
         self._trust_store = trust_store or WorkspaceTrustStore()
+        self._max_concurrent_jobs = max(1, max_concurrent_jobs)
         self._write_lock = threading.Lock()
         self._jobs_lock = threading.Lock()
         self._active_by_pane: dict[str, _ActiveJob] = {}
@@ -120,7 +163,30 @@ class RpcServer:
         self._pane_results: OrderedDict[str, CompilationResult] = OrderedDict()
         self._threads: set[threading.Thread] = set()
         self._finishing_threads: set[threading.Thread] = set()
+        self._next_job_seq = 0
         self._shutdown = threading.Event()
+        self._handlers: dict[
+            str, Callable[[BinaryIO, int | str | None, Mapping[str, Any]], bool]
+        ] = {
+            "ping": self._handle_ping,
+            "health": self._handle_health,
+            "list_compilers": self._handle_list_compilers,
+            "compile": self._handle_compile,
+            "opt_pipeline": self._handle_opt_pipeline,
+            "cancel": self._handle_cancel,
+            "trust": self._handle_trust,
+            "diff": self._handle_diff,
+            "explain_opcode": self._handle_explain_opcode,
+            "cfg_layout": self._handle_cfg_layout,
+            "mca_heatmap": self._handle_mca_heatmap,
+            "source_cost": self._handle_source_cost,
+            "compile_matrix": self._handle_compile_matrix,
+            "git_snapshot": self._handle_git_snapshot,
+            "inspect_binary": self._handle_inspect_binary,
+            "profile_overlay": self._handle_profile_overlay,
+            "size_report": self._handle_size_report,
+            "shutdown": self._handle_shutdown,
+        }
 
     _MAX_CACHED_PANES = 64
 
@@ -232,17 +298,28 @@ class RpcServer:
         for job in jobs:
             job.cancel()
 
-    def _register_job(self, job: _ActiveJob) -> None:
-        previous: _ActiveJob | None = None
+    def _synthetic_pane_id(self, prefix: str) -> str:
         with self._jobs_lock:
+            self._next_job_seq += 1
+            seq = self._next_job_seq
+        return f"__{prefix}__:{seq}"
+
+    def _register_job(
+        self, job: _ActiveJob, worker: threading.Thread
+    ) -> tuple[bool, _ActiveJob | None]:
+        with self._jobs_lock:
+            if len(self._threads) >= self._max_concurrent_jobs:
+                return False, None
             previous = self._active_by_pane.get(job.pane_id)
             self._active_by_pane[job.pane_id] = job
             if job.request_id is not None:
                 self._active_by_id[job.request_id] = job
             if previous is not None and previous.request_id is not None:
                 self._active_by_id.pop(previous.request_id, None)
-        if previous is not None:
-            previous.cancel()
+            self._threads.add(worker)
+            if job.finish_on_shutdown:
+                self._finishing_threads.add(worker)
+        return True, previous
 
     def _finish_job(self, job: _ActiveJob) -> None:
         with self._jobs_lock:
@@ -295,7 +372,6 @@ class RpcServer:
     ) -> None:
         """Run ``run(job)`` on a cancellable worker thread and reply with its result."""
         job = _ActiveJob(request_id=req_id, pane_id=pane_id, finish_on_shutdown=finish_on_shutdown)
-        self._register_job(job)
 
         def _worker() -> None:
             try:
@@ -305,9 +381,22 @@ class RpcServer:
                         self._send_error(out, req_id, ERR_CANCELLED, cancelled_message)
                 else:
                     self._send_result(out, req_id, result)
+            except _ParamsError as exc:
+                with contextlib.suppress(Exception):
+                    if req_id is not None:
+                        if job.cancel_event.is_set():
+                            self._send_error(out, req_id, ERR_CANCELLED, cancelled_message)
+                        else:
+                            self._send_error(out, req_id, ERR_INVALID_PARAMS, str(exc))
             except Exception as exc:  # defensive RPC boundary
                 with contextlib.suppress(Exception):
-                    self._send_error(out, req_id, ERR_INTERNAL, f"{type(exc).__name__}: {exc}")
+                    if req_id is not None:
+                        if job.cancel_event.is_set():
+                            self._send_error(out, req_id, ERR_CANCELLED, cancelled_message)
+                        else:
+                            self._send_error(
+                                out, req_id, ERR_INTERNAL, f"{type(exc).__name__}: {exc}"
+                            )
             finally:
                 self._finish_job(job)
                 with self._jobs_lock:
@@ -315,11 +404,26 @@ class RpcServer:
                     self._finishing_threads.discard(threading.current_thread())
 
         worker = threading.Thread(target=_worker, daemon=True)
-        with self._jobs_lock:
-            self._threads.add(worker)
-            if finish_on_shutdown:
-                self._finishing_threads.add(worker)
-        worker.start()
+        accepted, previous = self._register_job(job, worker)
+        if not accepted:
+            if req_id is not None:
+                self._send_error(
+                    out,
+                    req_id,
+                    ERR_BUSY,
+                    f"Too many concurrent RPC jobs (limit: {self._max_concurrent_jobs})",
+                )
+            return
+        if previous is not None:
+            previous.cancel()
+        try:
+            worker.start()
+        except BaseException:
+            self._finish_job(job)
+            with self._jobs_lock:
+                self._threads.discard(worker)
+                self._finishing_threads.discard(worker)
+            raise
 
     def _handle_opt_pipeline_async(
         self,
@@ -343,12 +447,22 @@ class RpcServer:
         changed_only = _param_bool(params, "changed_only", True)
         strip_metadata = _param_bool(params, "strip_metadata", True)
         demangle = _param_bool(params, "demangle", True)
-        max_passes_raw = params.get("max_passes", 200)
-        max_passes = (
-            max_passes_raw if isinstance(max_passes_raw, int) and max_passes_raw > 0 else 200
+        max_passes = _param_int(
+            params,
+            "max_passes",
+            200,
+            min_value=MIN_OPT_PIPELINE_PASSES,
+            max_value=MAX_OPT_PIPELINE_PASSES,
+            clamp=True,
         )
-        timeout_raw = params.get("timeout_ms", 15_000)
-        timeout_ms = timeout_raw if isinstance(timeout_raw, int) and timeout_raw > 0 else 15_000
+        timeout_ms = _param_int(
+            params,
+            "timeout_ms",
+            15_000,
+            min_value=MIN_OPT_PIPELINE_TIMEOUT_MS,
+            max_value=MAX_OPT_PIPELINE_TIMEOUT_MS,
+            clamp=True,
+        )
         pane_id = str(params.get("pane_id", "__opt_pipeline__"))
 
         def _run(job: _ActiveJob) -> Any:
@@ -563,9 +677,8 @@ class RpcServer:
                 "cfg_layout requires 'lines' (list of strings) or a cached 'pane_id'",
             )
             return True
-        max_lanes_raw = params.get("max_lanes", 5)
-        max_lanes = int(max_lanes_raw) if isinstance(max_lanes_raw, int) else 5
-        layout = compute_cfg_layout(lines, max_lanes=max(1, min(max_lanes, 8)))
+        max_lanes = _param_int(params, "max_lanes", 5, min_value=1, max_value=8, clamp=True)
+        layout = compute_cfg_layout(lines, max_lanes=max_lanes)
         self._send_result(out, req_id, layout.to_dict())
         return True
 
@@ -670,10 +783,12 @@ class RpcServer:
     ) -> bool:
         from vice_core.config import load_user_matrix_presets
         from vice_core.matrix import (
+            MAX_MATRIX_ENTRIES,
             MatrixEntrySpec,
             discover_versioned_toolchains,
             register_discovered_toolchains,
             run_compiler_matrix,
+            select_default_matrix_compilers,
         )
 
         source_text = params.get("source_text")
@@ -688,7 +803,9 @@ class RpcServer:
                 out, req_id, ERR_INVALID_PARAMS, "compile_matrix 'pane_id' must be non-empty str"
             )
             return True
-        pane_id = raw_pane.strip() if isinstance(raw_pane, str) else f"matrix_{req_id}"
+        pane_id = (
+            raw_pane.strip() if isinstance(raw_pane, str) else self._synthetic_pane_id("matrix")
+        )
         raw_compilers = params.get("compilers")
         raw_extra = params.get("extra_args", [])
         if not isinstance(raw_extra, list) or not all(isinstance(a, str) for a in raw_extra):
@@ -697,20 +814,12 @@ class RpcServer:
             )
             return True
         extra_args = tuple(raw_extra)
-        try:
-            include_mca = _param_bool(params, "include_mca", False)
-            demangle = _param_bool(params, "demangle", True)
-            discover = _param_bool(params, "discover", False)
-        except _ParamsError as exc:
-            self._send_error(out, req_id, ERR_INVALID_PARAMS, str(exc))
-            return True
+        include_mca = _param_bool(params, "include_mca", False)
+        demangle = _param_bool(params, "demangle", True)
+        discover = _param_bool(params, "discover", False)
 
-        timeout_raw = params.get("timeout_ms", 10_000)
-        if isinstance(timeout_raw, bool) or not isinstance(timeout_raw, int) or timeout_raw <= 0:
-            self._send_error(
-                out, req_id, ERR_INVALID_PARAMS, "compile_matrix 'timeout_ms' must be positive int"
-            )
-            return True
+        timeout_ms = _param_int(params, "timeout_ms", 10_000, min_value=1)
+        timeout_ms = min(timeout_ms, MAX_TIMEOUT_MS)
         syntax_raw = params.get("syntax", "intel")
         if syntax_raw not in ("intel", "att", "auto"):
             self._send_error(
@@ -718,8 +827,19 @@ class RpcServer:
             )
             return True
 
+        source_path_raw = params.get("source_path")
+        source_path = source_path_raw if isinstance(source_path_raw, str) else None
+        ft_raw = params.get("filetype")
+        lang_raw = params.get("language")
+        filetype = (
+            ft_raw
+            if isinstance(ft_raw, str) and ft_raw.strip()
+            else (lang_raw if isinstance(lang_raw, str) and lang_raw.strip() else None)
+        )
+
         preset_name = params.get("preset")
-        entries: list[MatrixEntrySpec] = []
+        explicit_entries: list[MatrixEntrySpec] | None = None
+        selected_preset: str | None = None
         if raw_compilers is not None:
             if not isinstance(raw_compilers, list) or not raw_compilers:
                 self._send_error(
@@ -729,9 +849,20 @@ class RpcServer:
                     "compile_matrix 'compilers' must be a non-empty list",
                 )
                 return True
+            if len(raw_compilers) > MAX_MATRIX_ENTRIES:
+                self._send_error(
+                    out,
+                    req_id,
+                    ERR_INVALID_PARAMS,
+                    f"compile_matrix exceeds maximum entries ({len(raw_compilers)} > {MAX_MATRIX_ENTRIES})",
+                )
+                return True
+            parsed_entries: list[MatrixEntrySpec] = []
             for item in raw_compilers:
                 if isinstance(item, str) and item.strip():
-                    entries.append(MatrixEntrySpec(compiler_id=item.strip(), extra_args=extra_args))
+                    parsed_entries.append(
+                        MatrixEntrySpec(compiler_id=item.strip(), extra_args=extra_args)
+                    )
                 elif isinstance(item, dict):
                     cid_raw = item.get("compiler_id")
                     if not isinstance(cid_raw, str) or not cid_raw.strip():
@@ -760,7 +891,7 @@ class RpcServer:
                             "matrix entry extra_args must be list of str",
                         )
                         return True
-                    entries.append(
+                    parsed_entries.append(
                         MatrixEntrySpec(
                             compiler_id=cid_raw.strip(),
                             extra_args=tuple(i_args),
@@ -772,6 +903,7 @@ class RpcServer:
                         out, req_id, ERR_INVALID_PARAMS, "Invalid entry in 'compilers'"
                     )
                     return True
+            explicit_entries = parsed_entries
         elif preset_name is not None:
             if not isinstance(preset_name, str) or not preset_name.strip():
                 self._send_error(
@@ -781,42 +913,45 @@ class RpcServer:
                     "compile_matrix 'preset' must be a non-empty str",
                 )
                 return True
-            import tomllib
-
-            try:
-                presets = {p.name: p for p in load_user_matrix_presets()}
-            except (OSError, tomllib.TOMLDecodeError, ValueError) as exc:
-                self._send_error(out, req_id, ERR_INVALID_PARAMS, f"Invalid compilers.toml: {exc}")
-                return True
-            preset = presets.get(preset_name.strip())
-            if preset is None:
-                self._send_error(
-                    out, req_id, ERR_INVALID_PARAMS, f"Unknown matrix preset: {preset_name!r}"
-                )
-                return True
-            p_args = extra_args or preset.extra_args
-            entries = [
-                MatrixEntrySpec(compiler_id=cid, extra_args=p_args) for cid in preset.compilers
-            ]
-        else:
-            default_ids = [
-                c.id
-                for c in self._registry.list_compilers()
-                if c.available and c.id in ("gcc", "clang", "msvc", "rustc", "zig", "go")
-            ]
-            entries = [
-                MatrixEntrySpec(compiler_id=cid, extra_args=extra_args)
-                for cid in (default_ids or ["auto"])
-            ]
-
-        source_path = (
-            params.get("source_path") if isinstance(params.get("source_path"), str) else None
-        )
-        filetype = params.get("filetype") if isinstance(params.get("filetype"), str) else None
+            selected_preset = preset_name.strip()
 
         def _run(job: _ActiveJob) -> dict[str, Any]:
-            if discover:
+            if discover and not job.cancel_event.is_set():
                 register_discovered_toolchains(self._registry, discover_versioned_toolchains())
+            if job.cancel_event.is_set():
+                return {}
+
+            entries: list[MatrixEntrySpec]
+            if explicit_entries is not None:
+                entries = explicit_entries
+            elif selected_preset is not None:
+                import tomllib
+
+                try:
+                    presets = {p.name: p for p in load_user_matrix_presets()}
+                except (OSError, tomllib.TOMLDecodeError, ValueError) as exc:
+                    raise _ParamsError(f"Invalid compilers.toml: {exc}") from exc
+                preset = presets.get(selected_preset)
+                if preset is None:
+                    raise _ParamsError(f"Unknown matrix preset: {selected_preset!r}")
+                if len(preset.compilers) > MAX_MATRIX_ENTRIES:
+                    raise _ParamsError(
+                        f"compile_matrix preset exceeds maximum entries ({len(preset.compilers)} > {MAX_MATRIX_ENTRIES})"
+                    )
+                p_args = extra_args or preset.extra_args
+                entries = [
+                    MatrixEntrySpec(compiler_id=cid, extra_args=p_args) for cid in preset.compilers
+                ]
+            else:
+                default_ids = select_default_matrix_compilers(
+                    self._registry,
+                    filetype=filetype,
+                    source_path=source_path,
+                )
+                entries = [
+                    MatrixEntrySpec(compiler_id=cid, extra_args=extra_args) for cid in default_ids
+                ]
+
             report = run_compiler_matrix(
                 source_text,
                 entries,
@@ -825,7 +960,7 @@ class RpcServer:
                 syntax=syntax_raw,
                 demangle=demangle,
                 include_mca=include_mca,
-                timeout_ms=timeout_raw,
+                timeout_ms=timeout_ms,
                 registry=self._registry,
                 trust_store=self._trust_store,
                 cancel_event=job.cancel_event,
@@ -849,58 +984,70 @@ class RpcServer:
             return True
         ref_raw = params.get("ref", "HEAD")
         ref = ref_raw if isinstance(ref_raw, str) and ref_raw.strip() else "HEAD"
-        try:
-            source_text, label = read_file_at_git_ref(source_path, ref)
-        except GitSourceError as exc:
-            self._send_result(out, req_id, {"ok": False, "error": str(exc)})
-            return True
-
-        req_dict: dict[str, Any] = {
-            "source_text": source_text,
+        demangle = _param_bool(params, "demangle", True)
+        base_req_dict: dict[str, Any] = {
             "source_path": source_path,
             "filetype": params.get("filetype"),
             "compiler_id": params.get("compiler_id", "auto"),
             "extra_args": params.get("extra_args", []),
             "syntax": params.get("syntax", "intel"),
-            "demangle": bool(params.get("demangle", True)),
+            "demangle": demangle,
             "cwd": params.get("cwd"),
         }
+        # Validate request fields synchronously before spawning.
         try:
-            compile_req = CompileRequest.from_dict(req_dict)
+            CompileRequest.from_dict({"source_text": "", **base_req_dict})
         except ValueError as exc:
             self._send_error(out, req_id, ERR_INVALID_PARAMS, str(exc))
             return True
 
-        res = compile_source(
-            compile_req,
-            registry=self._registry,
-            trust_store=self._trust_store,
-        )
-        if not res.ok:
-            self._send_result(
-                out,
-                req_id,
-                {
+        def _run(job: _ActiveJob) -> dict[str, Any]:
+            try:
+                source_text, label = read_file_at_git_ref(
+                    source_path,
+                    ref,
+                    cancel_event=job.cancel_event,
+                    on_process_start=job.attach_process,
+                )
+            except GitSourceError as exc:
+                return {"ok": False, "error": str(exc)}
+            if job.cancel_event.is_set():
+                return {}
+
+            try:
+                compile_req = CompileRequest.from_dict(
+                    {"source_text": source_text, **base_req_dict}
+                )
+            except ValueError as exc:
+                raise _ParamsError(str(exc)) from exc
+
+            res = compile_source(
+                compile_req,
+                registry=self._registry,
+                trust_store=self._trust_store,
+                cancel_event=job.cancel_event,
+                on_process_start=job.attach_process,
+            )
+            if not res.ok:
+                return {
                     "ok": False,
                     "label": label,
                     "error": res.error_kind or "compile_error",
                     "raw_stderr": res.raw_stderr,
-                },
-            )
-            return True
-        lines = [ln.text for ln in res.lines]
-        insns = sum(1 for ln in res.lines if ln.kind == "instruction")
-        self._send_result(
-            out,
-            req_id,
-            {
+                }
+            lines = [ln.text for ln in res.lines]
+            insns = sum(1 for ln in res.lines if ln.kind == "instruction")
+            return {
                 "ok": True,
                 "ref": ref,
                 "label": label,
                 "lines": lines,
                 "instruction_count": insns,
                 "line_count": len(lines),
-            },
+            }
+
+        self._spawn_job(
+            out, req_id, self._synthetic_pane_id("git_snapshot"), _run, "Git snapshot cancelled"
         )
         return True
 
@@ -931,17 +1078,10 @@ class RpcServer:
             )
             return True
         syntax = str(raw_syntax)
-        try:
-            demangle = _param_bool(params, "demangle", True)
-            debug_lines = _param_bool(params, "debug_lines", True)
-        except _ParamsError as exc:
-            self._send_error(out, req_id, ERR_INVALID_PARAMS, str(exc))
-            return True
-        max_lines_raw = params.get("max_lines", 10_000)
-        max_lines = (
-            int(max_lines_raw)
-            if isinstance(max_lines_raw, int) and not isinstance(max_lines_raw, bool)
-            else 10_000
+        demangle = _param_bool(params, "demangle", True)
+        debug_lines = _param_bool(params, "debug_lines", True)
+        max_lines = _param_int(
+            params, "max_lines", 10_000, min_value=100, max_value=50_000, clamp=True
         )
         src_path_raw = params.get("source_path")
         if src_path_raw is not None and not isinstance(src_path_raw, str):
@@ -955,25 +1095,42 @@ class RpcServer:
                 out, req_id, ERR_INVALID_PARAMS, "inspect_binary 'workspace_root' must be a string"
             )
             return True
+        source_path = (src_path_raw.strip() or None) if src_path_raw is not None else None
+        workspace_root = (ws_root_raw.strip() or None) if ws_root_raw is not None else None
 
-        try:
-            if symbol is None:
-                res = list_binary_symbols(bin_path, demangle=demangle)
-            else:
-                res = disassemble_binary_symbol(
-                    bin_path,
-                    symbol,
-                    syntax=syntax,
-                    demangle=demangle,
-                    max_lines=max(100, min(max_lines, 50_000)),
-                    source_path=src_path_raw.strip() if src_path_raw else None,
-                    workspace_root=ws_root_raw.strip() if ws_root_raw else None,
-                    debug_lines=debug_lines,
-                )
-        except BinaryInspectError as exc:
-            self._send_error(out, req_id, ERR_INVALID_PARAMS, str(exc))
-            return True
-        self._send_result(out, req_id, res.to_dict())
+        def _run(job: _ActiveJob) -> dict[str, Any]:
+            try:
+                if symbol is None:
+                    res = list_binary_symbols(
+                        bin_path,
+                        demangle=demangle,
+                        cancel_event=job.cancel_event,
+                        on_process_start=job.attach_process,
+                    )
+                else:
+                    res = disassemble_binary_symbol(
+                        bin_path,
+                        symbol,
+                        syntax=syntax,
+                        demangle=demangle,
+                        max_lines=max_lines,
+                        source_path=source_path,
+                        workspace_root=workspace_root,
+                        debug_lines=debug_lines,
+                        cancel_event=job.cancel_event,
+                        on_process_start=job.attach_process,
+                    )
+            except BinaryInspectError as exc:
+                raise _ParamsError(str(exc)) from exc
+            return res.to_dict()
+
+        self._spawn_job(
+            out,
+            req_id,
+            self._synthetic_pane_id("inspect_binary"),
+            _run,
+            "Binary inspection cancelled",
+        )
         return True
 
     def _handle_profile_overlay(
@@ -1011,12 +1168,7 @@ class RpcServer:
                 out, req_id, ERR_INVALID_PARAMS, "profile_overlay 'binary_path' must be a string"
             )
             return True
-        top_raw = params.get("top_n", 25)
-        if isinstance(top_raw, bool) or not isinstance(top_raw, int) or top_raw < 1:
-            self._send_error(
-                out, req_id, ERR_INVALID_PARAMS, "profile_overlay 'top_n' must be a positive int"
-            )
-            return True
+        top_n = min(_param_int(params, "top_n", 25, min_value=1), 200)
         fmt_raw = params.get("format", "auto")
         if fmt_raw not in ("auto", "perf_script", "perf_annotate", "csv"):
             self._send_error(
@@ -1026,57 +1178,70 @@ class RpcServer:
                 "profile_overlay 'format' must be 'auto', 'perf_script', 'perf_annotate', or 'csv'",
             )
             return True
+        profile_path = raw_path.strip()
+        binary_path = bin_raw.strip() if isinstance(bin_raw, str) and bin_raw.strip() else None
 
-        try:
-            parsed_prof = load_profile_file(
-                raw_path.strip(),
-                workspace_root=ws_root,
-                fmt=fmt_raw,
-            )
-        except (ProfileSecurityError, ValueError) as exc:
-            self._send_error(out, req_id, ERR_INVALID_PARAMS, str(exc))
-            return True
-
-        asm_lines: tuple[AsmLine, ...] = ()
-        files: tuple[str, ...] = ()
-        if isinstance(bin_raw, str) and bin_raw.strip():
-            # Confine optional binary_path to workspace_root as well.
-            bin_candidate = Path(bin_raw.strip())
-            if not bin_candidate.is_absolute():
-                bin_candidate = Path(ws_root) / bin_candidate
+        def _run(job: _ActiveJob) -> dict[str, Any]:
             try:
-                bin_resolved = bin_candidate.resolve()
-                bin_resolved.relative_to(Path(ws_root).resolve())
-            except ValueError:
-                self._send_error(
-                    out,
-                    req_id,
-                    ERR_INVALID_PARAMS,
-                    "profile_overlay 'binary_path' escapes workspace root",
-                )
-                return True
-            try:
-                dis = disassemble_binary_symbol(
-                    bin_resolved,
-                    symbol or "*",
+                parsed_prof = load_profile_file(
+                    profile_path,
                     workspace_root=ws_root,
-                    confine_root=ws_root,
+                    fmt=fmt_raw,
+                    cancel_event=job.cancel_event,
+                    on_process_start=job.attach_process,
                 )
-                if dis.ok:
-                    asm_lines = dis.lines
-                    files = dis.files
-            except BinaryInspectError as exc:
-                self._send_error(out, req_id, ERR_INVALID_PARAMS, str(exc))
-                return True
+            except (ProfileSecurityError, ValueError) as exc:
+                raise _ParamsError(str(exc)) from exc
+            if job.cancel_event.is_set():
+                return {}
 
-        report = map_profile_samples(
-            parsed_prof,
-            asm_lines=asm_lines,
-            files=files,
-            symbol_filter=symbol,
-            top_n=min(top_raw, 200),
+            asm_lines: tuple[AsmLine, ...] = ()
+            files: tuple[str, ...] = ()
+            if binary_path is not None:
+                # Confine optional binary_path to workspace_root as well.
+                bin_candidate = Path(binary_path)
+                if not bin_candidate.is_absolute():
+                    bin_candidate = Path(ws_root) / bin_candidate
+                try:
+                    bin_resolved = bin_candidate.resolve()
+                    bin_resolved.relative_to(Path(ws_root).resolve())
+                except ValueError as exc:
+                    raise _ParamsError(
+                        "profile_overlay 'binary_path' escapes workspace root"
+                    ) from exc
+                try:
+                    dis = disassemble_binary_symbol(
+                        bin_resolved,
+                        symbol or "*",
+                        workspace_root=ws_root,
+                        confine_root=ws_root,
+                        cancel_event=job.cancel_event,
+                        on_process_start=job.attach_process,
+                    )
+                    if dis.ok:
+                        asm_lines = dis.lines
+                        files = dis.files
+                except BinaryInspectError as exc:
+                    raise _ParamsError(str(exc)) from exc
+                if job.cancel_event.is_set():
+                    return {}
+
+            report = map_profile_samples(
+                parsed_prof,
+                asm_lines=asm_lines,
+                files=files,
+                symbol_filter=symbol,
+                top_n=top_n,
+            )
+            return report.to_dict()
+
+        self._spawn_job(
+            out,
+            req_id,
+            self._synthetic_pane_id("profile_overlay"),
+            _run,
+            "Profile overlay cancelled",
         )
-        self._send_result(out, req_id, report.to_dict())
         return True
 
     def _handle_size_report(
@@ -1100,23 +1265,31 @@ class RpcServer:
             )
             return True
         ws_root = raw_ws.strip() if isinstance(raw_ws, str) else str(Path.cwd())
-        try:
-            demangle = _param_bool(params, "demangle", True)
-            alloc_only = _param_bool(params, "alloc_only", False)
-        except _ParamsError as exc:
-            self._send_error(out, req_id, ERR_INVALID_PARAMS, str(exc))
-            return True
-        try:
-            report = analyze_binary_size(
-                raw_path.strip(),
-                workspace_root=ws_root,
-                demangle=demangle,
-                alloc_only=alloc_only,
-            )
-        except BinarySizeError as exc:
-            self._send_error(out, req_id, ERR_INVALID_PARAMS, str(exc))
-            return True
-        self._send_result(out, req_id, report.to_dict())
+        demangle = _param_bool(params, "demangle", True)
+        alloc_only = _param_bool(params, "alloc_only", False)
+        bin_path = raw_path.strip()
+
+        def _run(job: _ActiveJob) -> dict[str, Any]:
+            try:
+                report = analyze_binary_size(
+                    bin_path,
+                    workspace_root=ws_root,
+                    demangle=demangle,
+                    alloc_only=alloc_only,
+                    cancel_event=job.cancel_event,
+                    on_process_start=job.attach_process,
+                )
+            except BinarySizeError as exc:
+                raise _ParamsError(str(exc)) from exc
+            return report.to_dict()
+
+        self._spawn_job(
+            out,
+            req_id,
+            self._synthetic_pane_id("size_report"),
+            _run,
+            "Binary size report cancelled",
+        )
         return True
 
     def _handle_shutdown(
@@ -1135,27 +1308,7 @@ class RpcServer:
         out: BinaryIO,
     ) -> bool:
         """Route one validated request. Returns False when the server should stop."""
-        handlers: dict[str, Callable[[BinaryIO, int | str | None, Mapping[str, Any]], bool]] = {
-            "ping": self._handle_ping,
-            "health": self._handle_health,
-            "list_compilers": self._handle_list_compilers,
-            "compile": self._handle_compile,
-            "opt_pipeline": self._handle_opt_pipeline,
-            "cancel": self._handle_cancel,
-            "trust": self._handle_trust,
-            "diff": self._handle_diff,
-            "explain_opcode": self._handle_explain_opcode,
-            "cfg_layout": self._handle_cfg_layout,
-            "mca_heatmap": self._handle_mca_heatmap,
-            "source_cost": self._handle_source_cost,
-            "compile_matrix": self._handle_compile_matrix,
-            "git_snapshot": self._handle_git_snapshot,
-            "inspect_binary": self._handle_inspect_binary,
-            "profile_overlay": self._handle_profile_overlay,
-            "size_report": self._handle_size_report,
-            "shutdown": self._handle_shutdown,
-        }
-        handler = handlers.get(method)
+        handler = self._handlers.get(method)
         if handler is None:
             self._send_error(out, req_id, ERR_METHOD_NOT_FOUND, f"Unknown method: {method!r}")
             return True

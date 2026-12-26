@@ -6,6 +6,7 @@ import io
 import json
 import os
 import subprocess
+import time
 from pathlib import Path
 from typing import Any
 
@@ -37,7 +38,8 @@ def test_size_cli_diff_gate_rpc_and_mcp(
     size_b = "b.elf :\nsection size addr\n.text 1200 0\n"
     nm_out = (FX / "elf_nm.txt").read_text(encoding="utf-8")
 
-    def fake_tool(argv: list[str], timeout_ms: int) -> str:
+    def fake_tool(argv: list[str], timeout_ms: int, **_: Any) -> str:
+        _ = timeout_ms
         exe = Path(argv[0]).name
         target = Path(argv[-1]).name
         if "size" in exe:
@@ -83,6 +85,11 @@ def test_size_cli_diff_gate_rpc_and_mcp(
         + b"\n",
         out,
     )
+    deadline = time.monotonic() + 5.0
+    while not out.getvalue() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    for t in list(srv._threads):
+        t.join(timeout=2.0)
     assert json.loads(out.getvalue().decode("utf-8"))["result"]["total_section_bytes"] == 1000
 
     for bad_id, bad_params in (
@@ -154,7 +161,7 @@ def test_mcp_binary_size_rejects_symlinks(tmp_path: Path, monkeypatch: pytest.Mo
     monkeypatch.setattr(
         binary_size,
         "_run_size_tool",
-        lambda argv, timeout_ms: "a.elf :\nsection size addr\n.text 100 0\n",
+        lambda argv, timeout_ms, **_: "a.elf :\nsection size addr\n.text 100 0\n",
     )
 
     mcp = McpServer(workspace_root=ws)

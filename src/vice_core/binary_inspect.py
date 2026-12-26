@@ -12,6 +12,9 @@ Zero runtime dependencies (Python stdlib only).
 from __future__ import annotations
 
 import re
+import subprocess
+import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -165,6 +168,8 @@ def list_binary_symbols(
     max_symbols: int = 2000,
     timeout_ms: int = 15_000,
     nm_override: str | None = None,
+    cancel_event: threading.Event | None = None,
+    on_process_start: Callable[[subprocess.Popen[bytes]], None] | None = None,
 ) -> BinaryInspectResult:
     """List defined function symbols in a compiled binary via ``llvm-nm`` / ``nm``."""
     target = Path(bin_path).resolve()
@@ -197,7 +202,16 @@ def list_binary_symbols(
         timeout_ms=effective_timeout_ms,
         max_output_bytes=_MAX_TOOL_STDOUT_BYTES,
         max_stderr_bytes=_MAX_TOOL_STDERR_BYTES,
+        cancel_event=cancel_event,
+        on_process_start=on_process_start,
     )
+    if res.cancelled:
+        return BinaryInspectResult(
+            ok=False,
+            path=str(target),
+            mode="symbols",
+            error="Binary inspection cancelled",
+        )
     if res.not_found or res.error:
         return BinaryInspectResult(
             ok=False,
@@ -234,14 +248,29 @@ def list_binary_symbols(
     )
 
 
-def _run_tool_capture(argv: list[str], timeout_ms: int) -> str:
+def _run_tool_capture(
+    argv: list[str],
+    timeout_ms: int,
+    *,
+    cancel_event: threading.Event | None = None,
+    on_process_start: Callable[[subprocess.Popen[bytes]], None] | None = None,
+) -> str:
     res = run_captured_subprocess(
         argv,
         timeout_ms=max(1000, timeout_ms),
         max_output_bytes=_MAX_TOOL_STDOUT_BYTES,
         max_stderr_bytes=_MAX_TOOL_STDERR_BYTES,
+        cancel_event=cancel_event,
+        on_process_start=on_process_start,
     )
-    if res.not_found or res.error or res.timed_out or res.stdout_truncated or res.exit_code != 0:
+    if (
+        res.cancelled
+        or res.not_found
+        or res.error
+        or res.timed_out
+        or res.stdout_truncated
+        or res.exit_code != 0
+    ):
         return ""
     return res.stdout_text
 
@@ -261,10 +290,14 @@ def load_debug_line_table(
     confine_root: str | Path | None = None,
     dwarfdump_override: str | None = None,
     pdbutil_override: str | None = None,
+    cancel_event: threading.Event | None = None,
+    on_process_start: Callable[[subprocess.Popen[bytes]], None] | None = None,
 ) -> DebugLineTable:
     """Extract a DWARF or PDB line table from ``bin_path`` (best-effort, read-only)."""
     target = Path(bin_path).resolve()
     if not target.is_file():
+        return DebugLineTable()
+    if cancel_event is not None and cancel_event.is_set():
         return DebugLineTable()
     root_path = Path(confine_root).resolve() if confine_root is not None else None
     suffix = target.suffix.lower()
@@ -275,7 +308,12 @@ def load_debug_line_table(
             return DebugLineTable()
         pdb_exe = pdbutil_override or find_llvm_tool(("llvm-pdbutil",))
         if pdb_exe is not None:
-            out = _run_tool_capture([pdb_exe, "dump", "--l", str(pdb_path.resolve())], timeout_ms)
+            out = _run_tool_capture(
+                [pdb_exe, "dump", "--l", str(pdb_path.resolve())],
+                timeout_ms,
+                cancel_event=cancel_event,
+                on_process_start=on_process_start,
+            )
             if out:
                 return parse_pdbutil_lines(out)
         return DebugLineTable()
@@ -287,7 +325,12 @@ def load_debug_line_table(
 
     dd_exe = dwarfdump_override or find_llvm_tool(("llvm-dwarfdump",))
     if dd_exe is not None and suffix != ".pdb":
-        out = _run_tool_capture([dd_exe, "--debug-line", str(target)], timeout_ms)
+        out = _run_tool_capture(
+            [dd_exe, "--debug-line", str(target)],
+            timeout_ms,
+            cancel_event=cancel_event,
+            on_process_start=on_process_start,
+        )
         if out:
             table = parse_dwarfdump_debug_line(out)
             if table:
@@ -383,6 +426,8 @@ def disassemble_binary_symbol(
     objdump_override: str | None = None,
     dwarfdump_override: str | None = None,
     pdbutil_override: str | None = None,
+    cancel_event: threading.Event | None = None,
+    on_process_start: Callable[[subprocess.Popen[bytes]], None] | None = None,
 ) -> BinaryInspectResult:
     """Disassemble a single symbol (or full binary when ``symbol='*'``) via objdump."""
     target = Path(bin_path).resolve()
@@ -433,7 +478,17 @@ def disassemble_binary_symbol(
         timeout_ms=effective_timeout_ms,
         max_output_bytes=_MAX_TOOL_STDOUT_BYTES,
         max_stderr_bytes=_MAX_TOOL_STDERR_BYTES,
+        cancel_event=cancel_event,
+        on_process_start=on_process_start,
     )
+    if res.cancelled:
+        return BinaryInspectResult(
+            ok=False,
+            path=str(target),
+            mode="disasm",
+            symbol=symbol,
+            error="Binary inspection cancelled",
+        )
     if res.not_found or res.error:
         return BinaryInspectResult(
             ok=False,
@@ -482,7 +537,17 @@ def disassemble_binary_symbol(
             confine_root=confine_root,
             dwarfdump_override=dwarfdump_override,
             pdbutil_override=pdbutil_override,
+            cancel_event=cancel_event,
+            on_process_start=on_process_start,
         )
+        if cancel_event is not None and cancel_event.is_set():
+            return BinaryInspectResult(
+                ok=False,
+                path=str(target),
+                mode="disasm",
+                symbol=symbol,
+                error="Binary inspection cancelled",
+            )
         if not table:
             table = parse_objdump_line_numbers(stdout_text)
         out_lines, out_files, out_mappings = enrich_asm_with_debug_lines(

@@ -43,16 +43,16 @@ def _make_result(
     return CompilationResult(ok=True, compiler=comp, files=("<stdin>",), lines=tuple(lines))
 
 
-def test_run_compiler_matrix_parallel_best_worst_and_formats(tmp_path: Path) -> None:
+def test_run_compiler_matrix_parallel_best_worst_and_formats(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from vice_core.runner import CapturedRun
+
     started = threading.Barrier(2, timeout=2.0)
+    mca_inputs: list[str] = []
 
     def fake_compile(req: CompileRequest, **_: object) -> CompilationResult:
-        if req.compiler_id == "llvm-mca":
-            return _make_result(
-                "llvm-mca",
-                0,
-                mca_lines=("Iterations: 100", "Block RThroughput: 1.5", "IPC: 2.0"),
-            )
+        assert req.compiler_id != "llvm-mca"
         if req.compiler_id in ("gcc", "clang"):
             started.wait()
         if req.compiler_id == "gcc":
@@ -60,6 +60,18 @@ def test_run_compiler_matrix_parallel_best_worst_and_formats(tmp_path: Path) -> 
         if req.compiler_id == "clang":
             return _make_result("clang", 2)
         return _make_result(req.compiler_id, 0, ok=False)
+
+    def fake_mca(argv: list[str], *, stdin_bytes: bytes | None = None, **_: object) -> CapturedRun:
+        assert argv[0] == "/fake/llvm-mca"
+        mca_inputs.append((stdin_bytes or b"").decode("utf-8"))
+        return CapturedRun(
+            exit_code=0,
+            stdout_bytes=b"Iterations: 100\nBlock RThroughput: 1.5\nIPC: 2.0\n",
+            stderr_bytes=b"",
+        )
+
+    monkeypatch.setattr(matrix, "find_llvm_tool", lambda names: "/fake/llvm-mca")
+    monkeypatch.setattr(matrix, "run_captured_subprocess", fake_mca)
 
     reg = CompilerRegistry(user_config_path=tmp_path / "none.toml", load_plugins=False)
     report = run_compiler_matrix(
@@ -77,6 +89,7 @@ def test_run_compiler_matrix_parallel_best_worst_and_formats(tmp_path: Path) -> 
     assert report.best_index == 1  # clang: 2 insns
     assert report.worst_index == 0  # gcc: 4 insns
     assert report.entries[2].ok is False and report.entries[2].error == "compile_error"
+    assert len(mca_inputs) == 2
 
     data = report.to_dict()
     assert data["entries"][1]["metrics"]["instruction_count"] == 2

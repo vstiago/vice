@@ -12,6 +12,9 @@ from __future__ import annotations
 
 import re
 import shutil
+import subprocess
+import threading
+from collections.abc import Callable
 from pathlib import Path
 
 from vice_core.runner import run_captured_subprocess
@@ -45,6 +48,8 @@ def read_file_at_git_ref(
     ref: str = "HEAD",
     *,
     timeout_ms: int = 5_000,
+    cancel_event: threading.Event | None = None,
+    on_process_start: Callable[[subprocess.Popen[bytes]], None] | None = None,
 ) -> tuple[str, str]:
     """Read ``file_path`` as it existed at ``ref`` in its enclosing Git repository.
 
@@ -72,7 +77,11 @@ def read_file_at_git_ref(
         timeout_ms=effective_timeout_ms,
         max_output_bytes=_MAX_GIT_TOPLEVEL_BYTES,
         max_stderr_bytes=_MAX_GIT_STDERR_BYTES,
+        cancel_event=cancel_event,
+        on_process_start=on_process_start,
     )
+    if top_res.cancelled:
+        raise GitSourceError("Git snapshot cancelled")
     if top_res.not_found or top_res.error:
         raise GitSourceError(f"Failed to locate Git repository: {top_res.error}")
     if top_res.timed_out:
@@ -109,7 +118,11 @@ def read_file_at_git_ref(
         timeout_ms=effective_timeout_ms,
         max_output_bytes=_MAX_GIT_STDOUT_BYTES,
         max_stderr_bytes=_MAX_GIT_STDERR_BYTES,
+        cancel_event=cancel_event,
+        on_process_start=on_process_start,
     )
+    if show_res.cancelled:
+        raise GitSourceError("Git snapshot cancelled")
     if show_res.not_found or show_res.error:
         raise GitSourceError(f"Failed to read {spec} from Git: {show_res.error}")
     if show_res.timed_out:
