@@ -412,9 +412,12 @@ def _reject_mcp_assembler_lang(args: tuple[str, ...]) -> None:
                 )
             i += 2
             continue
-        if norm.startswith("-x") and len(norm) > 2:
-            if norm[2:].strip().lower() in _MCP_DISALLOWED_LANGS:
-                raise FlagPolicyError(f"Disallowed compiler flag in MCP request: {tok!r}")
+        if (
+            norm.startswith("-x")
+            and len(norm) > 2
+            and norm[2:].strip().lower() in _MCP_DISALLOWED_LANGS
+        ):
+            raise FlagPolicyError(f"Disallowed compiler flag in MCP request: {tok!r}")
         i += 1
 
 
