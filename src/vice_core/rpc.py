@@ -803,7 +803,9 @@ class RpcServer:
                 out, req_id, ERR_INVALID_PARAMS, "compile_matrix 'pane_id' must be non-empty str"
             )
             return True
-        pane_id = raw_pane.strip() if isinstance(raw_pane, str) else self._synthetic_pane_id("matrix")
+        pane_id = (
+            raw_pane.strip() if isinstance(raw_pane, str) else self._synthetic_pane_id("matrix")
+        )
         raw_compilers = params.get("compilers")
         raw_extra = params.get("extra_args", [])
         if not isinstance(raw_extra, list) or not all(isinstance(a, str) for a in raw_extra):
@@ -1282,7 +1284,11 @@ class RpcServer:
             return report.to_dict()
 
         self._spawn_job(
-            out, req_id, self._synthetic_pane_id("size_report"), _run, "Binary size report cancelled"
+            out,
+            req_id,
+            self._synthetic_pane_id("size_report"),
+            _run,
+            "Binary size report cancelled",
         )
         return True
 
