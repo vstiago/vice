@@ -150,6 +150,7 @@ class MsvcAdapter:
             cwd=cwd_override or req.cwd or source_dir,
             temp_suffix=suffix,
             target=self._target,
+            template_indices=(4, len(argv) - 1),
         )
 
     def parse_assembly(self, raw_text: str, req: CompileRequest) -> ParsedAssembly:

@@ -214,6 +214,9 @@ class CommandSpec:
     #: (``-foptimization-record-file={remarks}``). The file only ever lives inside
     #: the runner's private temp directory and is read back capped.
     remarks_placeholder: str = ""
+    #: Optional 0-based argv indices eligible for placeholder substitution.
+    #: When ``None``, every argv token is eligible (backward compatibility).
+    template_indices: tuple[int, ...] | None = None
     target: str = ""
 
     def __post_init__(self) -> None:
@@ -223,6 +226,10 @@ class CommandSpec:
             raise ValueError(f"Invalid input_mode: {self.input_mode!r}")
         if self.output_mode not in VALID_OUTPUT_MODES:
             raise ValueError(f"Invalid output_mode: {self.output_mode!r}")
+        if self.template_indices is not None:
+            for idx in self.template_indices:
+                if isinstance(idx, bool) or idx < 0 or idx >= len(self.argv):
+                    raise ValueError(f"template_indices entry out of range: {idx}")
         if not isinstance(self.env, MappingProxyType):
             object.__setattr__(self, "env", MappingProxyType(dict(self.env)))
 

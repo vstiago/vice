@@ -144,6 +144,7 @@ class SwiftAdapter:
             temp_suffix=".swift",
             cwd=cwd_override or req.cwd,
             target="swift",
+            template_indices=(len(argv) - 2, len(argv) - 1),
         )
 
     def parse_assembly(self, raw_text: str, req: CompileRequest) -> ParsedAssembly:

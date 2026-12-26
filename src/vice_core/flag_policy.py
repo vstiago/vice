@@ -28,8 +28,8 @@ from typing import Literal
 FlagStyle = Literal["gnu", "msvc", "raw"]
 ValueValidator = Callable[[str], bool]
 
-#: Conservative token for flag values: no path separators, spaces, quotes or ``=``.
-SAFE_VALUE_RE = re.compile(r"[A-Za-z0-9_.,+-]+")
+#: Conservative token for flag values: no path separators, spaces, quotes, ``=`` or leading ``-``.
+SAFE_VALUE_RE = re.compile(r"[A-Za-z0-9_.][A-Za-z0-9_.,+-]*")
 
 
 class FlagPolicyError(ValueError):
@@ -357,16 +357,16 @@ _GNU_F_VALUED: dict[str, str] = {
     "inline-limit": r"\d{1,9}",
     "lto": r"thin|full",
     "ms-compatibility-version": r"[0-9.]{1,16}",
-    "no-sanitize": r"[a-z0-9,-]{1,256}",
-    "sanitize": r"[a-z0-9,-]{1,256}",
-    "sanitize-recover": r"[a-z0-9,-]{1,256}",
-    "sanitize-trap": r"[a-z0-9,-]{1,256}",
+    "no-sanitize": r"[a-z0-9][a-z0-9,-]{0,255}",
+    "sanitize": r"[a-z0-9][a-z0-9,-]{0,255}",
+    "sanitize-recover": r"[a-z0-9][a-z0-9,-]{0,255}",
+    "sanitize-trap": r"[a-z0-9][a-z0-9,-]{0,255}",
     "strict-flex-arrays": r"[0-3]",
     "template-depth": r"\d{1,9}",
     "tls-model": r"global-dynamic|local-dynamic|initial-exec|local-exec",
     "trivial-auto-var-init": r"uninitialized|zero|pattern",
     "visibility": r"default|hidden|protected|internal",
-    "zero-call-used-regs": r"[a-z-]{1,32}",
+    "zero-call-used-regs": r"[a-z][a-z-]{0,31}",
 }
 
 _GNU_M_DASHED: tuple[str, ...] = (
@@ -442,12 +442,12 @@ GNU_CC_POLICY = FlagPolicy(
         # Warnings: no commas, so -Wl,/-Wa,/-Wp, pass-through is impossible.
         r"-W(no-)?[A-Za-z0-9][A-Za-z0-9_+.=-]{0,127}",
         r"-f(no-)?(" + _alt(_GNU_F_TOGGLES) + r")",
-        r"-f(" + _alt(_GNU_F_VALUED) + r")=[A-Za-z0-9_.,+-]{1,256}",
+        r"-f(?:" + "|".join(f"{re.escape(k)}=(?:{v})" for k, v in _GNU_F_VALUED.items()) + r")",
         r"-fopt-info(-[a-z]+){0,6}",
         # -m ISA toggles (-mavx2, -mno-sse4.2, -m64) and dashed toggles; -mllvm excluded below.
         r"-m(no-)?(?!llvm$)[a-z0-9][a-z0-9.]{0,31}",
         r"-m(no-)?(" + _alt(_GNU_M_DASHED) + r")",
-        r"-m(" + _alt(_GNU_M_VALUED) + r")=[A-Za-z0-9_.,+-]{1,128}",
+        r"-m(" + _alt(_GNU_M_VALUED) + r")=[A-Za-z0-9_.][A-Za-z0-9_.,+-]{0,127}",
         r"-R(pass|pass-missed|pass-analysis)=[^\x00\r\n]{1,128}",
         # Optimization-remark controls that never name an output file. Record
         # *paths* (-foptimization-record-file=, -fsave-optimization-record,
@@ -463,7 +463,7 @@ GNU_CC_POLICY = FlagPolicy(
         ValueFlag("-isystem", is_project_relative_path),
         ValueFlag("-iquote", is_project_relative_path),
         ValueFlag("-idirafter", is_project_relative_path),
-        ValueFlag("-target", regex_value(r"[A-Za-z0-9_.-]{1,128}"), joiners=("=",)),
+        ValueFlag("-target", regex_value(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}"), joiners=("=",)),
         ValueFlag("-x", regex_value(_LANG_RE)),
     ),
 )
@@ -581,7 +581,7 @@ JAVAC_POLICY = FlagPolicy(
         ValueFlag("-release", regex_value(r"\d{1,2}"), joiners=("=",)),
         ValueFlag("-source", regex_value(r"\d{1,2}|1\.\d"), joiners=("=",)),
         ValueFlag("-target", regex_value(r"\d{1,2}|1\.\d"), joiners=("=",)),
-        ValueFlag("-encoding", regex_value(r"[A-Za-z0-9_.-]{1,32}"), joiners=("=",)),
+        ValueFlag("-encoding", regex_value(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,31}"), joiners=("=",)),
         ValueFlag("-Xmaxerrs", regex_value(r"\d{1,6}"), joiners=()),
         ValueFlag("-Xmaxwarns", regex_value(r"\d{1,6}"), joiners=()),
     ),
@@ -614,14 +614,14 @@ _RUST_CODEGEN_KEYS: tuple[str, ...] = (
     "target-feature",
 )
 _RUST_CODEGEN_RE = r"(" + _alt(_RUST_CODEGEN_KEYS) + r")(=[A-Za-z0-9_.,+-]{0,256})?"
-_RUST_LINT_RE = r"[a-z0-9_:-]{1,128}"
+_RUST_LINT_RE = r"[a-z0-9_][a-z0-9_:-]{0,127}"
 
 
 def _is_rust_target(value: str) -> bool:
     # Paths/JSON specs would load a target definition file; only plain triples allowed.
-    return re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", value) is not None and not value.lower().endswith(
-        ".json"
-    )
+    return re.fullmatch(
+        r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}", value
+    ) is not None and not value.lower().endswith(".json")
 
 
 RUSTC_POLICY = FlagPolicy(
@@ -667,7 +667,7 @@ ZIG_POLICY = FlagPolicy(
     ),
     value_flags=(
         ValueFlag("-O", regex_value(r"Debug|ReleaseSafe|ReleaseFast|ReleaseSmall")),
-        ValueFlag("-target", regex_value(r"[A-Za-z0-9_.-]{1,128}"), joiners=()),
+        ValueFlag("-target", regex_value(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}"), joiners=()),
         ValueFlag("-mcpu", is_safe_value, joiners=("=",)),
         ValueFlag("-D", is_macro_definition),
     ),
@@ -712,7 +712,7 @@ CUDA_POLICY = FlagPolicy(
 )
 
 #: Safe MLIR pass pipeline expression (dialect/pass names, parens, commas, key=val options).
-_MLIR_PIPELINE_RE = r"[A-Za-z0-9_.,()=:+/-]{1,512}"
+_MLIR_PIPELINE_RE = r"[A-Za-z0-9_.][A-Za-z0-9_.,()=:+/-]{0,511}"
 
 #: ``mlir-opt`` allowlist: read-only canonicalization/lowering/transformation passes only.
 #: Rejects ``-o``/``--output``, ``--load-pass-plugin``, ``--load-dialect-plugin``,
@@ -756,12 +756,13 @@ OPT_LEVEL_ONLY_POLICY = FlagPolicy(
 NODE_V8_POLICY = FlagPolicy(
     name="node-v8",
     style="gnu",
-    exact=frozenset({"-no-lazy", "-print-bytecode", "-print-bytecode-filter=*"}),
+    exact=frozenset({"-no-lazy", "-print-bytecode"}),
     value_flags=(
         ValueFlag(
             "-print-bytecode-filter",
-            regex_value(r"^[A-Za-z0-9_.*$<>-]{1,128}$"),
+            regex_value(r"[A-Za-z0-9_.*$<>][A-Za-z0-9_.*$<>-]{0,127}"),
             joiners=("=",),
+            separate=False,
         ),
     ),
 )
@@ -843,7 +844,7 @@ SWIFT_POLICY = FlagPolicy(
     patterns=_re(r"-O(?:none|size|unchecked)?"),
     value_flags=(
         ValueFlag("-swift-version", regex_value(r"[456](?:\.[0-9]+)?"), joiners=()),
-        ValueFlag("-target", regex_value(r"[A-Za-z0-9_.-]{1,128}"), joiners=()),
+        ValueFlag("-target", regex_value(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}"), joiners=()),
         ValueFlag("-D", is_macro_name),
     ),
 )
@@ -963,8 +964,8 @@ ODIN_POLICY = FlagPolicy(
         }
     ),
     patterns=_re(
-        r"-microarch:[A-Za-z0-9_.-]{1,64}",
-        r"-target:[A-Za-z0-9_.-]{1,64}",
+        r"-microarch:[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}",
+        r"-target:[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}",
     ),
 )
 
@@ -1000,6 +1001,12 @@ _CC1_PLUGIN_FLAGS: frozenset[str] = frozenset({"-load", "-plugin", "-add-plugin"
 GNU_CC_PROJECT_DENIED: tuple[DeniedFlag, ...] = (
     DeniedFlag("-output", separate=True, joiners=("=",)),
     DeniedFlag("-wrapper", separate=True),
+    DeniedFlag("-prefix", separate=True, joiners=("=",)),
+    DeniedFlag("-mllvm", separate=True),
+    DeniedFlag("-Wp,", joiners=("",)),
+    DeniedFlag("-Xpreprocessor", separate=True),
+    DeniedFlag("-Wa,", joiners=("",)),
+    DeniedFlag("-Xassembler", separate=True),
     DeniedFlag("-B", separate=True, joiners=("",)),
     DeniedFlag("-specs", separate=True, joiners=("=",)),
     DeniedFlag("-config", separate=True, joiners=("=",)),
@@ -1008,6 +1015,7 @@ GNU_CC_PROJECT_DENIED: tuple[DeniedFlag, ...] = (
     DeniedFlag("-fplugin", joiners=("=",)),
     DeniedFlag("-fplugin-arg-", joiners=("",)),
     DeniedFlag("-fpass-plugin", joiners=("=",)),
+    DeniedFlag("-ftime-trace", joiners=("=",)),
     DeniedFlag("-dumpdir", separate=True),
     DeniedFlag("-dumpbase", separate=True),
     # Optimization-record outputs: vice writes records only to its private temp dir.
@@ -1054,7 +1062,7 @@ def match_denied_flag(
     if style == "gnu" and norm == "-Xclang" and nxt is not None:
         inner = normalize_flag(nxt, style)
         if inner in _CC1_PLUGIN_FLAGS:
-            if idx + 3 < len(args) and args[idx + 2] == "-Xclang":
+            if idx + 3 < len(args) and normalize_flag(args[idx + 2], style) == "-Xclang":
                 return 4
             return 2
         if inner.startswith("-plugin-arg-") or _match_denied_token(inner, denied) is not None:

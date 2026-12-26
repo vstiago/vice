@@ -148,6 +148,7 @@ class ObjdumpAdapter:
             output_mode="file",
             cwd=cwd_override or req.cwd or source_dir,
             target=effective_target,
+            template_indices=(len(argv) - 1,),
         )
 
     def execute(
@@ -171,8 +172,14 @@ class ObjdumpAdapter:
 
         with tempfile.TemporaryDirectory(prefix="vice_obj_", ignore_cleanup_errors=True) as td:
             obj_path = Path(td) / "unit.o"
+            eligible = (
+                frozenset(spec.template_indices) if spec.template_indices is not None else None
+            )
             step1_argv = tuple(
-                arg.replace(spec.output_placeholder, str(obj_path)) for arg in spec.argv
+                arg.replace(spec.output_placeholder, str(obj_path))
+                if (eligible is None or i in eligible)
+                else arg
+                for i, arg in enumerate(spec.argv)
             )
             step1_spec = CommandSpec(
                 argv=step1_argv,

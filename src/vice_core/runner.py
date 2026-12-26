@@ -139,8 +139,18 @@ def run_command_spec(
         output_file: Path | None = None
         remarks_file: Path | None = None
         tmp_dir: Path | None = None
+        eligible = frozenset(spec.template_indices) if spec.template_indices is not None else None
+
+        def _is_template(idx: int) -> bool:
+            return eligible is None or idx in eligible
+
+        def _sub_placeholder(placeholder: str, replacement: str) -> None:
+            for i, arg in enumerate(argv):
+                if _is_template(i):
+                    argv[i] = arg.replace(placeholder, replacement)
+
         wants_remarks = bool(spec.remarks_placeholder) and any(
-            spec.remarks_placeholder in arg for arg in argv
+            _is_template(i) and spec.remarks_placeholder in arg for i, arg in enumerate(argv)
         )
 
         if spec.input_mode == "file" or spec.output_mode == "file" or wants_remarks:
@@ -156,16 +166,16 @@ def run_command_spec(
             input_path = tmp_dir / f"source{suffix}"
             # Close handle immediately before spawning child process (Windows locking safety).
             input_path.write_text(source_text, encoding="utf-8", newline="\n")
-            argv = [arg.replace(spec.input_placeholder, str(input_path)) for arg in argv]
+            _sub_placeholder(spec.input_placeholder, str(input_path))
 
         if spec.output_mode == "file" and tmp_dir is not None:
             output_file = tmp_dir / "output.s"
-            argv = [arg.replace(spec.output_placeholder, str(output_file)) for arg in argv]
+            _sub_placeholder(spec.output_placeholder, str(output_file))
 
         if wants_remarks and tmp_dir is not None:
             # Optimization records only ever live inside the private temp dir.
             remarks_file = tmp_dir / "remarks.opt"
-            argv = [arg.replace(spec.remarks_placeholder, str(remarks_file)) for arg in argv]
+            _sub_placeholder(spec.remarks_placeholder, str(remarks_file))
 
         env: dict[str, str] | None = None
         if spec.env:

@@ -158,6 +158,7 @@ class SpirvAdapter:
             temp_suffix=Path(src).suffix or ".comp",
             cwd=cwd_override or req.cwd,
             target="spirv",
+            template_indices=(len(argv) - 2,),
         )
 
     def _extract_extra_from_spec(

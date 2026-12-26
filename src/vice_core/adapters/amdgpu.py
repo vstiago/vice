@@ -120,6 +120,7 @@ class AmdgpuAdapter:
             temp_suffix=".hip",
             cwd=cwd_override or req.cwd,
             target="amdgcn-amd-amdhsa",
+            template_indices=(len(argv) - 2, len(argv) - 1),
         )
 
     def parse_assembly(self, raw_text: str, req: CompileRequest) -> ParsedAssembly:

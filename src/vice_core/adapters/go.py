@@ -79,6 +79,7 @@ class GoAdapter:
             output_mode="stdout",
             cwd=cwd,
             temp_suffix=".go",
+            template_indices=(len(argv) - 1,),
         )
 
     def parse_assembly(self, raw_text: str, req: CompileRequest) -> ParsedAssembly:

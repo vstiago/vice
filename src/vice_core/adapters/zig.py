@@ -97,6 +97,7 @@ class ZigAdapter:
             output_mode="file",
             cwd=cwd,
             temp_suffix=".zig",
+            template_indices=(2, len(argv) - 1),
         )
 
     def parse_assembly(self, raw_text: str, req: CompileRequest) -> ParsedAssembly:

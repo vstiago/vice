@@ -160,6 +160,7 @@ class CudaPtxAdapter:
             cwd=cwd_override or req.cwd or source_dir,
             temp_suffix=".cu",
             target="nvptx64",
+            template_indices=(len(argv) - 2, len(argv) - 1),
         )
 
     def parse_assembly(self, raw_text: str, req: CompileRequest) -> ParsedAssembly:
@@ -287,6 +288,7 @@ class CudaSassAdapter:
             cwd=cwd_override or req.cwd or source_dir,
             temp_suffix=".cu",
             target="nvptx64-sass",
+            template_indices=(len(argv) - 2, len(argv) - 1),
         )
 
     def execute(
@@ -323,9 +325,14 @@ class CudaSassAdapter:
             cubin_file = tmp_dir / "kernel.cubin"
             src_file.write_text(req.source_text, encoding="utf-8", newline="\n")
 
+            eligible = (
+                frozenset(spec.template_indices) if spec.template_indices is not None else None
+            )
             compile_argv = tuple(
                 arg.replace("{input}", str(src_file)).replace("{output}", str(cubin_file))
-                for arg in spec.argv
+                if (eligible is None or i in eligible)
+                else arg
+                for i, arg in enumerate(spec.argv)
             )
             compile_spec = CommandSpec(
                 argv=compile_argv,
