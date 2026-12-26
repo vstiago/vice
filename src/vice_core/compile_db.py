@@ -414,9 +414,16 @@ def find_all_compile_commands(start_path: Path) -> list[Path]:
         out_dir = parent / "out"
         out_build = out_dir / "build"
         if not is_symlink_path(out_dir) and not is_symlink_path(out_build) and out_build.is_dir():
-            for child in sorted(out_build.iterdir()):
-                if not is_symlink_path(child) and child.is_dir():
-                    _add(child / "compile_commands.json", parent)
+            try:
+                children = sorted(out_build.iterdir())
+            except OSError:
+                children = []
+            for child in children:
+                try:
+                    if not is_symlink_path(child) and child.is_dir():
+                        _add(child / "compile_commands.json", parent)
+                except OSError:
+                    continue
     return found
 
 

@@ -624,42 +624,70 @@ class RpcServer:
         self, out: BinaryIO, req_id: int | str | None, params: Mapping[str, Any]
     ) -> bool:
         raw_path = params.get("path")
-        if not isinstance(raw_path, str) or not raw_path:
+        if not isinstance(raw_path, str) or not raw_path or "\x00" in raw_path:
             self._send_error(
-                out, req_id, ERR_INVALID_PARAMS, "discover_untrusted requires a 'path' string"
+                out,
+                req_id,
+                ERR_INVALID_PARAMS,
+                "discover_untrusted requires a valid non-empty 'path' string",
             )
             return True
-        from vice_core.compile_db import MAX_DB_BYTES, find_all_compile_commands
-        from vice_core.config import find_project_config_file, is_symlink_path
 
-        raw = Path(raw_path)
-        if not raw.exists():
-            self._send_result(out, req_id, {"untrusted": [], "candidates": []})
-            return True
-        start = raw.parent if raw.is_file() else raw
-        all_candidates: list[Path] = []
-        untrusted: list[Path] = []
+        def _run(_job: _ActiveJob) -> dict[str, list[str]]:
+            from vice_core._fs import PathConfinementError, sha256_regular_file_nofollow
+            from vice_core.compile_db import MAX_DB_BYTES, find_all_compile_commands
+            from vice_core.config import canonical_key, find_project_config_file, is_symlink_path
 
-        cfg_path = find_project_config_file(start)
-        if cfg_path is not None and not is_symlink_path(cfg_path):
-            all_candidates.append(cfg_path)
-            if self._trust_store.read_trusted_bytes(cfg_path) is None:
-                untrusted.append(cfg_path)
+            try:
+                cur = Path(raw_path)
+                while not cur.exists() and cur.parent != cur:
+                    cur = cur.parent
+                if not cur.exists():
+                    return {"untrusted": [], "candidates": []}
+                start = cur.parent if cur.is_file() else cur
 
-        for db_path in find_all_compile_commands(start):
-            if is_symlink_path(db_path):
-                continue
-            all_candidates.append(db_path)
-            if self._trust_store.read_trusted_bytes(db_path, max_bytes=MAX_DB_BYTES) is None:
-                untrusted.append(db_path)
+                trusted = self._trust_store.list_trusted()
 
-        self._send_result(
+                def _is_trusted_streaming(path: Path, max_bytes: int) -> bool:
+                    expected = trusted.get(canonical_key(path))
+                    if not expected:
+                        return False
+                    try:
+                        digest = sha256_regular_file_nofollow(path, max_bytes=max_bytes)
+                    except PathConfinementError:
+                        return False
+                    return digest == expected
+
+                all_candidates: list[Path] = []
+                untrusted: list[Path] = []
+
+                cfg_path = find_project_config_file(start)
+                if cfg_path is not None and not is_symlink_path(cfg_path):
+                    all_candidates.append(cfg_path)
+                    if not _is_trusted_streaming(cfg_path, 8 * 1024 * 1024):
+                        untrusted.append(cfg_path)
+
+                for db_path in find_all_compile_commands(start):
+                    if is_symlink_path(db_path):
+                        continue
+                    all_candidates.append(db_path)
+                    if not _is_trusted_streaming(db_path, MAX_DB_BYTES):
+                        untrusted.append(db_path)
+
+                return {
+                    "untrusted": [str(p) for p in untrusted],
+                    "candidates": [str(p) for p in all_candidates],
+                }
+            except (OSError, ValueError) as exc:
+                raise _ParamsError(f"Invalid discover_untrusted path: {exc}") from exc
+
+        self._spawn_job(
             out,
             req_id,
-            {
-                "untrusted": [str(p) for p in untrusted],
-                "candidates": [str(p) for p in all_candidates],
-            },
+            f"__discover_untrusted__:{req_id!r}",
+            _run,
+            "discover_untrusted cancelled",
+            finish_on_shutdown=True,
         )
         return True
 
