@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import shutil
+import subprocess
 import tempfile
 import threading
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from vice_core.adapters.base import CompilerDescriptor
@@ -101,6 +102,7 @@ class _GhcBaseAdapter:
         spec: CommandSpec,
         *,
         cancel_event: threading.Event | None = None,
+        on_process_start: Callable[[subprocess.Popen[bytes]], None] | None = None,
     ) -> RunResult:
         exe = self._exe_override or shutil.which("ghc") or "ghc"
         extra = self._extract_extra(spec, req.extra_args)
@@ -134,6 +136,7 @@ class _GhcBaseAdapter:
                 timeout_ms=req.timeout_ms,
                 max_output_bytes=req.max_output_bytes,
                 cancel_event=cancel_event,
+                on_process_start=on_process_start,
             )
 
     def parse_diagnostics(self, stderr: str, req: CompileRequest) -> tuple[Diagnostic, ...]:

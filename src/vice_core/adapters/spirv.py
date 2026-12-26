@@ -7,9 +7,10 @@ disassembles it with ``spirv-dis``. Never executes shader code.
 from __future__ import annotations
 
 import shutil
+import subprocess
 import tempfile
 import threading
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from vice_core.adapters.base import CompilerDescriptor
@@ -179,6 +180,7 @@ class SpirvAdapter:
         spec: CommandSpec,
         *,
         cancel_event: threading.Event | None = None,
+        on_process_start: Callable[[subprocess.Popen[bytes]], None] | None = None,
     ) -> RunResult:
         tools = self._resolve_tools(req.source_path)
         if tools is None:
@@ -221,6 +223,7 @@ class SpirvAdapter:
                 timeout_ms=req.timeout_ms,
                 max_output_bytes=req.max_output_bytes,
                 cancel_event=cancel_event,
+                on_process_start=on_process_start,
             )
             if fe_res.exit_code != 0 or not spv_file.exists():
                 return fe_res
@@ -237,6 +240,7 @@ class SpirvAdapter:
                 timeout_ms=req.timeout_ms,
                 max_output_bytes=req.max_output_bytes,
                 cancel_event=cancel_event,
+                on_process_start=on_process_start,
             )
 
     def parse_assembly(self, raw_text: str, req: CompileRequest) -> ParsedAssembly:
