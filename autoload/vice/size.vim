@@ -25,7 +25,7 @@ function! s:ensure_size_buf(label) abort
   setlocal filetype=vice_size
   setlocal foldmethod=expr foldexpr=vice#size#foldexpr(v:lnum) foldenable foldlevel=1
   nnoremap <buffer> <silent> <CR> :call vice#size#open_current()<CR>
-  nnoremap <buffer> <silent> q :close<CR>
+  nnoremap <buffer> <silent> q :<C-u>bwipeout!<CR>
   execute 'augroup ViceSize_' . l:buf
     autocmd!
     execute 'autocmd BufWipeout <buffer=' . l:buf . '> call vice#size#on_buf_wipe(' . l:buf . ')'

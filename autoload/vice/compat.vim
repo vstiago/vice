@@ -31,8 +31,18 @@ function! vice#compat#hl_count() abort
   return s:hl_count
 endfunction
 
+" Inline jump props need Vim 9.0.0185+; after-line badges (e.g. profile.vim) use patch-9.0.0121.
 function! vice#compat#has_virtual_text() abort
   return has('nvim') || (has('patch-9.0.0185') && has('textprop') && exists('*prop_add') && exists('*prop_type_add'))
+endfunction
+
+function! vice#compat#split_lines(items) abort
+  let l:out = []
+  for l:item in a:items
+    let l:text = type(l:item) == v:t_string ? l:item : string(l:item)
+    call extend(l:out, split(substitute(l:text, "\r\n\\|\r", "\n", 'g'), "\n", 1))
+  endfor
+  return empty(l:out) ? [''] : l:out
 endfunction
 
 function! vice#compat#show_text_pane(name, lines) abort
@@ -53,7 +63,7 @@ function! vice#compat#show_text_pane(name, lines) abort
   endif
   setlocal modifiable
   silent! %delete _
-  call setline(1, empty(a:lines) ? [''] : a:lines)
+  call setline(1, vice#compat#split_lines(a:lines))
   setlocal nomodifiable nomodified
   return l:buf
 endfunction

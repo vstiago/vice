@@ -23,7 +23,7 @@ function! s:write_buf(bufnr, lines) abort
   if a:bufnr <= 0 || !bufexists(a:bufnr)
     return
   endif
-  let l:new_lines = empty(a:lines) ? [''] : a:lines
+  let l:new_lines = vice#compat#split_lines(a:lines)
   call setbufvar(a:bufnr, '&modifiable', 1)
   try
     let l:old = len(getbufline(a:bufnr, 1, '$'))
@@ -210,38 +210,44 @@ function! vice#passes#close() abort
   endtry
 endfunction
 
+function! s:clear_pass_results(status, text) abort
+  let s:state.passes = []
+  let s:state.selected_idx = -1
+  if s:state.list_bufnr > 0 && bufexists(s:state.list_bufnr)
+    call setbufvar(s:state.list_bufnr, 'vice_passes_list_status', a:status)
+    call s:write_buf(s:state.list_bufnr, [])
+  endif
+  if s:state.ir_bufnr > 0 && bufexists(s:state.ir_bufnr)
+    call setbufvar(s:state.ir_bufnr, 'vice_passes_status', a:status)
+    call vice#compat#clear_diff_cues(s:state.ir_bufnr)
+    call s:write_buf(s:state.ir_bufnr, [a:text])
+  endif
+endfunction
+
 function! s:on_passes_response(seq, err, res) abort
   if a:seq != s:state.req_seq
     return
   endif
   if type(a:err) == v:t_dict
     if get(a:err, 'code', 0) == -32800
+      call s:clear_pass_results('cancelled', '; VicePasses cancelled.')
       return
     endif
     let l:emsg = get(a:err, 'message', '')
-    if s:state.ir_bufnr > 0 && bufexists(s:state.ir_bufnr)
-      call setbufvar(s:state.ir_bufnr, 'vice_passes_status', 'error')
-      call s:write_buf(s:state.ir_bufnr, ['; VicePasses failed: ' . l:emsg])
-    endif
+    call s:clear_pass_results('error', '; VicePasses failed: ' . l:emsg)
     call vice#compat#notify('VicePasses failed: ' . l:emsg, 'error')
     return
   endif
   if type(a:res) != v:t_dict || !get(a:res, 'ok', 0)
     let l:msg = type(a:res) == v:t_dict ? get(a:res, 'error', 'Unknown error') : 'Invalid response'
-    if s:state.ir_bufnr > 0 && bufexists(s:state.ir_bufnr)
-      call setbufvar(s:state.ir_bufnr, 'vice_passes_status', 'error')
-      call s:write_buf(s:state.ir_bufnr, ['; VicePasses: ' . l:msg])
-    endif
+    call s:clear_pass_results('error', '; VicePasses: ' . l:msg)
     call vice#compat#notify('VicePasses: ' . l:msg, 'error')
     return
   endif
 
   let l:passes = get(a:res, 'passes', [])
   if empty(l:passes)
-    if s:state.ir_bufnr > 0 && bufexists(s:state.ir_bufnr)
-      call setbufvar(s:state.ir_bufnr, 'vice_passes_status', 'empty')
-      call s:write_buf(s:state.ir_bufnr, ['; VicePasses: no optimization passes captured.'])
-    endif
+    call s:clear_pass_results('empty', '; VicePasses: no optimization passes captured.')
     call vice#compat#notify('VicePasses: no optimization passes captured.', 'warn')
     return
   endif

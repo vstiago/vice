@@ -27,7 +27,7 @@ function! s:ensure_matrix_buf(src_bufnr) abort
   setlocal nobuflisted nonumber norelativenumber cursorline
   setlocal filetype=vice_matrix
   nnoremap <buffer> <silent> <CR> :call vice#matrix#open_current()<CR>
-  nnoremap <buffer> <silent> q :close<CR>
+  nnoremap <buffer> <silent> q :<C-u>bwipeout!<CR>
   execute 'augroup ViceMatrix_' . l:buf
     autocmd!
     execute 'autocmd BufWipeout <buffer=' . l:buf . '> call vice#matrix#on_buf_wipe(' . l:buf . ')'
@@ -56,6 +56,16 @@ function! s:parse_matrix_args(raw) abort
           \ 'include_mca': get(a:raw, 'include_mca', 0) ? 1 : 0,
           \ }
   endif
+  if type(a:raw) != v:t_list
+    call vice#compat#notify('vice#matrix#open() expects a list or dict of arguments.', 'warn')
+    return {
+          \ 'compilers': [],
+          \ 'extra_args': [],
+          \ 'preset': '',
+          \ 'discover': 0,
+          \ 'include_mca': 0,
+          \ }
+  endif
   let l:compilers = []
   let l:flags = []
   let l:preset = ''
@@ -70,9 +80,15 @@ function! s:parse_matrix_args(raw) abort
       let l:include_mca = 1
     elseif l:tok =~# '^--preset=.\+'
       let l:preset = strpart(l:tok, 9)
-    elseif l:tok ==# '--preset' && l:i + 1 < len(a:raw)
-      let l:i += 1
-      let l:preset = a:raw[l:i]
+    elseif l:tok ==# '--preset='
+      call vice#compat#notify('Ignoring empty --preset= flag.', 'warn')
+    elseif l:tok ==# '--preset'
+      if l:i + 1 < len(a:raw)
+        let l:i += 1
+        let l:preset = a:raw[l:i]
+      else
+        call vice#compat#notify('Ignoring dangling --preset flag (missing preset name).', 'warn')
+      endif
     elseif l:tok =~# '^[-/]'
       call add(l:flags, l:tok)
     else
@@ -174,7 +190,7 @@ function! s:on_matrix_response(src_bufnr, dst_bufnr, seq, err, res) abort
     let l:msg = type(a:err) == v:t_dict ? get(a:err, 'message', 'matrix error') : 'matrix error'
     call s:reset_matrix_highlights(a:dst_bufnr, l:st)
     call deletebufline(a:dst_bufnr, 1, '$')
-    call setbufline(a:dst_bufnr, 1, ['; vice matrix error: ' . l:msg])
+    call setbufline(a:dst_bufnr, 1, vice#compat#split_lines(['; vice matrix error: ' . l:msg]))
     call setbufvar(a:dst_bufnr, '&modifiable', 0)
     call setbufvar(a:dst_bufnr, '&modified', 0)
     return

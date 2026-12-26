@@ -979,7 +979,7 @@ endfunction
 function! s:to_int(val, default) abort
   if type(a:val) == v:t_number
     return a:val
-  elseif type(a:val) == v:t_string
+  elseif type(a:val) == v:t_string && a:val =~# '^\s*[-+]\?\d\+\s*$'
     return str2nr(a:val)
   endif
   return a:default
@@ -1027,8 +1027,11 @@ function! vice#view#on_cursor_moved(bufnr) abort
         let l:s2a = get(get(l:pane.last_result, 'mappings', {}), 'source_to_asm', {})
         let l:targets = get(l:s2a, l:line_key, [])
         if !empty(l:targets)
-          let l:winid = bufwinid(l:pane.dst_bufnr)
-          call s:safe_move_win_cursor(l:winid, l:pane.dst_bufnr, l:targets[0])
+          let l:tline = s:to_int(l:targets[0], 0)
+          if l:tline >= 1
+            let l:winid = bufwinid(l:pane.dst_bufnr)
+            call s:safe_move_win_cursor(l:winid, l:pane.dst_bufnr, l:tline)
+          endif
         endif
       endfor
       let l:ibuf = vice#core#get_inspect_buf(l:sess.src_bufnr)
@@ -1037,7 +1040,10 @@ function! vice#view#on_cursor_moved(bufnr) abort
         let l:is2a = type(l:imaps) == v:t_dict ? get(l:imaps, 'source_to_asm', {}) : {}
         let l:itargets = get(l:is2a, l:line_key, [])
         if !empty(l:itargets)
-          call s:safe_move_win_cursor(bufwinid(l:ibuf), l:ibuf, l:itargets[0])
+          let l:itline = s:to_int(l:itargets[0], 0)
+          if l:itline >= 1
+            call s:safe_move_win_cursor(bufwinid(l:ibuf), l:ibuf, l:itline)
+          endif
         endif
       endif
     else
