@@ -887,11 +887,17 @@ function! vice#view#on_compile_response(src_bufnr, pane_id, sent_tick, err, res)
     if get(a:err, 'code', 0) == -32800
       return
     endif
+    let l:pane.compiling = 0
+    let l:pane.stale = 1
+    call vice#view#update_pane_status(l:pane, 'rpc_error')
     call vice#compat#notify('RPC error: ' . get(a:err, 'message', ''), 'error')
     return
   endif
 
   if type(a:res) != v:t_dict
+    let l:pane.compiling = 0
+    let l:pane.stale = 1
+    call vice#view#update_pane_status(l:pane, 'rpc_error')
     return
   endif
 
