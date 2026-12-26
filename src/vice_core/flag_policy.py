@@ -442,7 +442,7 @@ GNU_CC_POLICY = FlagPolicy(
         # Warnings: no commas, so -Wl,/-Wa,/-Wp, pass-through is impossible.
         r"-W(no-)?[A-Za-z0-9][A-Za-z0-9_+.=-]{0,127}",
         r"-f(no-)?(" + _alt(_GNU_F_TOGGLES) + r")",
-        r"-f(" + _alt(_GNU_F_VALUED) + r")=[A-Za-z0-9_.,+-]{1,256}",
+        r"-f(?:" + "|".join(f"{re.escape(k)}=(?:{v})" for k, v in _GNU_F_VALUED.items()) + r")",
         r"-fopt-info(-[a-z]+){0,6}",
         # -m ISA toggles (-mavx2, -mno-sse4.2, -m64) and dashed toggles; -mllvm excluded below.
         r"-m(no-)?(?!llvm$)[a-z0-9][a-z0-9.]{0,31}",
@@ -1001,6 +1001,12 @@ _CC1_PLUGIN_FLAGS: frozenset[str] = frozenset({"-load", "-plugin", "-add-plugin"
 GNU_CC_PROJECT_DENIED: tuple[DeniedFlag, ...] = (
     DeniedFlag("-output", separate=True, joiners=("=",)),
     DeniedFlag("-wrapper", separate=True),
+    DeniedFlag("-prefix", separate=True, joiners=("=",)),
+    DeniedFlag("-mllvm", separate=True),
+    DeniedFlag("-Wp,", joiners=("",)),
+    DeniedFlag("-Xpreprocessor", separate=True),
+    DeniedFlag("-Wa,", joiners=("",)),
+    DeniedFlag("-Xassembler", separate=True),
     DeniedFlag("-B", separate=True, joiners=("",)),
     DeniedFlag("-specs", separate=True, joiners=("=",)),
     DeniedFlag("-config", separate=True, joiners=("=",)),
@@ -1009,6 +1015,7 @@ GNU_CC_PROJECT_DENIED: tuple[DeniedFlag, ...] = (
     DeniedFlag("-fplugin", joiners=("=",)),
     DeniedFlag("-fplugin-arg-", joiners=("",)),
     DeniedFlag("-fpass-plugin", joiners=("=",)),
+    DeniedFlag("-ftime-trace", joiners=("=",)),
     DeniedFlag("-dumpdir", separate=True),
     DeniedFlag("-dumpbase", separate=True),
     # Optimization-record outputs: vice writes records only to its private temp dir.
@@ -1055,7 +1062,7 @@ def match_denied_flag(
     if style == "gnu" and norm == "-Xclang" and nxt is not None:
         inner = normalize_flag(nxt, style)
         if inner in _CC1_PLUGIN_FLAGS:
-            if idx + 3 < len(args) and args[idx + 2] == "-Xclang":
+            if idx + 3 < len(args) and normalize_flag(args[idx + 2], style) == "-Xclang":
                 return 4
             return 2
         if inner.startswith("-plugin-arg-") or _match_denied_token(inner, denied) is not None:
