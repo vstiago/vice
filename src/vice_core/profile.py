@@ -10,8 +10,6 @@ from __future__ import annotations
 import math
 import os
 import re
-import subprocess
-import threading
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,7 +24,7 @@ from vice_core.parsers.debug_lines import DebugLineTable, normalize_debug_path
 from vice_core.parsers.llvm_mca import HeatLevel
 from vice_core.parsers.profile import ParsedProfile, ProfileFormat, parse_profile_text
 from vice_core.process_utils import find_llvm_tool
-from vice_core.proctree import ProcessTree, popen_creation_flags, popen_new_session
+from vice_core.runner import run_captured_subprocess
 from vice_core.schema import AsmLine
 from vice_core.source_cost import _bucket_heat
 
@@ -353,77 +351,6 @@ def _open_confined_regular_file(
     return resolved, st.st_size
 
 
-def _read_stream_capped(
-    stream: Any,
-    limit: int,
-    buf: list[bytes],
-    overflow: threading.Event,
-    on_overflow: Any,
-) -> None:
-    total = 0
-    while True:
-        chunk = stream.read(65536)
-        if not chunk:
-            break
-        remaining = limit - total
-        if remaining > 0:
-            buf.append(chunk[:remaining])
-        total += len(chunk)
-        if total > limit and on_overflow is not None:
-            overflow.set()
-            on_overflow()
-            break
-
-
-def _run_perf_script_capped(
-    argv: list[str], *, max_stdout_bytes: int, timeout_s: float
-) -> tuple[int, bytes, bytes, bool]:
-    proc = subprocess.Popen(  # noqa: S603
-        argv,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        shell=False,
-        creationflags=popen_creation_flags(),
-        start_new_session=popen_new_session(),
-    )
-    tree = ProcessTree(proc)
-    out_chunks: list[bytes] = []
-    err_chunks: list[bytes] = []
-    overflow = threading.Event()
-
-    def _kill() -> None:
-        tree.kill(grace_s=0.1)
-
-    t_out = threading.Thread(
-        target=_read_stream_capped,
-        args=(proc.stdout, max_stdout_bytes, out_chunks, overflow, _kill),
-        daemon=True,
-    )
-    t_err = threading.Thread(
-        target=_read_stream_capped,
-        args=(proc.stderr, 65536, err_chunks, threading.Event(), None),
-        daemon=True,
-    )
-    t_out.start()
-    t_err.start()
-    try:
-        rc = proc.wait(timeout=timeout_s)
-    except subprocess.TimeoutExpired:
-        tree.kill(grace_s=0.2)
-        t_out.join(timeout=1.0)
-        t_err.join(timeout=1.0)
-        raise
-    finally:
-        t_out.join(timeout=1.0)
-        t_err.join(timeout=1.0)
-        tree.close()
-        for st_obj in (proc.stdout, proc.stderr):
-            if st_obj is not None:
-                st_obj.close()
-    return rc, b"".join(out_chunks), b"".join(err_chunks), overflow.is_set()
-
-
 def load_profile_file(
     path: str | Path,
     *,
@@ -449,22 +376,24 @@ def load_profile_file(
         if perf_exe is None:
             raise ProfileSecurityError("`perf` is not installed; export with `perf script` first.")
         argv = [perf_exe, "script", "-i", str(resolved), "-F", "ip,sym,symoff,period"]
-        try:
-            rc, stdout_b, stderr_b, overflowed = _run_perf_script_capped(
-                argv,
-                max_stdout_bytes=max_subprocess_bytes,
-                timeout_s=max(1.0, timeout_ms / 1000.0),
-            )
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            raise ProfileSecurityError(f"Failed to run `perf script`: {exc}") from exc
-        if overflowed:
+        res = run_captured_subprocess(
+            argv,
+            timeout_ms=max(1000, timeout_ms),
+            max_output_bytes=max_subprocess_bytes,
+            max_stderr_bytes=65536,
+        )
+        if res.not_found or res.error:
+            raise ProfileSecurityError(f"Failed to run `perf script`: {res.error}")
+        if res.timed_out:
+            raise ProfileSecurityError(f"Failed to run `perf script`: timed out after {timeout_ms}ms")
+        if res.stdout_truncated:
             raise ProfileSecurityError(
                 f"`perf script` output exceeded {max_subprocess_bytes} byte limit"
             )
-        if rc != 0:
-            err = stderr_b.decode("utf-8", "replace").strip()
-            raise ProfileSecurityError(err or f"`perf script` exited with status {rc}")
-        return parse_profile_text(stdout_b.decode("utf-8", "replace"), fmt="perf_script")
+        if res.exit_code != 0:
+            err = res.stderr_bytes.decode("utf-8", "replace").strip()
+            raise ProfileSecurityError(err or f"`perf script` exited with status {res.exit_code}")
+        return parse_profile_text(res.stdout_bytes.decode("utf-8", "replace"), fmt="perf_script")
 
     try:
         data = read_regular_file_nofollow_strict(resolved, max_bytes=max_bytes)

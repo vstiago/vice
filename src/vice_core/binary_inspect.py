@@ -12,7 +12,6 @@ Zero runtime dependencies (Python stdlib only).
 from __future__ import annotations
 
 import re
-import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -26,7 +25,8 @@ from vice_core.parsers.debug_lines import (
     select_primary_file,
 )
 from vice_core.parsers.objdump import parse_objdump_disassembly
-from vice_core.process_utils import creation_flags, find_llvm_tool
+from vice_core.process_utils import find_llvm_tool
+from vice_core.runner import run_captured_subprocess
 from vice_core.schema import AsmLine, LineMappings
 
 InspectMode = Literal["symbols", "disasm"]
@@ -38,6 +38,8 @@ _NM_LINE_RE = re.compile(
 )
 _FUNC_SYM_TYPES: frozenset[str] = frozenset({"T", "t", "W", "w"})
 _MAX_SYMBOL_LEN = 512
+_MAX_TOOL_STDOUT_BYTES = 16 * 1024 * 1024
+_MAX_TOOL_STDERR_BYTES = 1 * 1024 * 1024
 
 
 class BinaryInspectError(ValueError):
@@ -188,31 +190,39 @@ def list_binary_symbols(
         argv = [nm_exe, "-U", str(target)]
     else:
         argv = [nm_exe, "--defined-only", "-S", str(target)]
-    try:
-        proc = subprocess.run(  # noqa: S603
-            argv,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=max(1.0, timeout_ms / 1000.0),
-            check=False,
-            creationflags=creation_flags(),
-        )
-    except (OSError, subprocess.TimeoutExpired) as exc:
+    res = run_captured_subprocess(
+        argv,
+        timeout_ms=max(1000, timeout_ms),
+        max_output_bytes=_MAX_TOOL_STDOUT_BYTES,
+        max_stderr_bytes=_MAX_TOOL_STDERR_BYTES,
+    )
+    if res.not_found or res.error:
         return BinaryInspectResult(
             ok=False,
             path=str(target),
             mode="symbols",
-            error=f"Failed to run {nm_exe}: {exc}",
+            error=f"Failed to run {nm_exe}: {res.error}",
+        )
+    if res.timed_out:
+        return BinaryInspectResult(
+            ok=False,
+            path=str(target),
+            mode="symbols",
+            error=f"Failed to run {nm_exe}: timed out after {timeout_ms}ms",
+        )
+    if res.stdout_truncated:
+        return BinaryInspectResult(
+            ok=False,
+            path=str(target),
+            mode="symbols",
+            error=f"{nm_exe} output exceeded {_MAX_TOOL_STDOUT_BYTES} byte limit",
         )
 
-    if proc.returncode != 0:
-        err = proc.stderr.strip() or f"{nm_exe} exited with status {proc.returncode}"
+    if res.exit_code != 0:
+        err = res.stderr_text.strip() or f"{nm_exe} exited with status {res.exit_code}"
         return BinaryInspectResult(ok=False, path=str(target), mode="symbols", error=err)
 
-    syms = parse_nm_symbols(proc.stdout, demangle=demangle, max_symbols=max_symbols)
+    syms = parse_nm_symbols(res.stdout_text, demangle=demangle, max_symbols=max_symbols)
     return BinaryInspectResult(
         ok=True,
         path=str(target),
@@ -223,23 +233,15 @@ def list_binary_symbols(
 
 
 def _run_tool_capture(argv: list[str], timeout_ms: int) -> str:
-    try:
-        proc = subprocess.run(  # noqa: S603
-            argv,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=max(1.0, timeout_ms / 1000.0),
-            check=False,
-            creationflags=creation_flags(),
-        )
-    except (OSError, subprocess.TimeoutExpired):
+    res = run_captured_subprocess(
+        argv,
+        timeout_ms=max(1000, timeout_ms),
+        max_output_bytes=_MAX_TOOL_STDOUT_BYTES,
+        max_stderr_bytes=_MAX_TOOL_STDERR_BYTES,
+    )
+    if res.not_found or res.error or res.timed_out or res.stdout_truncated or res.exit_code != 0:
         return ""
-    if proc.returncode != 0:
-        return ""
-    return proc.stdout
+    return res.stdout_text
 
 
 def _is_confined_pdb(pdb_path: Path, confine_root: Path | None) -> bool:
@@ -426,35 +428,46 @@ def disassemble_binary_symbol(
             argv.extend(["-M", "intel"])
     argv.append(str(target))
 
-    try:
-        proc = subprocess.run(  # noqa: S603
-            argv,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=max(1.0, timeout_ms / 1000.0),
-            check=False,
-            creationflags=creation_flags(),
-        )
-    except (OSError, subprocess.TimeoutExpired) as exc:
+    res = run_captured_subprocess(
+        argv,
+        timeout_ms=max(1000, timeout_ms),
+        max_output_bytes=_MAX_TOOL_STDOUT_BYTES,
+        max_stderr_bytes=_MAX_TOOL_STDERR_BYTES,
+    )
+    if res.not_found or res.error:
         return BinaryInspectResult(
             ok=False,
             path=str(target),
             mode="disasm",
             symbol=symbol,
-            error=f"Failed to run {objd_exe}: {exc}",
+            error=f"Failed to run {objd_exe}: {res.error}",
+        )
+    if res.timed_out:
+        return BinaryInspectResult(
+            ok=False,
+            path=str(target),
+            mode="disasm",
+            symbol=symbol,
+            error=f"Failed to run {objd_exe}: timed out after {timeout_ms}ms",
+        )
+    if res.stdout_truncated:
+        return BinaryInspectResult(
+            ok=False,
+            path=str(target),
+            mode="disasm",
+            symbol=symbol,
+            error=f"{objd_exe} output exceeded {_MAX_TOOL_STDOUT_BYTES} byte limit",
         )
 
-    if proc.returncode != 0:
-        err = proc.stderr.strip() or f"{objd_exe} exited with status {proc.returncode}"
+    if res.exit_code != 0:
+        err = res.stderr_text.strip() or f"{objd_exe} exited with status {res.exit_code}"
         return BinaryInspectResult(
             ok=False, path=str(target), mode="disasm", symbol=symbol, error=err
         )
 
+    stdout_text = res.stdout_text
     parsed = parse_objdump_disassembly(
-        proc.stdout,
+        stdout_text,
         source_path=source_path or str(target),
         demangle=demangle,
         max_lines=max_lines,
@@ -471,7 +484,7 @@ def disassemble_binary_symbol(
             pdbutil_override=pdbutil_override,
         )
         if not table:
-            table = parse_objdump_line_numbers(proc.stdout)
+            table = parse_objdump_line_numbers(stdout_text)
         out_lines, out_files, out_mappings = enrich_asm_with_debug_lines(
             out_lines,
             out_files,
