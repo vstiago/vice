@@ -447,7 +447,7 @@ GNU_CC_POLICY = FlagPolicy(
         # -m ISA toggles (-mavx2, -mno-sse4.2, -m64) and dashed toggles; -mllvm excluded below.
         r"-m(no-)?(?!llvm$)[a-z0-9][a-z0-9.]{0,31}",
         r"-m(no-)?(" + _alt(_GNU_M_DASHED) + r")",
-        r"-m(" + _alt(_GNU_M_VALUED) + r")=[A-Za-z0-9_.,+-]{1,128}",
+        r"-m(" + _alt(_GNU_M_VALUED) + r")=[A-Za-z0-9_.][A-Za-z0-9_.,+-]{0,127}",
         r"-R(pass|pass-missed|pass-analysis)=[^\x00\r\n]{1,128}",
         # Optimization-remark controls that never name an output file. Record
         # *paths* (-foptimization-record-file=, -fsave-optimization-record,
