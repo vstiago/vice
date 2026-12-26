@@ -141,16 +141,22 @@ class NimAdapter:
         req: CompileRequest,
         spec: CommandSpec,
         *,
+        project_args: Sequence[str] | None = None,
         cancel_event: threading.Event | None = None,
         on_process_start: Callable[[subprocess.Popen[bytes]], None] | None = None,
     ) -> RunResult:
         exe = self._exe_override or shutil.which("nim") or "nim"
-        argv_list = list(spec.argv)
-        try:
-            g_idx = argv_list.index("--passC:-g")
-            extra = tuple(argv_list[g_idx + 1 : -1])
-        except ValueError:
-            extra = req.extra_args
+        if project_args is not None:
+            combined = (*project_args, *req.extra_args)
+            opt = () if any(a.startswith(("-d:", "--opt:")) for a in combined) else ("-d:release",)
+            extra: tuple[str, ...] = (*opt, *combined)
+        else:
+            argv_list = list(spec.argv)
+            try:
+                g_idx = argv_list.index("--passC:-g")
+                extra = tuple(argv_list[g_idx + 1 : -1])
+            except ValueError:
+                extra = req.extra_args
         raw_name = Path(req.source_path).name if req.source_path else "main.nim"
         stem = Path(raw_name).stem or "main"
         if not stem.replace("_", "").isalnum():

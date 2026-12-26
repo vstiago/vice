@@ -364,17 +364,20 @@ def run_command_spec(
                 if _is_template(i):
                     argv[i] = arg.replace(placeholder, replacement)
 
+        needs_input_file = spec.input_mode == "file" and any(
+            _is_template(i) and spec.input_placeholder in arg for i, arg in enumerate(argv)
+        )
         wants_remarks = bool(spec.remarks_placeholder) and any(
             _is_template(i) and spec.remarks_placeholder in arg for i, arg in enumerate(argv)
         )
 
-        if spec.input_mode == "file" or spec.output_mode == "file" or wants_remarks:
+        if needs_input_file or spec.output_mode == "file" or wants_remarks:
             tmp_dir_str = stack.enter_context(
                 tempfile.TemporaryDirectory(prefix="vice_", ignore_cleanup_errors=True)
             )
             tmp_dir = Path(tmp_dir_str)
 
-        if spec.input_mode == "file" and tmp_dir is not None:
+        if needs_input_file and tmp_dir is not None:
             suffix = (
                 spec.temp_suffix if spec.temp_suffix.startswith(".") else f".{spec.temp_suffix}"
             )
