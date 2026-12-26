@@ -551,18 +551,23 @@ class McpServer:
         cand = Path(raw)
         if not cand.is_absolute():
             cand = self._workspace_root / cand
-        norm_cand = Path(os.path.normpath(cand))
-        if not norm_cand.is_relative_to(self._workspace_root):
+        if cand.name in ("", ".", ".."):
+            raise ValueError(f"{field_name} is outside the MCP workspace root")
+        parent_resolved = cand.parent.resolve()
+        if not parent_resolved.is_relative_to(self._workspace_root):
+            raise ValueError(f"{field_name} is outside the MCP workspace root")
+        leaf = parent_resolved / cand.name
+        if not leaf.is_relative_to(self._workspace_root):
             raise ValueError(f"{field_name} is outside the MCP workspace root")
         try:
-            st = os.lstat(cand)
+            st = os.lstat(leaf)
         except OSError as exc:
             raise ValueError(f"{field_name} is not accessible: {raw}") from exc
         if stat.S_ISLNK(st.st_mode):
             raise ValueError(f"Symlinked {field_name} is disallowed in MCP")
         if not stat.S_ISREG(st.st_mode):
             raise ValueError(f"{field_name} must be a regular file")
-        resolved = cand.resolve()
+        resolved = leaf.resolve()
         if not resolved.is_relative_to(self._workspace_root):
             raise ValueError(f"{field_name} is outside the MCP workspace root")
         return str(resolved)
