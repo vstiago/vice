@@ -28,6 +28,14 @@
     "onCommand:vice.close"
   ],
   "main": "./dist/extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "restrictedConfigurations": [
+        "vice.pythonPath"
+      ]
+    }
+  },
   "contributes": {
     "commands": [
       {
@@ -68,6 +76,7 @@
       "properties": {
         "vice.pythonPath": {
           "type": "string",
+          "scope": "application",
           "default": "",
           "description": "Path to Python 3.11+ interpreter with vice-core installed (leave empty to auto-detect `vice` or `python3`)."
         },
