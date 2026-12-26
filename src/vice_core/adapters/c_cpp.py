@@ -30,7 +30,7 @@ from vice_core.parsers.opt_remarks import (
     parse_gcc_opt_info,
     parse_optimization_records,
 )
-from vice_core.process_utils import creation_flags, find_llvm_tool, probe_compiler_cached
+from vice_core.process_utils import find_llvm_tool, probe_compiler_cached
 from vice_core.schema import AbiKind, CommandSpec, CompileRequest, CompilerInfo, Diagnostic
 
 #: Placeholder substituted by the runner with a private temp record-file path.
@@ -58,10 +58,6 @@ _NON_X86_PREFIXES: tuple[str, ...] = (
     "sparc",
     "loongarch",
 )
-
-
-def _creation_flags() -> int:
-    return creation_flags()
 
 
 def _find_compiler(name: str) -> str | None:
