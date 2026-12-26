@@ -26,6 +26,9 @@ from vice_core.schema import CommandSpec, CompileRequest, CompilerInfo, Diagnost
 class NimAdapter:
     """Compiles Nim sources via ``nim c --noLinking --lineDir:on --passC:-S --passC:-g``."""
 
+    # Supports compile-time execution and inline build configuration.
+    safe_for_untrusted: bool = False
+
     def __init__(
         self,
         *,

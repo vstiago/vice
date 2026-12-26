@@ -173,3 +173,17 @@ class DemanglerAware(Protocol):
 
     @property
     def demangler(self) -> Demangler | None: ...
+
+
+@runtime_checkable
+class UntrustedSafetyAware(Protocol):
+    """Optional class/instance flag indicating safety for untrusted callers."""
+
+    safe_for_untrusted: bool
+
+
+def is_safe_for_untrusted(adapter: object) -> bool:
+    """Return whether ``adapter`` is permitted in untrusted caller contexts (MCP / CI)."""
+    if isinstance(adapter, UntrustedSafetyAware):
+        return bool(adapter.safe_for_untrusted)
+    return True
