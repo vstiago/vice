@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     import subprocess
     import threading
 
+    from vice_core.demangle import Demangler
     from vice_core.flag_policy import FlagPolicy
     from vice_core.parsers.opt_remarks import RawRemark
     from vice_core.runner import RunResult
@@ -164,3 +165,11 @@ class TrustedRootBuildCommand(Protocol):
         cwd_override: str | None = None,
         trusted_root: Path | None = None,
     ) -> CommandSpec: ...
+
+
+@runtime_checkable
+class DemanglerAware(Protocol):
+    """Optional hook exposing an adapter's configured symbol demangler."""
+
+    @property
+    def demangler(self) -> Demangler | None: ...
