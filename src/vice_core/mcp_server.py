@@ -366,7 +366,10 @@ def _as_str_tuple(raw: Any) -> tuple[str, ...]:
 def _validate_mcp_adapter(adapter: CompilerAdapter) -> None:
     """Reject adapters marked unsafe for untrusted MCP callers."""
     if not is_safe_for_untrusted(adapter):
-        raise SecurityBoundaryError(f"Adapter {adapter.id!r} is disabled in untrusted MCP contexts")
+        raise SecurityBoundaryError(
+            f"Adapter {adapter.id!r} is disabled in untrusted MCP contexts "
+            "(run via CLI or editor directly)"
+        )
 
 
 def _validate_mcp_extra_args(args: tuple[str, ...], policy: FlagPolicy | None) -> None:
@@ -508,8 +511,16 @@ class McpServer:
 
     def _call_tool(self, name: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
         if name == "list_compilers":
+            compilers_out: list[dict[str, object]] = []
+            for desc in self._registry.list_compilers():
+                adapter = self._registry.get(desc.id)
+                entry = desc.to_dict()
+                entry["safe_for_untrusted"] = (
+                    is_safe_for_untrusted(adapter) if adapter is not None else False
+                )
+                compilers_out.append(entry)
             payload: dict[str, Any] = {
-                "compilers": [c.to_dict() for c in self._registry.list_compilers()],
+                "compilers": compilers_out,
                 "plugin_errors": [e.to_dict() for e in self._registry.plugin_errors],
             }
             return {

@@ -213,7 +213,8 @@ def _builtin_registry() -> CompilerRegistry:
 def _validate_ci_adapter(adapter: CompilerAdapter) -> None:
     if not is_safe_for_untrusted(adapter):
         raise SecurityBoundaryError(
-            f"Adapter {adapter.id!r} is disabled in untrusted CI contexts (.vice-ci.toml)"
+            f"Adapter {adapter.id!r} is disabled in untrusted CI contexts (.vice-ci.toml) "
+            "(run via CLI or editor directly)"
         )
 
 
