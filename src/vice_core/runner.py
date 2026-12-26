@@ -139,9 +139,7 @@ def run_command_spec(
         output_file: Path | None = None
         remarks_file: Path | None = None
         tmp_dir: Path | None = None
-        eligible = (
-            frozenset(spec.template_indices) if spec.template_indices is not None else None
-        )
+        eligible = frozenset(spec.template_indices) if spec.template_indices is not None else None
 
         def _is_template(idx: int) -> bool:
             return eligible is None or idx in eligible
