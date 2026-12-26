@@ -950,7 +950,9 @@ function! vice#core#inspect_bin(fargs) abort
   endif
   let l:src_bufnr = bufnr('%')
   let l:src_path = expand('%:p')
-  if empty(l:src_path) && exists('b:vice_inspect_src_bufnr') && bufexists(b:vice_inspect_src_bufnr)
+  if (empty(l:src_path) || bufname('%') =~# '^vice://')
+        \ && exists('b:vice_inspect_src_bufnr')
+        \ && bufexists(b:vice_inspect_src_bufnr)
     let l:src_bufnr = b:vice_inspect_src_bufnr
     let l:src_path = fnamemodify(bufname(l:src_bufnr), ':p')
   endif
@@ -1144,7 +1146,9 @@ function! s:on_inspect_bin_response(path, src_bufnr, err, res) abort
     let b:vice_inspect_src_bufnr = a:src_bufnr
     let l:comp_meta = get(a:res, 'compiler', v:null)
     let b:vice_inspect_target = get(a:res, 'target', type(l:comp_meta) == v:t_dict ? get(l:comp_meta, 'target', '') : '')
-    let b:vice_status = 'inspect-bin:' . l:base . ':' . get(a:res, 'symbol', '*')
+    let l:sym_raw = get(a:res, 'symbol', '*')
+    let l:sym_label = type(l:sym_raw) == v:t_string && !empty(l:sym_raw) ? l:sym_raw : '*'
+    let b:vice_status = 'inspect-bin:' . l:base . ':' . l:sym_label
     setlocal filetype=asm nomodifiable nomodified
     if get(g:, 'vice_folding', 1)
       setlocal foldmethod=expr
