@@ -88,11 +88,36 @@ def test_cli_mcp_allow_plugins_and_clears_trust_exec_env(
 
 def test_clear_trust_exec_env_returns_removed_keys(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("VICE_CUSTOM_TRUST_EXEC", "1")
+    monkeypatch.setenv("vice_lower_trust_exec", "1")
     monkeypatch.setenv("VICE_UNRELATED", "ok")
     removed = clear_trust_exec_env()
     assert "VICE_CUSTOM_TRUST_EXEC" in removed
+    assert "vice_lower_trust_exec" in removed
     assert "VICE_CUSTOM_TRUST_EXEC" not in os.environ
+    assert "vice_lower_trust_exec" not in os.environ
     assert os.environ["VICE_UNRELATED"] == "ok"
+
+    monkeypatch.setenv("VICE_ML_TRUST_EXEC", "1")
+    srv = McpServer()
+    monkeypatch.setattr(srv, "serve", lambda inp, out: 0)
+    assert srv.serve_stdio() == 0
+    assert "VICE_ML_TRUST_EXEC" not in os.environ
+
+
+def test_mcp_inspect_binary_confinement_without_symlinks(tmp_path: Path) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    inside_dir = ws / "subdir"
+    inside_dir.mkdir()
+    srv = McpServer(workspace_root=ws)
+
+    resp_dir = _mcp_call(srv, "inspect_binary", {"path": str(inside_dir)})
+    assert resp_dir["error"]["code"] == ERR_INVALID_PARAMS
+    assert "regular file" in resp_dir["error"]["message"].lower()
+
+    resp_esc = _mcp_call(srv, "inspect_binary", {"path": "../missing.o"})
+    assert resp_esc["error"]["code"] == ERR_INVALID_PARAMS
+    assert "outside" in resp_esc["error"]["message"].lower()
 
 
 def test_mcp_inspect_binary_and_profile_hotspots_refuse_symlinks(tmp_path: Path) -> None:
@@ -100,8 +125,6 @@ def test_mcp_inspect_binary_and_profile_hotspots_refuse_symlinks(tmp_path: Path)
     ws.mkdir()
     real_bin = tmp_path / "real.o"
     real_bin.write_bytes(b"\x7fELF")
-    inside_dir = ws / "subdir"
-    inside_dir.mkdir()
     sym_bin = ws / "link.o"
     try:
         os.symlink(real_bin, sym_bin)
@@ -117,14 +140,6 @@ def test_mcp_inspect_binary_and_profile_hotspots_refuse_symlinks(tmp_path: Path)
     assert resp_sym["error"]["code"] == ERR_INVALID_PARAMS
     assert "symlink" in resp_sym["error"]["message"].lower()
 
-    resp_dir = _mcp_call(srv, "inspect_binary", {"path": str(inside_dir)})
-    assert resp_dir["error"]["code"] == ERR_INVALID_PARAMS
-    assert "regular file" in resp_dir["error"]["message"].lower()
-
-    resp_esc = _mcp_call(srv, "inspect_binary", {"path": "../missing.o"})
-    assert resp_esc["error"]["code"] == ERR_INVALID_PARAMS
-    assert "outside" in resp_esc["error"]["message"].lower()
-
     resp_prof = _mcp_call(
         srv,
         "profile_hotspots",
@@ -132,6 +147,29 @@ def test_mcp_inspect_binary_and_profile_hotspots_refuse_symlinks(tmp_path: Path)
     )
     assert resp_prof["error"]["code"] == ERR_INVALID_PARAMS
     assert "symlink" in resp_prof["error"]["message"].lower()
+
+
+def test_mcp_inspect_binary_allows_regular_file_under_symlinked_workspace_root(
+    tmp_path: Path,
+) -> None:
+    real_ws = tmp_path / "real_ws"
+    real_ws.mkdir()
+    foo = real_ws / "foo.o"
+    foo.write_bytes(b"\x7fELF")
+    link_ws = tmp_path / "link_ws"
+    try:
+        os.symlink(real_ws, link_ws)
+    except OSError:
+        pytest.skip("symlinks unavailable on this platform")
+
+    srv = McpServer(workspace_root=link_ws)
+    # Regular file reached through symlinked workspace root resolves inside root.
+    assert srv._confine_regular_file(str(link_ws / "foo.o"), field_name="path") == str(
+        foo.resolve()
+    )
+    resp_esc = _mcp_call(srv, "inspect_binary", {"path": "../missing.o"})
+    assert resp_esc["error"]["code"] == ERR_INVALID_PARAMS
+    assert "outside" in resp_esc["error"]["message"].lower()
 
 
 @pytest.mark.parametrize("compiler_id", ["preprocess", "pp", "cpp-e"])
@@ -159,6 +197,8 @@ def test_mcp_disables_preprocess_and_reports_in_list_compilers(
         ("-x", "assembler-with-cpp"),
         ("-xassembler",),
         ("-xassembler-with-cpp",),
+        ("-x=assembler",),
+        ("--x=assembler",),
         ("--x", "assembler"),
         ("-x", "ASSEMBLER"),
     ],
