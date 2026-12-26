@@ -17,6 +17,7 @@ import {
   isRemarksMode,
   mapLanguageIdToFiletype,
   nextRemarksMode,
+  resolveGlobalPythonPath,
 } from "./protocol";
 import {
   VICE_SCHEME,
@@ -128,7 +129,7 @@ async function refreshSourceHeat(sourceUri: vscode.Uri, fetchFresh = true): Prom
 
 function createRpcClient(): ViceRpcClient {
   const cfg = vscode.workspace.getConfiguration("vice");
-  const pythonPath = cfg.get<string>("pythonPath", "").trim();
+  const pythonPath = resolveGlobalPythonPath(cfg.inspect<string>("pythonPath"));
   if (pythonPath) {
     return new ViceRpcClient({ command: pythonPath, args: ["-m", "vice_core", "serve"] });
   }
