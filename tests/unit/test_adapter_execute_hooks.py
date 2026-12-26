@@ -320,7 +320,7 @@ def test_plugin_adapter_receives_trusted_root_and_project_args(tmp_path: Path) -
     assert res.ok, res.raw_stderr
     assert seen == {
         "build_project_args": ("-O2",),
-        "trusted_root": tmp_path,
+        "trusted_root": tmp_path.resolve(),
         "exec_project_args": ("-O2",),
         "on_process_start": _on_start,
     }
