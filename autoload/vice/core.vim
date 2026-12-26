@@ -3,7 +3,12 @@
 let g:vice_loaded_core = 1
 let s:sessions = {}
 let s:dst_to_pane = {}
+let s:inspect_bufs = {}
 let s:pane_seq = 0
+
+function! vice#core#get_inspect_buf(src_bufnr) abort
+  return get(s:inspect_bufs, string(a:src_bufnr), -1)
+endfunction
 
 function! vice#core#all_sessions() abort
   return s:sessions
@@ -56,6 +61,7 @@ function! s:create_scratch_pane(src_winid, compiler_id, extra_args) abort
   setlocal nobuflisted
   setlocal nowrap
   setlocal nomodifiable
+  setlocal nomodeline
   setlocal tabstop=8
   if a:compiler_id =~? 'ir$' || a:compiler_id ==? 'llvm-ir'
     setlocal filetype=llvm
@@ -87,6 +93,7 @@ function! s:create_scratch_pane(src_winid, compiler_id, extra_args) abort
   nnoremap <buffer> <silent> gd   :<C-u>call vice#view#jump_to_label()<CR>
   nnoremap <buffer> <silent> gD   :<C-u>call vice#view#goto_inlined_source()<CR>
   nnoremap <buffer> <silent> <CR> :<C-u>call vice#view#jump_to_label()<CR>
+  nnoremap <buffer> <silent> q    :<C-u>bwipeout!<CR>
 
   call win_gotoid(a:src_winid)
   return {'pane_id': l:pane_id, 'dst_bufnr': l:dst_bufnr, 'dst_winid': l:dst_winid}
@@ -792,7 +799,9 @@ function! s:on_list_compilers(err, res) abort
     call add(l:out, '  ' . l:avail . ' ' . l:cid . ' (' . get(l:c, 'source', 'builtin') . ')' . l:target . ' -> ' . get(l:c, 'executable', ''))
   endfor
   let s:cached_compiler_ids = l:ids
-  echo join(l:out, "\n")
+  call add(l:out, '')
+  call add(l:out, '; Press q to close.')
+  call vice#compat#show_text_pane('vice://compilers', l:out)
 endfunction
 
 function! s:clear_augroup(name) abort
@@ -941,7 +950,9 @@ function! vice#core#inspect_bin(fargs) abort
   endif
   let l:src_bufnr = bufnr('%')
   let l:src_path = expand('%:p')
-  if empty(l:src_path) && exists('b:vice_inspect_src_bufnr') && bufexists(b:vice_inspect_src_bufnr)
+  if (empty(l:src_path) || bufname('%') =~# '^vice://')
+        \ && exists('b:vice_inspect_src_bufnr')
+        \ && bufexists(b:vice_inspect_src_bufnr)
     let l:src_bufnr = b:vice_inspect_src_bufnr
     let l:src_path = fnamemodify(bufname(l:src_bufnr), ':p')
   endif
@@ -1006,6 +1017,37 @@ function! s:inspect_file_matches_buf(debug_file, src_bufnr) abort
   return l:src_norm =~# '\V/' . escape(l:dbg_norm, '\') . '\$'
 endfunction
 
+function! s:ensure_inspect_buf(src_bufnr) abort
+  let l:buf = get(s:inspect_bufs, string(a:src_bufnr), -1)
+  if l:buf > 0 && bufexists(l:buf)
+    let l:win = bufwinid(l:buf)
+    if l:win != -1
+      call win_gotoid(l:win)
+    else
+      rightbelow vsplit
+      execute 'buffer ' . l:buf
+    endif
+    call vice#compat#clear_highlights(l:buf)
+    call vice#compat#clear_reg_highlights(l:buf)
+    if bufexists(a:src_bufnr)
+          \ && getbufvar(a:src_bufnr, 'vice_inspect_hl_owner', -1) == l:buf
+          \ && empty(vice#core#get_session(a:src_bufnr))
+      call vice#compat#clear_highlights(a:src_bufnr)
+      call setbufvar(a:src_bufnr, 'vice_inspect_hl_owner', -1)
+    endif
+    setlocal modifiable
+    silent! %delete _
+    return l:buf
+  endif
+  rightbelow vnew
+  let l:buf = bufnr('%')
+  let s:inspect_bufs[string(a:src_bufnr)] = l:buf
+  silent! execute 'file ' . fnameescape('vice://inspect-bin/' . a:src_bufnr)
+  setlocal buftype=nofile bufhidden=wipe nobuflisted noswapfile nowrap nomodeline tabstop=8
+  let &l:statusline = ' [vice: %{get(b:, "vice_status", "")}]%=%l/%L '
+  return l:buf
+endfunction
+
 function! s:apply_inspect_bin_highlights(src_bufnr, dst_bufnr, res) abort
   let b:vice_inspect_src_bufnr = a:src_bufnr
   let l:mappings = get(a:res, 'mappings', {})
@@ -1037,25 +1079,21 @@ function! s:apply_inspect_bin_highlights(src_bufnr, dst_bufnr, res) abort
     call vice#compat#clear_highlights(a:src_bufnr)
     call vice#compat#highlight_lines(a:src_bufnr, l:src_items)
     call setbufvar(a:src_bufnr, 'vice_inspect_hl_owner', a:dst_bufnr)
-    execute 'augroup ViceInspect_' . a:dst_bufnr
-      autocmd!
-      execute 'autocmd BufWipeout <buffer=' . a:dst_bufnr . '> call s:on_inspect_buf_wipe(' . a:src_bufnr . ', ' . a:dst_bufnr . ')'
-    augroup END
   endif
 endfunction
 
 function! s:on_inspect_buf_wipe(src_bufnr, dst_bufnr) abort
+  if get(s:inspect_bufs, string(a:src_bufnr), -1) == a:dst_bufnr
+    call remove(s:inspect_bufs, string(a:src_bufnr))
+  endif
   if bufexists(a:src_bufnr)
         \ && getbufvar(a:src_bufnr, 'vice_inspect_hl_owner', -1) == a:dst_bufnr
         \ && empty(vice#core#get_session(a:src_bufnr))
     call vice#compat#clear_highlights(a:src_bufnr)
     call setbufvar(a:src_bufnr, 'vice_inspect_hl_owner', -1)
   endif
-  let l:grp = 'ViceInspect_' . a:dst_bufnr
-  if exists('#' . l:grp)
-    silent! execute 'autocmd! ' . l:grp
-    silent! execute 'augroup! ' . l:grp
-  endif
+  call vice#compat#clear_reg_highlights(a:dst_bufnr)
+  call s:clear_augroup('ViceInspect_' . a:dst_bufnr)
 endfunction
 
 function! s:on_inspect_bin_response(path, src_bufnr, err, res) abort
@@ -1071,9 +1109,11 @@ function! s:on_inspect_bin_response(path, src_bufnr, err, res) abort
 
   let l:mode = get(a:res, 'mode', 'symbols')
   let l:base = fnamemodify(a:path, ':t')
-  rightbelow vnew
-  setlocal buftype=nofile bufhidden=wipe nobuflisted noswapfile nowrap
-  let l:buf = bufnr('%')
+  let l:buf = s:ensure_inspect_buf(a:src_bufnr)
+  silent! nunmap <buffer> <CR>
+  silent! nunmap <buffer> K
+  silent! nunmap <buffer> gd
+  call s:clear_augroup('ViceInspect_' . l:buf)
 
   if l:mode ==# 'symbols'
     let l:syms = get(a:res, 'symbols', [])
@@ -1086,10 +1126,16 @@ function! s:on_inspect_bin_response(path, src_bufnr, err, res) abort
     let b:vice_inspect_bin_path = a:path
     let b:vice_inspect_src_bufnr = a:src_bufnr
     let b:vice_inspect_symbols = l:syms
+    let b:vice_inspect_mappings = {}
+    let b:vice_inspect_target = ''
     let b:vice_status = 'inspect-bin:' . l:base
-    setlocal nomodifiable
+    setlocal filetype= foldmethod=manual nomodifiable nomodified
     nnoremap <buffer> <silent> <CR> :<C-u>call <SID>inspect_bin_select_symbol()<CR>
     nnoremap <buffer> <silent> q    :<C-u>bwipeout!<CR>
+    execute 'augroup ViceInspect_' . l:buf
+      autocmd!
+      execute 'autocmd BufWipeout <buffer=' . l:buf . '> call s:on_inspect_buf_wipe(' . a:src_bufnr . ', ' . l:buf . ')'
+    augroup END
   else
     let l:lines = map(copy(get(a:res, 'lines', [])), 'get(v:val, "text", "")')
     if empty(l:lines)
@@ -1097,11 +1143,30 @@ function! s:on_inspect_bin_response(path, src_bufnr, err, res) abort
     endif
     call setline(1, l:lines)
     let b:vice_inspect_bin_path = a:path
-    let b:vice_status = 'inspect-bin:' . l:base . ':' . get(a:res, 'symbol', '*')
-    setlocal filetype=asm nomodifiable
-    nnoremap <buffer> <silent> K  :<C-u>call vice#view#explain_opcode('')<CR>
-    nnoremap <buffer> <silent> gd :<C-u>call vice#view#jump_to_label()<CR>
-    nnoremap <buffer> <silent> q  :<C-u>bwipeout!<CR>
+    let b:vice_inspect_src_bufnr = a:src_bufnr
+    let l:comp_meta = get(a:res, 'compiler', v:null)
+    let b:vice_inspect_target = get(a:res, 'target', type(l:comp_meta) == v:t_dict ? get(l:comp_meta, 'target', '') : '')
+    let l:sym_raw = get(a:res, 'symbol', '*')
+    let l:sym_label = type(l:sym_raw) == v:t_string && !empty(l:sym_raw) ? l:sym_raw : '*'
+    let b:vice_status = 'inspect-bin:' . l:base . ':' . l:sym_label
+    setlocal filetype=asm nomodifiable nomodified
+    if get(g:, 'vice_folding', 1)
+      setlocal foldmethod=expr
+      setlocal foldexpr=vice#view#foldexpr(v:lnum)
+      setlocal foldlevel=99
+    endif
+    nnoremap <buffer> <silent> K    :<C-u>call vice#view#explain_opcode('')<CR>
+    nnoremap <buffer> <silent> gd   :<C-u>call vice#view#jump_to_label()<CR>
+    nnoremap <buffer> <silent> <CR> :<C-u>call vice#view#jump_to_label()<CR>
+    nnoremap <buffer> <silent> q    :<C-u>bwipeout!<CR>
+    execute 'augroup ViceInspect_' . l:buf
+      autocmd!
+      execute 'autocmd CursorMoved <buffer=' . l:buf . '> call vice#view#on_inspect_cursor_moved(' . l:buf . ')'
+      if bufexists(a:src_bufnr)
+        execute 'autocmd CursorMoved <buffer=' . a:src_bufnr . '> call vice#view#on_src_inspect_cursor_moved(' . a:src_bufnr . ')'
+      endif
+      execute 'autocmd BufWipeout <buffer=' . l:buf . '> call s:on_inspect_buf_wipe(' . a:src_bufnr . ', ' . l:buf . ')'
+    augroup END
     call s:apply_inspect_bin_highlights(a:src_bufnr, l:buf, a:res)
   endif
 endfunction

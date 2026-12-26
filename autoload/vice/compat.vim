@@ -25,8 +25,92 @@ let s:source_heat_prop_defined = 0
 let s:remark_hl = {'missed': 'ViceRemarkMissed', 'passed': 'ViceRemarkPassed', 'analysis': 'ViceRemarkAnalysis'}
 let s:remark_sign_text = {'missed': 'R!', 'passed': 'R+', 'analysis': 'R?'}
 
+let s:applied_hl_defs = {}
+
 function! vice#compat#hl_count() abort
   return s:hl_count
+endfunction
+
+" Inline jump props need Vim 9.0.0185+; after-line badges (e.g. profile.vim) use patch-9.0.0121.
+function! vice#compat#has_virtual_text() abort
+  return has('nvim') || (has('patch-9.0.0185') && has('textprop') && exists('*prop_add') && exists('*prop_type_add'))
+endfunction
+
+function! vice#compat#split_lines(items) abort
+  let l:out = []
+  for l:item in a:items
+    let l:text = type(l:item) == v:t_string ? l:item : string(l:item)
+    call extend(l:out, split(substitute(l:text, "\r\n\\|\r", "\n", 'g'), "\n", 1))
+  endfor
+  return empty(l:out) ? [''] : l:out
+endfunction
+
+function! vice#compat#show_text_pane(name, lines) abort
+  let l:buf = bufnr('^' . escape(a:name, '\.^$*~[]') . '$')
+  if l:buf != -1 && bufexists(l:buf)
+    let l:win = bufwinid(l:buf)
+    if l:win != -1
+      call win_gotoid(l:win)
+    else
+      execute 'botright 12split | buffer ' . l:buf
+    endif
+  else
+    botright 12new
+    let l:buf = bufnr('%')
+    silent! execute 'file ' . fnameescape(a:name)
+    setlocal buftype=nofile bufhidden=wipe noswapfile nobuflisted nowrap nomodeline
+    nnoremap <buffer> <silent> q :<C-u>bwipeout!<CR>
+  endif
+  setlocal modifiable
+  silent! %delete _
+  call setline(1, vice#compat#split_lines(a:lines))
+  setlocal nomodifiable nomodified
+  return l:buf
+endfunction
+
+function! s:hl_sig(group) abort
+  try
+    let l:raw = execute('silent highlight ' . a:group)
+  catch
+    return ''
+  endtry
+  return trim(substitute(l:raw, '\_s\+', ' ', 'g'))
+endfunction
+
+function! s:hl_is_empty(sig) abort
+  return empty(a:sig) || a:sig =~# '\<cleared\>$'
+endfunction
+
+function! s:apply_hl(force, group, attrs) abort
+  let l:before = s:hl_sig(a:group)
+  let l:owned = has_key(s:applied_hl_defs, a:group) && l:before ==# s:applied_hl_defs[a:group]
+  if a:force
+    if l:owned || s:hl_is_empty(l:before)
+      execute 'highlight ' . a:group . ' ' . a:attrs
+      let s:applied_hl_defs[a:group] = s:hl_sig(a:group)
+    endif
+  else
+    execute 'highlight default ' . a:group . ' ' . a:attrs
+    if l:owned || s:hl_is_empty(l:before)
+      let s:applied_hl_defs[a:group] = s:hl_sig(a:group)
+    endif
+  endif
+endfunction
+
+function! s:apply_hl_link(force, group, target) abort
+  let l:before = s:hl_sig(a:group)
+  let l:owned = has_key(s:applied_hl_defs, a:group) && l:before ==# s:applied_hl_defs[a:group]
+  if a:force
+    if l:owned || s:hl_is_empty(l:before)
+      execute 'highlight! link ' . a:group . ' ' . a:target
+      let s:applied_hl_defs[a:group] = s:hl_sig(a:group)
+    endif
+  else
+    execute 'highlight default link ' . a:group . ' ' . a:target
+    if l:owned || s:hl_is_empty(l:before)
+      let s:applied_hl_defs[a:group] = s:hl_sig(a:group)
+    endif
+  endif
 endfunction
 
 function! vice#compat#ensure_signs_defined() abort
@@ -42,6 +126,8 @@ function! vice#compat#ensure_signs_defined() abort
   call sign_define('ViceDiffAddSign', {'text': '+', 'texthl': 'ViceDiffAdd'})
   call sign_define('ViceDiffDeleteSign', {'text': '-', 'texthl': 'ViceDiffDelete'})
   call sign_define('ViceDiffChangeSign', {'text': '~', 'texthl': 'ViceDiffChange'})
+  call sign_define('ViceMatrixBestSign', {'text': '*', 'texthl': 'ViceDiffAdd', 'linehl': 'ViceDiffAdd'})
+  call sign_define('ViceMatrixWorstSign', {'text': '!', 'texthl': 'ViceDiffDelete', 'linehl': 'ViceDiffDelete'})
   call sign_define('ViceHeatCoolSign', {'linehl': 'ViceHeatCool'})
   call sign_define('ViceHeatWarmSign', {'linehl': 'ViceHeatWarm'})
   call sign_define('ViceHeatHotSign', {'linehl': 'ViceHeatHot'})
@@ -54,73 +140,76 @@ endfunction
 
 function! vice#compat#define_default_highlights(...) abort
   let l:force = a:0 > 0 && a:1 ? 1 : 0
-  let l:hi = l:force ? 'highlight' : 'highlight default'
-  let l:hilink = l:force ? 'highlight! link' : 'highlight default link'
   if &background ==# 'light'
-    execute l:hi . ' ViceLine1  ctermbg=195 guibg=#e6f2ff'
-    execute l:hi . ' ViceLine2  ctermbg=194 guibg=#e6f7e6'
-    execute l:hi . ' ViceLine3  ctermbg=225 guibg=#f5e6ff'
-    execute l:hi . ' ViceLine4  ctermbg=230 guibg=#fff8e1'
-    execute l:hi . ' ViceLine5  ctermbg=224 guibg=#ffe8ec'
-    execute l:hi . ' ViceLine6  ctermbg=195 guibg=#e0f7fa'
-    execute l:hi . ' ViceLine7  ctermbg=229 guibg=#f9fbe7'
-    execute l:hi . ' ViceLine8  ctermbg=225 guibg=#fce4ec'
-    execute l:hi . ' ViceLine9  ctermbg=194 guibg=#e8f5e9'
-    execute l:hi . ' ViceLine10 ctermbg=189 guibg=#ede7f6'
-    execute l:hi . ' ViceLine11 ctermbg=223 guibg=#fff3e0'
-    execute l:hi . ' ViceLine12 ctermbg=195 guibg=#e1f5fe'
-    execute l:hi . ' ViceLine13 ctermbg=254 guibg=#eeeeee'
-    execute l:hi . ' ViceLine14 ctermbg=224 guibg=#fbe9e7'
-    execute l:hi . ' ViceLine15 ctermbg=194 guibg=#e0f2f1'
-    execute l:hi . ' ViceLine16 ctermbg=225 guibg=#f3e5f5'
-    execute l:hi . ' ViceStale  ctermfg=244 guifg=#8a8a8a'
-    execute l:hi . ' ViceRegHighlight ctermbg=229 guibg=#fff3b0 cterm=underline gui=underline'
-    execute l:hi . ' ViceHeatCool ctermbg=194 guibg=#e8f5e9'
-    execute l:hi . ' ViceHeatWarm ctermbg=230 guibg=#fff3cd'
-    execute l:hi . ' ViceHeatHot  ctermbg=224 guibg=#fde2e2'
-    execute l:hi . ' ViceDebugPC  ctermbg=153 guibg=#d0e8ff cterm=bold gui=bold'
-    execute l:hi . ' ViceRemarkMissed   ctermfg=166 guifg=#b35900 cterm=italic gui=italic'
-    execute l:hi . ' ViceRemarkPassed   ctermfg=28  guifg=#2e7d32 cterm=italic gui=italic'
-    execute l:hi . ' ViceRemarkAnalysis ctermfg=244 guifg=#7a7a7a cterm=italic gui=italic'
-    execute l:hilink . ' ViceDiffAdd DiffAdd'
-    execute l:hilink . ' ViceDiffDelete DiffDelete'
-    execute l:hilink . ' ViceDiffChange DiffChange'
-    execute l:hilink . ' ViceMetric Comment'
-    execute l:hilink . ' ViceJumpArrow Special'
-    execute l:hilink . ' ViceInlined Comment'
+    let l:defs = [
+          \ ['ViceLine1',  'ctermbg=195 guibg=#e6f2ff'],
+          \ ['ViceLine2',  'ctermbg=194 guibg=#e6f7e6'],
+          \ ['ViceLine3',  'ctermbg=225 guibg=#f5e6ff'],
+          \ ['ViceLine4',  'ctermbg=230 guibg=#fff8e1'],
+          \ ['ViceLine5',  'ctermbg=224 guibg=#ffe8ec'],
+          \ ['ViceLine6',  'ctermbg=195 guibg=#e0f7fa'],
+          \ ['ViceLine7',  'ctermbg=229 guibg=#f9fbe7'],
+          \ ['ViceLine8',  'ctermbg=225 guibg=#fce4ec'],
+          \ ['ViceLine9',  'ctermbg=194 guibg=#e8f5e9'],
+          \ ['ViceLine10', 'ctermbg=189 guibg=#ede7f6'],
+          \ ['ViceLine11', 'ctermbg=223 guibg=#fff3e0'],
+          \ ['ViceLine12', 'ctermbg=195 guibg=#e1f5fe'],
+          \ ['ViceLine13', 'ctermbg=254 guibg=#eeeeee'],
+          \ ['ViceLine14', 'ctermbg=224 guibg=#fbe9e7'],
+          \ ['ViceLine15', 'ctermbg=194 guibg=#e0f2f1'],
+          \ ['ViceLine16', 'ctermbg=225 guibg=#f3e5f5'],
+          \ ['ViceStale',  'ctermfg=244 guifg=#8a8a8a'],
+          \ ['ViceRegHighlight', 'ctermbg=229 guibg=#fff3b0 cterm=underline gui=underline'],
+          \ ['ViceHeatCool', 'ctermbg=194 guibg=#e8f5e9'],
+          \ ['ViceHeatWarm', 'ctermbg=230 guibg=#fff3cd'],
+          \ ['ViceHeatHot',  'ctermbg=224 guibg=#fde2e2'],
+          \ ['ViceDebugPC',  'ctermbg=153 guibg=#d0e8ff cterm=bold gui=bold'],
+          \ ['ViceRemarkMissed',   'ctermfg=166 guifg=#b35900 cterm=italic gui=italic'],
+          \ ['ViceRemarkPassed',   'ctermfg=28  guifg=#2e7d32 cterm=italic gui=italic'],
+          \ ['ViceRemarkAnalysis', 'ctermfg=244 guifg=#7a7a7a cterm=italic gui=italic'],
+          \ ]
   else
-    execute l:hi . ' ViceLine1  ctermbg=17  guibg=#1a2639'
-    execute l:hi . ' ViceLine2  ctermbg=22  guibg=#1a2e22'
-    execute l:hi . ' ViceLine3  ctermbg=53  guibg=#2c1d38'
-    execute l:hi . ' ViceLine4  ctermbg=58  guibg=#332b18'
-    execute l:hi . ' ViceLine5  ctermbg=52  guibg=#381d22'
-    execute l:hi . ' ViceLine6  ctermbg=23  guibg=#173036'
-    execute l:hi . ' ViceLine7  ctermbg=58  guibg=#292e1a'
-    execute l:hi . ' ViceLine8  ctermbg=53  guibg=#361c2e'
-    execute l:hi . ' ViceLine9  ctermbg=22  guibg=#1b3326'
-    execute l:hi . ' ViceLine10 ctermbg=17  guibg=#211f3b'
-    execute l:hi . ' ViceLine11 ctermbg=94  guibg=#382616'
-    execute l:hi . ' ViceLine12 ctermbg=23  guibg=#182b3a'
-    execute l:hi . ' ViceLine13 ctermbg=236 guibg=#2a2a2e'
-    execute l:hi . ' ViceLine14 ctermbg=52  guibg=#36201c'
-    execute l:hi . ' ViceLine15 ctermbg=23  guibg=#17332f'
-    execute l:hi . ' ViceLine16 ctermbg=53  guibg=#2e1e36'
-    execute l:hi . ' ViceStale  ctermfg=242 guifg=#6e7681'
-    execute l:hi . ' ViceRegHighlight ctermbg=60 guibg=#3a3f58 cterm=underline gui=underline'
-    execute l:hi . ' ViceHeatCool ctermbg=22  guibg=#172b1f'
-    execute l:hi . ' ViceHeatWarm ctermbg=58  guibg=#362c14'
-    execute l:hi . ' ViceHeatHot  ctermbg=52  guibg=#3d1a1f'
-    execute l:hi . ' ViceDebugPC  ctermbg=24  guibg=#1f3a52 cterm=bold gui=bold'
-    execute l:hi . ' ViceRemarkMissed   ctermfg=215 guifg=#e5a050 cterm=italic gui=italic'
-    execute l:hi . ' ViceRemarkPassed   ctermfg=114 guifg=#8fbf7f cterm=italic gui=italic'
-    execute l:hi . ' ViceRemarkAnalysis ctermfg=245 guifg=#8b949e cterm=italic gui=italic'
-    execute l:hilink . ' ViceDiffAdd DiffAdd'
-    execute l:hilink . ' ViceDiffDelete DiffDelete'
-    execute l:hilink . ' ViceDiffChange DiffChange'
-    execute l:hilink . ' ViceMetric Comment'
-    execute l:hilink . ' ViceJumpArrow Special'
-    execute l:hilink . ' ViceInlined Comment'
+    let l:defs = [
+          \ ['ViceLine1',  'ctermbg=17  guibg=#1a2639'],
+          \ ['ViceLine2',  'ctermbg=22  guibg=#1a2e22'],
+          \ ['ViceLine3',  'ctermbg=53  guibg=#2c1d38'],
+          \ ['ViceLine4',  'ctermbg=58  guibg=#332b18'],
+          \ ['ViceLine5',  'ctermbg=52  guibg=#381d22'],
+          \ ['ViceLine6',  'ctermbg=23  guibg=#173036'],
+          \ ['ViceLine7',  'ctermbg=58  guibg=#292e1a'],
+          \ ['ViceLine8',  'ctermbg=53  guibg=#361c2e'],
+          \ ['ViceLine9',  'ctermbg=22  guibg=#1b3326'],
+          \ ['ViceLine10', 'ctermbg=17  guibg=#211f3b'],
+          \ ['ViceLine11', 'ctermbg=94  guibg=#382616'],
+          \ ['ViceLine12', 'ctermbg=23  guibg=#182b3a'],
+          \ ['ViceLine13', 'ctermbg=236 guibg=#2a2a2e'],
+          \ ['ViceLine14', 'ctermbg=52  guibg=#36201c'],
+          \ ['ViceLine15', 'ctermbg=23  guibg=#17332f'],
+          \ ['ViceLine16', 'ctermbg=53  guibg=#2e1e36'],
+          \ ['ViceStale',  'ctermfg=242 guifg=#6e7681'],
+          \ ['ViceRegHighlight', 'ctermbg=60 guibg=#3a3f58 cterm=underline gui=underline'],
+          \ ['ViceHeatCool', 'ctermbg=22  guibg=#172b1f'],
+          \ ['ViceHeatWarm', 'ctermbg=58  guibg=#362c14'],
+          \ ['ViceHeatHot',  'ctermbg=52  guibg=#3d1a1f'],
+          \ ['ViceDebugPC',  'ctermbg=24  guibg=#1f3a52 cterm=bold gui=bold'],
+          \ ['ViceRemarkMissed',   'ctermfg=215 guifg=#e5a050 cterm=italic gui=italic'],
+          \ ['ViceRemarkPassed',   'ctermfg=114 guifg=#8fbf7f cterm=italic gui=italic'],
+          \ ['ViceRemarkAnalysis', 'ctermfg=245 guifg=#8b949e cterm=italic gui=italic'],
+          \ ]
   endif
+  for [l:grp, l:attrs] in l:defs
+    call s:apply_hl(l:force, l:grp, l:attrs)
+  endfor
+  for [l:grp, l:target] in [
+        \ ['ViceDiffAdd', 'DiffAdd'],
+        \ ['ViceDiffDelete', 'DiffDelete'],
+        \ ['ViceDiffChange', 'DiffChange'],
+        \ ['ViceMetric', 'Comment'],
+        \ ['ViceJumpArrow', 'Special'],
+        \ ['ViceInlined', 'Comment'],
+        \ ]
+    call s:apply_hl_link(l:force, l:grp, l:target)
+  endfor
   call vice#compat#ensure_signs_defined()
 endfunction
 
@@ -1025,6 +1114,8 @@ function! vice#compat#set_debug_pc(bufnr, asm_lines) abort
       endif
       call nvim_buf_set_extmark(a:bufnr, s:nvim_debug_pc_ns, l:ln - 1, 0, {
             \ 'line_hl_group': 'ViceDebugPC',
+            \ 'sign_text': '=>',
+            \ 'sign_hl_group': 'ViceDebugPC',
             \ 'priority': 200,
             \ })
     endfor

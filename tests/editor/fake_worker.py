@@ -83,6 +83,8 @@ def main() -> int:
 
     held: list[object] = []
     last_compile: dict[str, object] = {}
+    last_matrix: dict[str, object] = {}
+    last_explain: dict[str, object] = {}
     last_trust: dict[str, object] = {}
     trust_count = 0
     discover_cfg: dict[str, object] | None = None
@@ -185,6 +187,7 @@ def main() -> int:
             )
         elif method == "compile_matrix":
             m_params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
+            last_matrix = dict(m_params)
             if "--vice-force-error" in (m_params.get("extra_args") or []):
                 _write(
                     _encode(
@@ -242,6 +245,85 @@ def main() -> int:
                     },
                 )
             )
+        elif method == "last_matrix":
+            _write(_result(req_id, last_matrix))
+        elif method == "explain_opcode":
+            e_params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
+            last_explain = dict(e_params)
+            _write(
+                _result(
+                    req_id,
+                    {
+                        "found": True,
+                        "query": str(e_params.get("line") or ""),
+                        "lines": [f"target={e_params.get('target', '')}"],
+                    },
+                )
+            )
+        elif method == "last_explain":
+            _write(_result(req_id, last_explain))
+        elif method == "list_compilers":
+            _write(
+                _result(
+                    req_id,
+                    {
+                        "compilers": [
+                            {
+                                "id": "gcc",
+                                "source": "builtin",
+                                "available": True,
+                                "target": "x86_64-linux-gnu",
+                                "executable": "/usr/bin/gcc",
+                            }
+                        ]
+                    },
+                )
+            )
+        elif method == "opt_pipeline":
+            o_params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
+            o_args = o_params.get("extra_args") or []
+            if "--vice-force-error" in o_args:
+                _write(_result(req_id, {"ok": False, "error": "forced passes error\nsecond line"}))
+                continue
+            if "--vice-cancel" in o_args:
+                _write(
+                    _encode(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": req_id,
+                            "error": {"code": -32800, "message": "cancelled"},
+                        }
+                    )
+                )
+                continue
+            if "--vice-empty" in o_args:
+                _write(_result(req_id, {"ok": True, "passes": []}))
+                continue
+            _write(
+                _result(
+                    req_id,
+                    {
+                        "ok": True,
+                        "total_raw_passes": 2,
+                        "args": o_args,
+                        "compile_ms": 4,
+                        "passes": [
+                            {
+                                "name": "InstCombine",
+                                "scope": "function",
+                                "changed": True,
+                                "ir_lines": ["define i32 @f() {", "  ret i32 0", "}"],
+                            },
+                            {
+                                "name": "SimplifyCFG",
+                                "scope": "function",
+                                "changed": True,
+                                "ir_lines": ["define i32 @f() {", "  ret i32 1", "}"],
+                            },
+                        ],
+                    },
+                )
+            )
         elif method == "inspect_binary":
             i_params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
             sym = str(i_params.get("symbol") or "sum_loop")
@@ -249,51 +331,75 @@ def main() -> int:
                 src_path = "/other/project/loops.c"
             else:
                 src_path = str(i_params.get("source_path") or "/src/app/loops.c")
-            _write(
-                _result(
-                    req_id,
-                    {
-                        "ok": True,
-                        "path": str(i_params.get("path") or "/src/app/a.out"),
-                        "mode": "disasm",
-                        "symbol": sym,
-                        "symbols": [],
-                        "files": [src_path],
-                        "lines": [
-                            {
-                                "asm_line": 1,
-                                "text": "sum_loop:",
-                                "kind": "label",
-                                "source_file_id": None,
-                                "source_line": None,
-                            },
-                            {
-                                "asm_line": 2,
-                                "text": "  1000: 31 c0  xor eax, eax",
-                                "kind": "instruction",
-                                "source_file_id": 0,
-                                "source_line": 3,
-                            },
-                            {
-                                "asm_line": 3,
-                                "text": "  1002: 03 07  add eax, [rdi]",
-                                "kind": "instruction",
-                                "source_file_id": 0,
-                                "source_line": 5,
-                            },
-                        ],
-                        "mappings": {
-                            "source_to_asm": {"3": [2], "5": [3]},
-                            "asm_to_source": {
-                                "2": {"file_id": 0, "line": 3},
-                                "3": {"file_id": 0, "line": 5},
-                            },
+            if sym == "sym_list":
+                _write(
+                    _result(
+                        req_id,
+                        {
+                            "ok": True,
+                            "path": str(i_params.get("path") or "/src/app/a.out"),
+                            "mode": "symbols",
+                            "symbol": None,
+                            "symbols": [
+                                {
+                                    "name": "sum_loop",
+                                    "demangled": "sum_loop",
+                                    "address": "0x1000",
+                                    "size": 16,
+                                    "sym_type": "T",
+                                }
+                            ],
+                            "lines": [],
+                            "files": [],
+                            "truncated": False,
+                            "error": None,
                         },
-                        "truncated": False,
-                        "error": None,
-                    },
+                    )
                 )
-            )
+                continue
+            inspect_payload: dict[str, object] = {
+                "ok": True,
+                "path": str(i_params.get("path") or "/src/app/a.out"),
+                "mode": "disasm",
+                "symbol": None if sym == "null_sym" else sym,
+                "symbols": [],
+                "files": [src_path],
+                "lines": [
+                    {
+                        "asm_line": 1,
+                        "text": "sum_loop:",
+                        "kind": "label",
+                        "source_file_id": None,
+                        "source_line": None,
+                    },
+                    {
+                        "asm_line": 2,
+                        "text": "  1000: 31 c0  xor eax, eax",
+                        "kind": "instruction",
+                        "source_file_id": 0,
+                        "source_line": 3,
+                    },
+                    {
+                        "asm_line": 3,
+                        "text": "  1002: 03 07  add eax, [rdi]",
+                        "kind": "instruction",
+                        "source_file_id": 0,
+                        "source_line": 5,
+                    },
+                ],
+                "mappings": {
+                    "source_to_asm": {"3": [2], "5": [3]},
+                    "asm_to_source": {
+                        "2": {"file_id": 0, "line": 3},
+                        "3": {"file_id": 0, "line": 5},
+                    },
+                },
+                "truncated": False,
+                "error": None,
+            }
+            if sym == "arm64_sym":
+                inspect_payload["target"] = "aarch64-linux-gnu"
+            _write(_result(req_id, inspect_payload))
         elif method == "profile_overlay":
             p_params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
             if str(p_params.get("path", "")).endswith("force_error.csv"):

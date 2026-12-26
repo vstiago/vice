@@ -122,28 +122,12 @@ function! s:apply_buf_overlay(bufnr, entries, filter_by_file) abort
             \ })
       let l:applied += 1
     endfor
-  elseif has('patch-9.0.0121') && exists('*prop_add')
-    call s:ensure_vim_props()
-    for l:item in a:entries
-      if a:filter_by_file && !s:item_matches_buf(l:item, a:bufnr)
-        continue
-      endif
-      let l:lnum = get(l:item, 'line', 0)
-      if type(l:lnum) != v:t_number || l:lnum < 1 || l:lnum > l:max_line
-        continue
-      endif
-      let l:pname = s:prop_type_name(get(l:item, 'heat', 'cool'))
-      let l:badge = ' ' . get(l:item, 'badge', '')
-      call prop_add(l:lnum, 0, {
-            \ 'type': l:pname,
-            \ 'bufnr': a:bufnr,
-            \ 'text': l:badge,
-            \ 'text_align': 'after',
-            \ })
-      let l:applied += 1
-    endfor
   else
     call vice#compat#ensure_signs_defined()
+    let l:use_props = has('patch-9.0.0121') && exists('*prop_add')
+    if l:use_props
+      call s:ensure_vim_props()
+    endif
     let l:signs = []
     for l:item in a:entries
       if a:filter_by_file && !s:item_matches_buf(l:item, a:bufnr)
@@ -157,8 +141,18 @@ function! s:apply_buf_overlay(bufnr, entries, filter_by_file) abort
       let l:sname = l:heat ==# 'hot' ? 'ViceHeatHotSign' : (l:heat ==# 'warm' ? 'ViceHeatWarmSign' : 'ViceHeatCoolSign')
       if !empty(sign_getdefined(l:sname))
         call add(l:signs, {'id': 0, 'group': 'vice_profile', 'name': l:sname, 'buffer': a:bufnr, 'lnum': l:lnum, 'priority': 25})
-        let l:applied += 1
       endif
+      if l:use_props
+        let l:pname = s:prop_type_name(l:heat)
+        let l:badge = ' ' . get(l:item, 'badge', '')
+        call prop_add(l:lnum, 0, {
+              \ 'type': l:pname,
+              \ 'bufnr': a:bufnr,
+              \ 'text': l:badge,
+              \ 'text_align': 'after',
+              \ })
+      endif
+      let l:applied += 1
     endfor
     if !empty(l:signs)
       call sign_placelist(l:signs)

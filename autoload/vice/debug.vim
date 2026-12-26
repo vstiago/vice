@@ -149,7 +149,7 @@ endfunction
 function! vice#debug#set_pc(src_bufnr, src_lnum, ...) abort
   let l:addr_raw = a:0 > 0 ? a:1 : ''
   let l:addr_norm = s:norm_addr(l:addr_raw)
-  let l:src_lnum = type(a:src_lnum) == v:t_number ? a:src_lnum : str2nr(string(a:src_lnum))
+  let l:src_lnum = type(a:src_lnum) == v:t_number ? a:src_lnum : (type(a:src_lnum) == v:t_string ? str2nr(a:src_lnum) : 0)
   call vice#debug#clear_pc(a:src_bufnr)
 
   let l:applied = 0

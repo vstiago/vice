@@ -243,10 +243,12 @@ function! vice#context#export(line1, line2, range_given, bang, format_arg) abort
 
   if a:bang
     new
-    setlocal buftype=nofile bufhidden=wipe noswapfile nobuflisted
+    setlocal buftype=nofile bufhidden=wipe noswapfile nobuflisted nomodeline
     let &l:filetype = l:fmt ==# 'json' ? 'json' : 'markdown'
     silent! file vice://context
     call setline(1, split(l:rendered, "\n", 1))
+    setlocal nomodifiable nomodified
+    nnoremap <buffer> <silent> q :<C-u>bwipeout!<CR>
   else
     let l:dest = has('clipboard') ? 'clipboard (+) and unnamed register' : 'unnamed register (")'
     call vice#compat#notify('Copied ' . l:fmt . ' context (lines ' . l:s . '-' . l:e . ') to ' . l:dest . '.', 'info')

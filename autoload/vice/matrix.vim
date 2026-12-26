@@ -23,11 +23,11 @@ function! s:ensure_matrix_buf(src_bufnr) abort
   execute 'botright 10new'
   silent! execute 'file ' . fnameescape(l:name)
   let l:buf = bufnr('%')
-  setlocal buftype=nofile bufhidden=hide noswapfile nowrap
+  setlocal buftype=nofile bufhidden=wipe noswapfile nowrap nomodeline
   setlocal nobuflisted nonumber norelativenumber cursorline
   setlocal filetype=vice_matrix
   nnoremap <buffer> <silent> <CR> :call vice#matrix#open_current()<CR>
-  nnoremap <buffer> <silent> q :close<CR>
+  nnoremap <buffer> <silent> q :<C-u>bwipeout!<CR>
   execute 'augroup ViceMatrix_' . l:buf
     autocmd!
     execute 'autocmd BufWipeout <buffer=' . l:buf . '> call vice#matrix#on_buf_wipe(' . l:buf . ')'
@@ -46,17 +46,63 @@ function! vice#matrix#on_buf_wipe(dst_bufnr) abort
   endif
 endfunction
 
-function! s:parse_matrix_args(fargs) abort
+function! s:parse_matrix_args(raw) abort
+  if type(a:raw) == v:t_dict
+    return {
+          \ 'compilers': get(a:raw, 'compilers', []),
+          \ 'extra_args': get(a:raw, 'extra_args', []),
+          \ 'preset': get(a:raw, 'preset', ''),
+          \ 'discover': get(a:raw, 'discover', 0) ? 1 : 0,
+          \ 'include_mca': get(a:raw, 'include_mca', 0) ? 1 : 0,
+          \ }
+  endif
+  if type(a:raw) != v:t_list
+    call vice#compat#notify('vice#matrix#open() expects a list or dict of arguments.', 'warn')
+    return {
+          \ 'compilers': [],
+          \ 'extra_args': [],
+          \ 'preset': '',
+          \ 'discover': 0,
+          \ 'include_mca': 0,
+          \ }
+  endif
   let l:compilers = []
   let l:flags = []
-  for l:tok in a:fargs
-    if l:tok =~# '^[-/]'
+  let l:preset = ''
+  let l:discover = 0
+  let l:include_mca = 0
+  let l:i = 0
+  while l:i < len(a:raw)
+    let l:tok = a:raw[l:i]
+    if l:tok ==# '--discover'
+      let l:discover = 1
+    elseif l:tok ==# '--mca' || l:tok ==# '--include-mca'
+      let l:include_mca = 1
+    elseif l:tok =~# '^--preset=.\+'
+      let l:preset = strpart(l:tok, 9)
+    elseif l:tok ==# '--preset='
+      call vice#compat#notify('Ignoring empty --preset= flag.', 'warn')
+    elseif l:tok ==# '--preset'
+      if l:i + 1 < len(a:raw)
+        let l:i += 1
+        let l:preset = a:raw[l:i]
+      else
+        call vice#compat#notify('Ignoring dangling --preset flag (missing preset name).', 'warn')
+      endif
+    elseif l:tok =~# '^[-/]'
       call add(l:flags, l:tok)
     else
       call add(l:compilers, l:tok)
     endif
-  endfor
-  return {'compilers': l:compilers, 'extra_args': l:flags}
+    let l:i += 1
+  endwhile
+  return {
+        \ 'compilers': l:compilers,
+        \ 'extra_args': l:flags,
+        \ 'preset': l:preset,
+        \ 'discover': l:discover,
+        \ 'include_mca': l:include_mca,
+        \ }
 endfunction
 
 function! s:apply_row_highlights(bufnr, best_line, worst_line) abort
@@ -83,10 +129,10 @@ function! s:apply_row_highlights(bufnr, best_line, worst_line) abort
     call sign_unplace('vice_matrix', {'buffer': a:bufnr})
     let l:signs = []
     if a:best_line >= 1
-      call add(l:signs, {'id': 0, 'group': 'vice_matrix', 'name': 'ViceDiffAddSign', 'buffer': a:bufnr, 'lnum': a:best_line, 'priority': 15})
+      call add(l:signs, {'id': 0, 'group': 'vice_matrix', 'name': 'ViceMatrixBestSign', 'buffer': a:bufnr, 'lnum': a:best_line, 'priority': 15})
     endif
     if a:worst_line >= 1
-      call add(l:signs, {'id': 0, 'group': 'vice_matrix', 'name': 'ViceDiffDeleteSign', 'buffer': a:bufnr, 'lnum': a:worst_line, 'priority': 15})
+      call add(l:signs, {'id': 0, 'group': 'vice_matrix', 'name': 'ViceMatrixWorstSign', 'buffer': a:bufnr, 'lnum': a:worst_line, 'priority': 15})
     endif
     if !empty(l:signs)
       call sign_placelist(l:signs)
@@ -144,7 +190,7 @@ function! s:on_matrix_response(src_bufnr, dst_bufnr, seq, err, res) abort
     let l:msg = type(a:err) == v:t_dict ? get(a:err, 'message', 'matrix error') : 'matrix error'
     call s:reset_matrix_highlights(a:dst_bufnr, l:st)
     call deletebufline(a:dst_bufnr, 1, '$')
-    call setbufline(a:dst_bufnr, 1, ['; vice matrix error: ' . l:msg])
+    call setbufline(a:dst_bufnr, 1, vice#compat#split_lines(['; vice matrix error: ' . l:msg]))
     call setbufvar(a:dst_bufnr, '&modifiable', 0)
     call setbufvar(a:dst_bufnr, '&modified', 0)
     return
@@ -196,7 +242,7 @@ function! vice#matrix#get_state(dst_bufnr) abort
 endfunction
 
 function! vice#matrix#open(...) abort
-  let l:fargs = a:0 > 0 && type(a:1) == v:t_list ? a:1 : []
+  let l:raw_args = a:0 > 0 ? a:1 : []
   let l:cur = bufnr('%')
   let l:cur_st = get(s:state, string(l:cur), {})
   if !empty(l:cur_st)
@@ -212,7 +258,7 @@ function! vice#matrix#open(...) abort
       let l:src_bufnr = l:pane.src_bufnr
     endif
   endif
-  let l:parsed = s:parse_matrix_args(l:fargs)
+  let l:parsed = s:parse_matrix_args(l:raw_args)
   let l:lines = getbufline(l:src_bufnr, 1, '$')
   let l:source_text = join(l:lines, "\n") . "\n"
   let l:raw_path = bufname(l:src_bufnr)
@@ -250,6 +296,15 @@ function! vice#matrix#open(...) abort
         \ }
   if !empty(l:parsed.compilers)
     let l:params.compilers = l:parsed.compilers
+  endif
+  if !empty(l:parsed.preset)
+    let l:params.preset = l:parsed.preset
+  endif
+  if l:parsed.discover
+    let l:params.discover = v:true
+  endif
+  if l:parsed.include_mca
+    let l:params.include_mca = v:true
   endif
   let l:seq = l:st.seq
   call vice#rpc#request(
