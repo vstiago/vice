@@ -163,6 +163,7 @@ class RpcServer:
         self._pane_results: OrderedDict[str, CompilationResult] = OrderedDict()
         self._threads: set[threading.Thread] = set()
         self._finishing_threads: set[threading.Thread] = set()
+        self._next_job_seq = 0
         self._shutdown = threading.Event()
         self._handlers: dict[
             str, Callable[[BinaryIO, int | str | None, Mapping[str, Any]], bool]
@@ -297,20 +298,28 @@ class RpcServer:
         for job in jobs:
             job.cancel()
 
-    def _register_job(self, job: _ActiveJob) -> bool:
-        previous: _ActiveJob | None = None
+    def _synthetic_pane_id(self, prefix: str) -> str:
         with self._jobs_lock:
+            self._next_job_seq += 1
+            seq = self._next_job_seq
+        return f"__{prefix}__:{seq}"
+
+    def _register_job(
+        self, job: _ActiveJob, worker: threading.Thread
+    ) -> tuple[bool, _ActiveJob | None]:
+        with self._jobs_lock:
+            if len(self._threads) >= self._max_concurrent_jobs:
+                return False, None
             previous = self._active_by_pane.get(job.pane_id)
-            if previous is None and len(self._active_by_pane) >= self._max_concurrent_jobs:
-                return False
             self._active_by_pane[job.pane_id] = job
             if job.request_id is not None:
                 self._active_by_id[job.request_id] = job
             if previous is not None and previous.request_id is not None:
                 self._active_by_id.pop(previous.request_id, None)
-        if previous is not None:
-            previous.cancel()
-        return True
+            self._threads.add(worker)
+            if job.finish_on_shutdown:
+                self._finishing_threads.add(worker)
+        return True, previous
 
     def _finish_job(self, job: _ActiveJob) -> None:
         with self._jobs_lock:
@@ -363,15 +372,6 @@ class RpcServer:
     ) -> None:
         """Run ``run(job)`` on a cancellable worker thread and reply with its result."""
         job = _ActiveJob(request_id=req_id, pane_id=pane_id, finish_on_shutdown=finish_on_shutdown)
-        if not self._register_job(job):
-            if req_id is not None:
-                self._send_error(
-                    out,
-                    req_id,
-                    ERR_BUSY,
-                    f"Too many concurrent RPC jobs (limit: {self._max_concurrent_jobs})",
-                )
-            return
 
         def _worker() -> None:
             try:
@@ -384,10 +384,19 @@ class RpcServer:
             except _ParamsError as exc:
                 with contextlib.suppress(Exception):
                     if req_id is not None:
-                        self._send_error(out, req_id, ERR_INVALID_PARAMS, str(exc))
+                        if job.cancel_event.is_set():
+                            self._send_error(out, req_id, ERR_CANCELLED, cancelled_message)
+                        else:
+                            self._send_error(out, req_id, ERR_INVALID_PARAMS, str(exc))
             except Exception as exc:  # defensive RPC boundary
                 with contextlib.suppress(Exception):
-                    self._send_error(out, req_id, ERR_INTERNAL, f"{type(exc).__name__}: {exc}")
+                    if req_id is not None:
+                        if job.cancel_event.is_set():
+                            self._send_error(out, req_id, ERR_CANCELLED, cancelled_message)
+                        else:
+                            self._send_error(
+                                out, req_id, ERR_INTERNAL, f"{type(exc).__name__}: {exc}"
+                            )
             finally:
                 self._finish_job(job)
                 with self._jobs_lock:
@@ -395,11 +404,26 @@ class RpcServer:
                     self._finishing_threads.discard(threading.current_thread())
 
         worker = threading.Thread(target=_worker, daemon=True)
-        with self._jobs_lock:
-            self._threads.add(worker)
-            if finish_on_shutdown:
-                self._finishing_threads.add(worker)
-        worker.start()
+        accepted, previous = self._register_job(job, worker)
+        if not accepted:
+            if req_id is not None:
+                self._send_error(
+                    out,
+                    req_id,
+                    ERR_BUSY,
+                    f"Too many concurrent RPC jobs (limit: {self._max_concurrent_jobs})",
+                )
+            return
+        if previous is not None:
+            previous.cancel()
+        try:
+            worker.start()
+        except BaseException:
+            self._finish_job(job)
+            with self._jobs_lock:
+                self._threads.discard(worker)
+                self._finishing_threads.discard(worker)
+            raise
 
     def _handle_opt_pipeline_async(
         self,
@@ -779,7 +803,7 @@ class RpcServer:
                 out, req_id, ERR_INVALID_PARAMS, "compile_matrix 'pane_id' must be non-empty str"
             )
             return True
-        pane_id = raw_pane.strip() if isinstance(raw_pane, str) else f"matrix_{req_id}"
+        pane_id = raw_pane.strip() if isinstance(raw_pane, str) else self._synthetic_pane_id("matrix")
         raw_compilers = params.get("compilers")
         raw_extra = params.get("extra_args", [])
         if not isinstance(raw_extra, list) or not all(isinstance(a, str) for a in raw_extra):
@@ -828,7 +852,7 @@ class RpcServer:
                     out,
                     req_id,
                     ERR_INVALID_PARAMS,
-                    f"compile_matrix exceeds maximum entries ({MAX_MATRIX_ENTRIES})",
+                    f"compile_matrix exceeds maximum entries ({len(raw_compilers)} > {MAX_MATRIX_ENTRIES})",
                 )
                 return True
             parsed_entries: list[MatrixEntrySpec] = []
@@ -910,7 +934,7 @@ class RpcServer:
                     raise _ParamsError(f"Unknown matrix preset: {selected_preset!r}")
                 if len(preset.compilers) > MAX_MATRIX_ENTRIES:
                     raise _ParamsError(
-                        f"compile_matrix preset exceeds maximum entries ({MAX_MATRIX_ENTRIES})"
+                        f"compile_matrix preset exceeds maximum entries ({len(preset.compilers)} > {MAX_MATRIX_ENTRIES})"
                     )
                 p_args = extra_args or preset.extra_args
                 entries = [
@@ -1020,7 +1044,9 @@ class RpcServer:
                 "line_count": len(lines),
             }
 
-        self._spawn_job(out, req_id, f"__git_snapshot__:{req_id!r}", _run, "Git snapshot cancelled")
+        self._spawn_job(
+            out, req_id, self._synthetic_pane_id("git_snapshot"), _run, "Git snapshot cancelled"
+        )
         return True
 
     def _handle_inspect_binary(
@@ -1067,8 +1093,8 @@ class RpcServer:
                 out, req_id, ERR_INVALID_PARAMS, "inspect_binary 'workspace_root' must be a string"
             )
             return True
-        source_path = src_path_raw.strip() if src_path_raw else None
-        workspace_root = ws_root_raw.strip() if ws_root_raw else None
+        source_path = (src_path_raw.strip() or None) if src_path_raw is not None else None
+        workspace_root = (ws_root_raw.strip() or None) if ws_root_raw is not None else None
 
         def _run(job: _ActiveJob) -> dict[str, Any]:
             try:
@@ -1097,7 +1123,11 @@ class RpcServer:
             return res.to_dict()
 
         self._spawn_job(
-            out, req_id, f"__inspect_binary__:{req_id!r}", _run, "Binary inspection cancelled"
+            out,
+            req_id,
+            self._synthetic_pane_id("inspect_binary"),
+            _run,
+            "Binary inspection cancelled",
         )
         return True
 
@@ -1204,7 +1234,11 @@ class RpcServer:
             return report.to_dict()
 
         self._spawn_job(
-            out, req_id, f"__profile_overlay__:{req_id!r}", _run, "Profile overlay cancelled"
+            out,
+            req_id,
+            self._synthetic_pane_id("profile_overlay"),
+            _run,
+            "Profile overlay cancelled",
         )
         return True
 
@@ -1248,7 +1282,7 @@ class RpcServer:
             return report.to_dict()
 
         self._spawn_job(
-            out, req_id, f"__size_report__:{req_id!r}", _run, "Binary size report cancelled"
+            out, req_id, self._synthetic_pane_id("size_report"), _run, "Binary size report cancelled"
         )
         return True
 
