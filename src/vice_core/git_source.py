@@ -100,15 +100,10 @@ def read_file_at_git_ref(
             f"Failed to read {spec} from Git: timed out after {effective_timeout_ms}ms"
         )
     if show_res.stdout_truncated:
-        raise GitSourceError(
-            f"Git output for {spec} exceeded {_MAX_GIT_STDOUT_BYTES} byte limit"
-        )
+        raise GitSourceError(f"Git output for {spec} exceeded {_MAX_GIT_STDOUT_BYTES} byte limit")
 
     if show_res.exit_code != 0:
-        err = (
-            show_res.stderr_text.strip()
-            or f"git show {spec} failed (exit {show_res.exit_code})"
-        )
+        err = show_res.stderr_text.strip() or f"git show {spec} failed (exit {show_res.exit_code})"
         raise GitSourceError(err)
 
     return show_res.stdout_text, f"git:{safe_ref}"

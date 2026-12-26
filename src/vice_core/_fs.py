@@ -71,9 +71,7 @@ def confine_regular_file(
     try:
         st = os.lstat(leaf)
     except OSError as exc:
-        raise PathConfinementError(
-            "not_accessible", f"Path is not accessible: {raw_path}"
-        ) from exc
+        raise PathConfinementError("not_accessible", f"Path is not accessible: {raw_path}") from exc
     if stat.S_ISLNK(st.st_mode):
         raise PathConfinementError("symlink", f"Symlinked path disallowed: {raw_path}")
     if not stat.S_ISREG(st.st_mode):

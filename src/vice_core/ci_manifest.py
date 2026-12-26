@@ -169,9 +169,7 @@ def _read_regular_text_bounded(path: Path, *, max_bytes: int, label: str) -> str
             raise CiManifestError(f"{label} is not a regular file: {path.name}") from exc
         if exc.reason == "too_large":
             raise CiManifestError(f"{label} exceeds {max_bytes} byte limit") from exc
-        raise CiManifestError(
-            f"{label} not readable (symlink or OS error): {path.name}"
-        ) from exc
+        raise CiManifestError(f"{label} not readable (symlink or OS error): {path.name}") from exc
     try:
         return data.decode("utf-8")
     except UnicodeDecodeError as exc:

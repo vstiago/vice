@@ -340,7 +340,9 @@ def _open_confined_regular_file(
         resolved, st = confine_regular_file(raw_path, workspace_root, max_bytes=max_bytes)
     except PathConfinementError as exc:
         if exc.reason == "symlink":
-            raise ProfileSecurityError(f"Symlinked profile files are disallowed: {raw_path}") from exc
+            raise ProfileSecurityError(
+                f"Symlinked profile files are disallowed: {raw_path}"
+            ) from exc
         if exc.reason == "not_regular":
             raise ProfileSecurityError(f"Profile path is not a regular file: {raw_path}") from exc
         if exc.reason == "escape":
@@ -385,7 +387,9 @@ def load_profile_file(
         if res.not_found or res.error:
             raise ProfileSecurityError(f"Failed to run `perf script`: {res.error}")
         if res.timed_out:
-            raise ProfileSecurityError(f"Failed to run `perf script`: timed out after {timeout_ms}ms")
+            raise ProfileSecurityError(
+                f"Failed to run `perf script`: timed out after {timeout_ms}ms"
+            )
         if res.stdout_truncated:
             raise ProfileSecurityError(
                 f"`perf script` output exceeded {max_subprocess_bytes} byte limit"
