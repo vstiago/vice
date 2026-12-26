@@ -90,7 +90,9 @@ _SAMPLE_OUTPUTS: dict[str, str] = {
     "cuda-sass": (
         "code for sm_80\n"
         "Function : k\n"
+        '//## File "test.cu", line 0\n'
         "/*0000*/ MOV R1, c[0x0][0x28];\n"
+        '//## File "test.cu", line 2\n'
         "/*0010*/ IADD3 R2, R1, 0x1, RZ;\n"
         "/*0020*/ IADD3 R3, R2, 0x2, RZ;\n"
         "/*0030*/ IADD3 R4, R3, 0x3, RZ;\n"
@@ -398,9 +400,11 @@ def test_adapter_compile_source_contract(
         _ = (timeout_ms, max_output_bytes, max_stderr_bytes, cancel_event)
         hook_seen.append(on_process_start is not None)
         # Write dummy output artifacts expected by multi-step adapters.
-        if spec.output_mode == "file":
-            pass
-        if compiler_id == "java":
+        if compiler_id == "cuda-sass" and "-o" in spec.argv:
+            idx = spec.argv.index("-o")
+            if idx + 1 < len(spec.argv):
+                Path(spec.argv[idx + 1]).write_bytes(b"CUBIN")
+        elif compiler_id == "java":
             for arg in spec.argv:
                 if arg == "-d":
                     idx = spec.argv.index("-d")
@@ -447,9 +451,6 @@ def test_adapter_compile_source_contract(
             "_resolve_tools",
             lambda *_a, **_k: ("glslang", "/usr/bin/glslangValidator", "/usr/bin/spirv-dis"),
         )
-    if compiler_id == "objdump":
-        monkeypatch.setattr(adapter, "_is_obj_ready", lambda *_a, **_k: True, raising=False)
-
     req = CompileRequest(
         source_text=_SAMPLE_SOURCE.get(compiler_id, "int main(void) { return 0; }\n"),
         source_path=f"test.{compiler_id}",
@@ -458,17 +459,19 @@ def test_adapter_compile_source_contract(
     res = compile_source(req, registry=reg, on_process_start=lambda _p: None)
 
     assert res.schema_version == SCHEMA_VERSION
+    assert res.ok is True
+    assert len(res.lines) > 0
+    assert bool(res.files)
     for idx, ln in enumerate(res.lines, start=1):
         assert ln.asm_line == idx
         assert ln.source_line is None or ln.source_line >= 1
         if ln.source_file_id is not None:
             assert 0 <= ln.source_file_id < len(res.files)
-    if res.files:
-        assert res.files[0] != ""
-        assert "\\" not in res.files[0]
+    assert res.files[0] != ""
+    assert "\\" not in res.files[0]
 
-    if compiler_id not in IN_PROCESS_IDS and hook_seen:
-        assert all(hook_seen)
+    if compiler_id not in IN_PROCESS_IDS:
+        assert hook_seen and all(hook_seen)
 
 
 @pytest.mark.parametrize("compiler_id", ALL_BUILTIN_IDS)
@@ -575,3 +578,115 @@ def test_accepts_kwarg_invalidates_on_method_change(monkeypatch: pytest.MonkeyPa
 
     monkeypatch.undo()
     assert _accepts_kwarg(_Dummy, "execute", "project_args") is True
+
+
+def test_preprocess_parser_normalizes_primary_and_secondary_paths() -> None:
+    raw = '# 1 "dir\\\\sub.h"\nint h = 1;\n# 2 "src\\\\main.c"\nint m = 2;\n'
+    parsed = preprocess_parser.parse_preprocessed_output(raw, primary_file="src\\main.c")
+    assert parsed.files == ("src/main.c", "dir/sub.h")
+    assert all("\\" not in f for f in parsed.files)
+    assert parsed.lines[0].source_file_id == 1
+    assert parsed.lines[1].source_file_id == 0
+
+
+@pytest.mark.parametrize("compiler_id", ["haskell", "haskell-core"])
+def test_haskell_default_o2_preserved_and_overridable(
+    compiler_id: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    reg = _make_reg()
+    adapter = reg.get(compiler_id)
+    assert adapter is not None
+    mod = importlib.import_module(type(adapter).__module__)
+    seen_argvs: list[tuple[str, ...]] = []
+
+    def _fake_run(spec: Any, _src: str, **_k: Any) -> runner.RunResult:
+        seen_argvs.append(tuple(spec.argv))
+        out = _SAMPLE_OUTPUTS[compiler_id]
+        return runner.RunResult(exit_code=0, stdout=out, stderr="", raw_bytes=len(out))
+
+    monkeypatch.setattr(mod, "run_command_spec", _fake_run)
+    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
+
+    res_default = compile_source(
+        CompileRequest(source_text="module Main where\n", compiler_id=compiler_id),
+        registry=reg,
+    )
+    assert res_default.ok is True
+    assert "-O2" in seen_argvs[-1]
+
+    res_override = compile_source(
+        CompileRequest(
+            source_text="module Main where\n",
+            compiler_id=compiler_id,
+            extra_args=("-O1",),
+        ),
+        registry=reg,
+    )
+    assert res_override.ok is True
+    assert "-O1" in seen_argvs[-1]
+    assert "-O2" not in seen_argvs[-1]
+
+
+@pytest.mark.parametrize(
+    ("compiler_id", "ext", "sentinel_flag"),
+    [
+        ("haskell", ".hs", "-XBangPatterns"),
+        ("haskell-core", ".hs", "-XBangPatterns"),
+        ("luajit", ".lua", "-s"),
+        ("nim", ".nim", "-d:danger"),
+        ("node-v8", ".js", "--harmony"),
+        ("ocaml", ".ml", "-inline"),
+        ("spirv", ".comp", "-DVICE_PROJ=1"),
+    ],
+)
+def test_execute_forwards_project_args_to_final_argv(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    compiler_id: str,
+    ext: str,
+    sentinel_flag: str,
+) -> None:
+    from vice_core.config import WorkspaceTrustStore
+
+    cfg = tmp_path / ".vice.toml"
+    cfg.write_text(f'flags = ["{sentinel_flag}"]\n', encoding="utf-8")
+    src = tmp_path / f"sample{ext}"
+    src.write_text("x\n", encoding="utf-8")
+    store = WorkspaceTrustStore(tmp_path / "trust.json")
+    store.trust(cfg)
+
+    reg = _make_reg()
+    adapter = reg.get(compiler_id)
+    assert adapter is not None
+    mod = importlib.import_module(type(adapter).__module__)
+    seen_argvs: list[tuple[str, ...]] = []
+
+    def _fake_run(spec: Any, _src: str, **_k: Any) -> runner.RunResult:
+        seen_argvs.append(tuple(spec.argv))
+        if compiler_id == "spirv" and "-o" in spec.argv:
+            Path(spec.argv[spec.argv.index("-o") + 1]).write_bytes(b"SPV")
+        out = _SAMPLE_OUTPUTS[compiler_id]
+        return runner.RunResult(exit_code=0, stdout=out, stderr="", raw_bytes=len(out))
+
+    monkeypatch.setattr(mod, "run_command_spec", _fake_run)
+    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
+    if compiler_id == "spirv":
+        monkeypatch.setattr(
+            adapter,
+            "_resolve_tools",
+            lambda *_a, **_k: ("glslang", "/usr/bin/glslangValidator", "/usr/bin/spirv-dis"),
+        )
+
+    res = compile_source(
+        CompileRequest(
+            source_text="x\n",
+            source_path=str(src),
+            cwd=str(tmp_path),
+            compiler_id=compiler_id,
+        ),
+        registry=reg,
+        trust_store=store,
+    )
+    assert res.ok is True
+    assert any(sentinel_flag in argv for argv in seen_argvs), seen_argvs
