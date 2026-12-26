@@ -43,6 +43,7 @@ def test_haskell_execute_forwards_project_args_and_isolates_outputdir(
         timeout_ms: int,
         max_output_bytes: int,
         cancel_event: object = None,
+        on_process_start: object = None,
     ) -> RunResult:
         captured.append(spec)
         return RunResult(exit_code=0, stdout="", stderr="", raw_bytes=0)
@@ -86,6 +87,7 @@ def test_haskell_lhs_preservation(monkeypatch: pytest.MonkeyPatch) -> None:
         timeout_ms: int,
         max_output_bytes: int,
         cancel_event: object = None,
+        on_process_start: object = None,
     ) -> RunResult:
         captured.append(spec)
         return RunResult(exit_code=0, stdout="", stderr="", raw_bytes=0)

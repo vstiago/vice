@@ -51,6 +51,10 @@ class RustcAdapter:
     def languages(self) -> tuple[str, ...]:
         return ("rust", "rs")
 
+    @property
+    def demangler(self) -> Demangler | None:
+        return self._demangler
+
     def _resolve_exe(self) -> str:
         if self._executable_override:
             return self._executable_override

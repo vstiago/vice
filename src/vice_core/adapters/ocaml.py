@@ -8,9 +8,10 @@ from __future__ import annotations
 
 import re
 import shutil
+import subprocess
 import tempfile
 import threading
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from pathlib import Path
 
@@ -117,6 +118,7 @@ class OcamlAdapter:
         spec: CommandSpec,
         *,
         cancel_event: threading.Event | None = None,
+        on_process_start: Callable[[subprocess.Popen[bytes]], None] | None = None,
     ) -> RunResult:
         exe = self._exe_override or shutil.which("ocamlopt") or "ocamlopt"
         argv_list = list(spec.argv)
@@ -146,6 +148,7 @@ class OcamlAdapter:
                 timeout_ms=req.timeout_ms,
                 max_output_bytes=req.max_output_bytes,
                 cancel_event=cancel_event,
+                on_process_start=on_process_start,
             )
             if res.exit_code == 0 and asm_file.exists():
                 asm_text = asm_file.read_text(encoding="utf-8", errors="replace")

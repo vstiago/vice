@@ -23,7 +23,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Literal
 
 FlagStyle = Literal["gnu", "msvc", "raw"]
 ValueValidator = Callable[[str], bool]
@@ -190,12 +190,13 @@ def is_allowed(args: Sequence[str], policy: FlagPolicy | None) -> bool:
     return True
 
 
-def adapter_flag_policy(adapter: Any) -> FlagPolicy | None:
+def adapter_flag_policy(adapter: object) -> FlagPolicy | None:
     """Return the optional ``flag_policy()`` declared by an adapter (``None`` = reject)."""
-    hook = getattr(adapter, "flag_policy", None)
-    if not callable(hook):
+    from vice_core.adapters.base import FlagPolicyAdapter
+
+    if not isinstance(adapter, FlagPolicyAdapter) or not callable(adapter.flag_policy):
         return None
-    policy = hook()
+    policy = adapter.flag_policy()
     return policy if isinstance(policy, FlagPolicy) else None
 
 

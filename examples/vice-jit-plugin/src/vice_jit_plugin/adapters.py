@@ -12,9 +12,10 @@ from __future__ import annotations
 
 import os
 import shutil
+import subprocess
 import tempfile
 import threading
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from vice_core.adapters.base import CompilerDescriptor
@@ -99,6 +100,7 @@ class DotNetJitAdapter:
         spec: CommandSpec,
         *,
         cancel_event: threading.Event | None = None,
+        on_process_start: Callable[[subprocess.Popen[bytes]], None] | None = None,
     ) -> RunResult:
         if not _is_trusted(DOTNET_TRUST_ENV):
             return RunResult(
@@ -163,10 +165,11 @@ class DotNetJitAdapter:
                 timeout_ms=req.timeout_ms,
                 max_output_bytes=req.max_output_bytes,
                 cancel_event=cancel_event,
+                on_process_start=on_process_start,
             )
 
     def parse_assembly(self, raw_text: str, req: CompileRequest) -> ParsedAssembly:
-        return parse_gas_assembly(raw_text, primary_file=req.source_path or "Program.cs")
+        return parse_gas_assembly(raw_text, source_path=req.source_path or "Program.cs")
 
     def parse_diagnostics(self, stderr: str, req: CompileRequest) -> tuple[Diagnostic, ...]:
         return parse_stderr_diagnostics(stderr)
@@ -239,6 +242,7 @@ class JuliaNativeAdapter:
         spec: CommandSpec,
         *,
         cancel_event: threading.Event | None = None,
+        on_process_start: Callable[[subprocess.Popen[bytes]], None] | None = None,
     ) -> RunResult:
         if not _is_trusted(JULIA_TRUST_ENV):
             return RunResult(
@@ -274,10 +278,11 @@ class JuliaNativeAdapter:
                 timeout_ms=req.timeout_ms,
                 max_output_bytes=req.max_output_bytes,
                 cancel_event=cancel_event,
+                on_process_start=on_process_start,
             )
 
     def parse_assembly(self, raw_text: str, req: CompileRequest) -> ParsedAssembly:
-        return parse_gas_assembly(raw_text, primary_file=req.source_path or "snippet.jl")
+        return parse_gas_assembly(raw_text, source_path=req.source_path or "snippet.jl")
 
     def parse_diagnostics(self, stderr: str, req: CompileRequest) -> tuple[Diagnostic, ...]:
         return parse_stderr_diagnostics(stderr)

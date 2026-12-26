@@ -19,7 +19,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from pathlib import Path
 
@@ -167,6 +167,7 @@ class NodeV8Adapter:
         spec: CommandSpec,
         *,
         cancel_event: threading.Event | None = None,
+        on_process_start: Callable[[subprocess.Popen[bytes]], None] | None = None,
     ) -> RunResult:
         exe = self._find_exe() or "node"
         nonce = secrets.token_hex(8)
@@ -209,6 +210,7 @@ class NodeV8Adapter:
                 timeout_ms=req.timeout_ms,
                 max_output_bytes=max(req.max_output_bytes, _BOOTSTRAP_OUTPUT_FLOOR),
                 cancel_event=cancel_event,
+                on_process_start=on_process_start,
             )
             # Slice user section on per-run nonce line boundaries so neither Node
             # bootstrap noise nor user JS literals can collide with markers.

@@ -180,6 +180,10 @@ class _GnuStyleAdapter:
     def languages(self) -> tuple[str, ...]:
         return ("c", "cpp")
 
+    @property
+    def demangler(self) -> Demangler | None:
+        return self._demangler
+
     def _resolve_driver(self, lang: str) -> str:
         if self._executable_override:
             return self._executable_override

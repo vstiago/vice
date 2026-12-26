@@ -7,9 +7,11 @@ disassembles it with ``spirv-dis``. Never executes shader code.
 from __future__ import annotations
 
 import shutil
+import subprocess
 import tempfile
 import threading
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from dataclasses import replace
 from pathlib import Path
 
 from vice_core.adapters.base import CompilerDescriptor
@@ -179,6 +181,7 @@ class SpirvAdapter:
         spec: CommandSpec,
         *,
         cancel_event: threading.Event | None = None,
+        on_process_start: Callable[[subprocess.Popen[bytes]], None] | None = None,
     ) -> RunResult:
         tools = self._resolve_tools(req.source_path)
         if tools is None:
@@ -221,8 +224,15 @@ class SpirvAdapter:
                 timeout_ms=req.timeout_ms,
                 max_output_bytes=req.max_output_bytes,
                 cancel_event=cancel_event,
+                on_process_start=on_process_start,
             )
-            if fe_res.exit_code != 0 or not spv_file.exists():
+            if (
+                fe_res.not_found
+                or fe_res.timed_out
+                or fe_res.cancelled
+                or fe_res.exit_code != 0
+                or not spv_file.exists()
+            ):
                 return fe_res
             dis_spec = CommandSpec(
                 argv=(dis_exe, str(spv_file)),
@@ -231,12 +241,22 @@ class SpirvAdapter:
                 cwd=tmpdir,
                 target="spirv",
             )
-            return run_command_spec(
+            remaining_ms = max(1000, req.timeout_ms - fe_res.compile_ms)
+            dis_res = run_command_spec(
                 dis_spec,
                 req.source_text,
-                timeout_ms=req.timeout_ms,
+                timeout_ms=remaining_ms,
                 max_output_bytes=req.max_output_bytes,
                 cancel_event=cancel_event,
+                on_process_start=on_process_start,
+            )
+            combined_stderr = "\n".join(
+                s for s in (fe_res.stderr.strip(), dis_res.stderr.strip()) if s
+            )
+            return replace(
+                dis_res,
+                stderr=combined_stderr,
+                compile_ms=fe_res.compile_ms + dis_res.compile_ms,
             )
 
     def parse_assembly(self, raw_text: str, req: CompileRequest) -> ParsedAssembly:

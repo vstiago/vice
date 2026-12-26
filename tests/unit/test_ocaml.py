@@ -58,6 +58,7 @@ def test_ocaml_execute_forwards_project_args_and_reads_asm(
         timeout_ms: int,
         max_output_bytes: int,
         cancel_event: object = None,
+        on_process_start: object = None,
     ) -> RunResult:
         captured.append(spec)
         src = Path(spec.argv[-1])
