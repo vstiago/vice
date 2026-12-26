@@ -91,8 +91,12 @@ def parse_preprocessed_output(
             in_system_header = is_builtin or ("3" in flags)
             if not in_system_header:
                 _flush_skipped()
-                cur_file_id = _file_id(fname)
-                cur_line = line_num
+                if line_num > 0:
+                    cur_file_id = _file_id(fname)
+                    cur_line = line_num
+                else:
+                    cur_file_id = None
+                    cur_line = None
             else:
                 cur_file_id = None
                 cur_line = None
@@ -119,8 +123,12 @@ def parse_preprocessed_output(
                 asm_line=len(out_lines) + 1,
                 text=text,
                 kind=kind,
-                source_file_id=cur_file_id,
-                source_line=cur_line if cur_file_id is not None else None,
+                source_file_id=cur_file_id if cur_line is not None and cur_line > 0 else None,
+                source_line=(
+                    cur_line
+                    if cur_file_id is not None and cur_line is not None and cur_line > 0
+                    else None
+                ),
             )
         )
         if cur_line is not None:
@@ -189,10 +197,15 @@ class PreprocessAdapter(ClangAdapter):
             default_lang=self._default_lang,
         )
         exe = self._resolve_driver(lang)
-        _, default_target = self._get_version_and_target(exe)
+        version, default_target = self._get_version_and_target(exe)
         combined = [*project_args, *req.extra_args]
+        if version or self._version_override:
+            is_clang = self._is_clang(version=version, exe=exe)
+        else:
+            is_clang = "clang" in Path(exe).stem.lower()
+        no_color = "-fno-color-diagnostics" if is_clang else "-fdiagnostics-color=never"
 
-        argv: list[str] = [exe, "-E", "-fno-color-diagnostics"]
+        argv: list[str] = [exe, "-E", no_color]
         source_dir: str | None = None
         if req.source_path:
             parent = Path(req.source_path).parent

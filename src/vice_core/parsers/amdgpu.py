@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 
-from vice_core.demangle import Demangler, is_mangled
+from vice_core.demangle import Demangler, get_default_demangler, is_mangled
 from vice_core.parsers._common import (
     ParsedAssembly,
     build_file_table,
@@ -121,9 +121,14 @@ def parse_amdgpu_assembly(
         m_loc = _LOC_RE.match(stripped)
         if m_loc is not None:
             cur_file = int(m_loc.group("file"), 10)
-            cur_line = int(m_loc.group("line"), 10)
-            col_str = m_loc.group("col")
-            cur_col = int(col_str, 10) if col_str is not None else None
+            line_num = int(m_loc.group("line"), 10)
+            if line_num > 0:
+                cur_line = line_num
+                col_str = m_loc.group("col")
+                cur_col = int(col_str, 10) if col_str is not None else None
+            else:
+                cur_line = None
+                cur_col = None
             continue
 
         m_lbl = _LABEL_RE.match(stripped)
@@ -147,8 +152,9 @@ def parse_amdgpu_assembly(
     files, raw_to_idx = build_file_table(raw_files, primary_file)
 
     demangled_map: dict[str, str] = {}
-    if demangle and demangler is not None and demangle_candidates:
-        demangled_map = demangler.demangle_many(demangle_candidates)
+    if demangle and demangle_candidates:
+        svc = demangler if demangler is not None else get_default_demangler()
+        demangled_map = svc.demangle_many(demangle_candidates)
 
     lines: list[AsmLine] = []
     for text, kind, r_fid, s_line, s_col in entries:
@@ -157,7 +163,8 @@ def parse_amdgpu_assembly(
             if sym in demangled_map and demangled_map[sym] != sym:
                 text = f"{demangled_map[sym]}:"
         mapped_fid = raw_to_idx.get(r_fid) if r_fid is not None else None
-        if mapped_fid is None:
+        if mapped_fid is None or s_line is None or s_line < 1:
+            mapped_fid = None
             s_line = None
             s_col = None
         lines.append(

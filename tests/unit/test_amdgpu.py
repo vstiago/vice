@@ -17,7 +17,9 @@ FX = Path(__file__).resolve().parents[1] / "fixtures" / "amdgpu" / "sample.s"
 
 
 def test_parse_amdgpu_fixture() -> None:
-    parsed = parse_amdgpu_assembly(FX.read_text(encoding="utf-8"), primary_file="kernel.hip")
+    parsed = parse_amdgpu_assembly(
+        FX.read_text(encoding="utf-8"), primary_file="kernel.hip", demangle=False
+    )
     assert parsed.files == ("kernel.hip",)
     labels = [ln.text for ln in parsed.lines if ln.kind == "label"]
     insns = [ln for ln in parsed.lines if ln.kind == "instruction"]
