@@ -363,6 +363,20 @@ _COMPILE_DB_REL_CANDIDATES: tuple[str, ...] = (
 )
 
 
+def _has_symlink_subdir(base: Path, target: Path) -> bool:
+    """Return True if any intermediate directory between ``base`` and ``target`` is a symlink."""
+    try:
+        rel = target.relative_to(base)
+    except ValueError:
+        return True
+    cur = base
+    for part in rel.parts[:-1]:
+        cur = cur / part
+        if is_symlink_path(cur):
+            return True
+    return False
+
+
 def find_all_compile_commands(start_path: Path) -> list[Path]:
     """Walk upward from ``start_path`` to locate all ``compile_commands.json`` files."""
     cur = start_path.resolve()
@@ -371,7 +385,9 @@ def find_all_compile_commands(start_path: Path) -> list[Path]:
     found: list[Path] = []
     seen: set[str] = set()
 
-    def _add(cand: Path) -> None:
+    def _add(cand: Path, base: Path) -> None:
+        if _has_symlink_subdir(base, cand):
+            return
         if cand.is_file():
             key = canonical_key(cand)
             if key not in seen:
@@ -380,12 +396,13 @@ def find_all_compile_commands(start_path: Path) -> list[Path]:
 
     for parent in (cur, *cur.parents):
         for rel in _COMPILE_DB_REL_CANDIDATES:
-            _add(parent / rel)
-        out_build = parent / "out" / "build"
-        if out_build.is_dir():
+            _add(parent / rel, parent)
+        out_dir = parent / "out"
+        out_build = out_dir / "build"
+        if not is_symlink_path(out_dir) and not is_symlink_path(out_build) and out_build.is_dir():
             for child in sorted(out_build.iterdir()):
-                if child.is_dir():
-                    _add(child / "compile_commands.json")
+                if not is_symlink_path(child) and child.is_dir():
+                    _add(child / "compile_commands.json", parent)
     return found
 
 
@@ -486,6 +503,7 @@ def compile_db_rsp_roots(db_path: Path) -> tuple[Path, ...]:
     ``directory`` field is deliberately NOT a root: it is controlled by the DB
     content and could name ``/``.
     """
+    db_path = db_path.resolve()
     parent = db_path.parent
     roots = [parent]
     posix = db_path.as_posix()

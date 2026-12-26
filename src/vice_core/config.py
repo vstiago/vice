@@ -25,9 +25,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, TypeVar, cast
 
+from vice_core._fs import PathConfinementError, sha256_regular_file_nofollow
 from vice_core._fs import is_symlink_path as is_symlink_path
 from vice_core._fs import read_regular_file_nofollow as read_regular_file_nofollow
 from vice_core.schema import VALID_INPUT_MODES, VALID_OUTPUT_MODES, InputMode, OutputMode
+
+MAX_TRUST_FILE_BYTES: int = 256 * 1024 * 1024
 
 ParserPreset = Literal["gas", "llvm-ir", "passthrough"]
 VALID_PARSER_PRESETS: frozenset[str] = frozenset({"gas", "llvm-ir", "passthrough"})
@@ -308,14 +311,17 @@ class WorkspaceTrustStore:
 
     def trust(self, config_file: Path) -> str:
         """Record ``config_file``'s current SHA-256 hash as trusted and return the digest."""
-        if is_symlink_path(config_file):
-            raise SecurityBoundaryError(
-                f"Refusing to trust a symlinked config file: {config_file} "
-                "(trust the real file instead)"
-            )
-        if not config_file.is_file():
-            raise FileNotFoundError(f"Cannot trust missing file: {config_file}")
-        digest = file_sha256(config_file)
+        try:
+            digest = sha256_regular_file_nofollow(config_file, max_bytes=MAX_TRUST_FILE_BYTES)
+        except PathConfinementError as exc:
+            if exc.reason == "symlink":
+                raise SecurityBoundaryError(
+                    f"Refusing to trust a symlinked config file: {config_file} "
+                    "(trust the real file instead)"
+                ) from exc
+            if exc.reason == "not_accessible" and isinstance(exc.__cause__, FileNotFoundError):
+                raise FileNotFoundError(f"Cannot trust missing file: {config_file}") from exc
+            raise SecurityBoundaryError(f"Refusing to trust {config_file}: {exc}") from exc
         with self._file_lock():
             entries = self._load(strict=True)
             entries[canonical_key(config_file)] = digest

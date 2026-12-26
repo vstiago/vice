@@ -100,7 +100,21 @@ class PythonAstAdapter:
                 raw_bytes=0,
             )
         try:
-            text = format_python_ast_to_text(req.source_text, filename=filename)
+            text = format_python_ast_to_text(
+                req.source_text,
+                filename=filename,
+                max_nodes=max(1, req.max_lines) + 1,
+                cancel_event=cancel_event,
+            )
+        except InterruptedError:
+            return RunResult(
+                exit_code=-1,
+                stdout="",
+                stderr="Compilation cancelled",
+                compile_ms=int((time.perf_counter() - start) * 1000),
+                raw_bytes=0,
+                cancelled=True,
+            )
         except SyntaxError as exc:
             err_file = exc.filename or filename
             line = exc.lineno if exc.lineno and exc.lineno >= 1 else 1

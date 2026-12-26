@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import math
 import os
-import re
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,6 +19,7 @@ from vice_core._fs import (
     confine_regular_file,
     read_regular_file_nofollow_strict,
 )
+from vice_core._md import md_code as _md_code
 from vice_core.adapters.base import CompilerAdapter, is_safe_for_untrusted
 from vice_core.binary_size import (
     BinarySizeError,
@@ -50,7 +50,6 @@ _ALLOWED_DIFF_KEYS = frozenset(
 _ALLOWED_SIZE_KEYS = frozenset({"base", "candidate", "alloc_only", "fail_on_growth_pct"})
 _MAX_MANIFEST_BYTES = 1 * 1024 * 1024  # 1 MiB cap
 _MAX_SOURCE_BYTES = 8 * 1024 * 1024  # 8 MiB cap
-_BACKTICK_RUN_RE = re.compile(r"`+")
 
 
 class CiManifestError(ValueError):
@@ -133,16 +132,6 @@ class CiCheckResult:
             ],
             "errors": list(self.errors),
         }
-
-
-def _md_code(value: str) -> str:
-    """Render an inline Markdown code span safe against backtick/HTML-comment breakout."""
-    cleaned = value.replace("\r", " ").replace("\n", " ")
-    cleaned = cleaned.replace("<!--", "<\\!--").replace("-->", "--\\>")
-    runs = [len(m.group(0)) for m in _BACKTICK_RUN_RE.finditer(cleaned)]
-    fence = "`" * (max(runs, default=0) + 1)
-    pad = " " if cleaned.startswith("`") or cleaned.endswith("`") else ""
-    return f"{fence}{pad}{cleaned}{pad}{fence}"
 
 
 def _confine_regular_file(raw_path: str | Path, workspace_root: Path, *, label: str) -> Path:

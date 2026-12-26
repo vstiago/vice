@@ -5,8 +5,10 @@ from __future__ import annotations
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from dataclasses import replace
 from pathlib import Path
 
 from vice_core.adapters.base import CompilerDescriptor
@@ -17,6 +19,7 @@ from vice_core.parsers.diagnostics import parse_diagnostics as parse_stderr_diag
 from vice_core.parsers.gas import ParsedAssembly
 from vice_core.parsers.masm import parse_masm_assembly
 from vice_core.process_utils import creation_flags
+from vice_core.runner import RunResult, run_command_spec
 from vice_core.schema import CommandSpec, CompileRequest, CompilerInfo, Diagnostic
 
 _MSVC_CACHE_LOCK = threading.Lock()
@@ -152,6 +155,37 @@ class MsvcAdapter:
             target=self._target,
             template_indices=(4, len(argv) - 1),
         )
+
+    def execute(
+        self,
+        req: CompileRequest,
+        spec: CommandSpec,
+        *,
+        cancel_event: threading.Event | None = None,
+        on_process_start: Callable[[subprocess.Popen[bytes]], None] | None = None,
+    ) -> RunResult:
+        with tempfile.TemporaryDirectory(prefix="vice_msvc_", ignore_cleanup_errors=True) as tmpdir:
+            obj_path = str(Path(tmpdir) / "source.obj")
+            argv_list = list(spec.argv)
+            try:
+                insert_pos = argv_list.index("/Fa{output}") + 1
+            except ValueError:
+                insert_pos = len(argv_list) - 1 if argv_list else 0
+            argv_list.insert(insert_pos, f"/Fo{obj_path}")
+            new_indices: tuple[int, ...] | None = None
+            if spec.template_indices is not None:
+                new_indices = tuple(
+                    idx + 1 if idx >= insert_pos else idx for idx in spec.template_indices
+                )
+            run_spec = replace(spec, argv=tuple(argv_list), template_indices=new_indices)
+            return run_command_spec(
+                run_spec,
+                req.source_text,
+                timeout_ms=req.timeout_ms,
+                max_output_bytes=req.max_output_bytes,
+                cancel_event=cancel_event,
+                on_process_start=on_process_start,
+            )
 
     def parse_assembly(self, raw_text: str, req: CompileRequest) -> ParsedAssembly:
         return parse_masm_assembly(

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import dis
 import re
+import threading
 import types
 from collections.abc import Sequence
 
@@ -50,9 +51,17 @@ def _emit_code_object(
     *,
     seen: set[int],
     depth: int = 0,
+    max_lines: int | None = None,
+    cancel_event: threading.Event | None = None,
+    _emitted: list[int] | None = None,
 ) -> None:
+    if cancel_event is not None and cancel_event.is_set():
+        raise InterruptedError("Compilation cancelled")
     obj_id = id(code_obj)
     if obj_id in seen or depth > 32:
+        return
+    emitted = _emitted if _emitted is not None else [0]
+    if max_lines is not None and emitted[0] >= max_lines:
         return
     seen.add(obj_id)
 
@@ -64,9 +73,14 @@ def _emit_code_object(
         out_lines.append(f"{qualname}: ; @line {first_line}")
     else:
         out_lines.append(f"{qualname}:")
+    emitted[0] += 1
 
     last_line: int | None = None
     for instr in dis.Bytecode(code_obj):
+        if cancel_event is not None and cancel_event.is_set():
+            raise InterruptedError("Compilation cancelled")
+        if max_lines is not None and emitted[0] >= max_lines:
+            return
         lineno: int | None = None
         col: int | None = None
         positions = getattr(instr, "positions", None)
@@ -88,12 +102,23 @@ def _emit_code_object(
         else:
             loc_prefix = "-"
         out_lines.append(f"  {loc_prefix} | {_format_instruction(instr)}")
+        emitted[0] += 1
 
     # Recursively emit nested functions, classes, lambdas, and comprehensions.
     for const in code_obj.co_consts:
+        if max_lines is not None and emitted[0] >= max_lines:
+            return
         if isinstance(const, types.CodeType):
             out_lines.append("")
-            _emit_code_object(const, out_lines, seen=seen, depth=depth + 1)
+            _emit_code_object(
+                const,
+                out_lines,
+                seen=seen,
+                depth=depth + 1,
+                max_lines=max_lines,
+                cancel_event=cancel_event,
+                _emitted=emitted,
+            )
 
 
 def disassemble_python_to_text(
@@ -101,18 +126,29 @@ def disassemble_python_to_text(
     *,
     filename: str = "<stdin>",
     optimize: int = 0,
+    max_lines: int | None = None,
+    cancel_event: threading.Event | None = None,
 ) -> str:
     """Statically compile and disassemble Python source to annotated text.
 
     Raises ``SyntaxError`` (including ``IndentationError``) on invalid Python.
     Never executes any user code.
     """
+    if cancel_event is not None and cancel_event.is_set():
+        raise InterruptedError("Compilation cancelled")
     code_obj = compile(source_text, filename, "exec", optimize=optimize)
     lines: list[str] = [
         f"; file: {filename}",
         f"; optimize: {optimize}",
     ]
-    _emit_code_object(code_obj, lines, seen=set())
+    _emit_code_object(
+        code_obj,
+        lines,
+        seen=set(),
+        max_lines=max_lines,
+        cancel_event=cancel_event,
+        _emitted=[0],
+    )
     return "\n".join(lines) + "\n"
 
 

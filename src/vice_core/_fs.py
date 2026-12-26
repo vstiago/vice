@@ -6,6 +6,7 @@ Stdlib only; cross-platform (Linux, macOS, Windows).
 from __future__ import annotations
 
 import errno
+import hashlib
 import os
 import stat
 from pathlib import Path
@@ -93,14 +94,8 @@ def confine_regular_file(
     return resolved, st
 
 
-def read_regular_file_nofollow_strict(path: Path, *, max_bytes: int) -> bytes:
-    """Read ``path`` as a regular, non-symlink file of at most ``max_bytes``.
-
-    The final component is checked with ``lstat`` and opened with ``O_NOFOLLOW``
-    (and ``O_BINARY`` on Windows) where the platform provides it; the opened
-    descriptor must be the same regular file ``(st_ino, st_dev)`` that was
-    ``lstat``-ed. Raises :class:`PathConfinementError` on failure.
-    """
+def _open_regular_file_nofollow(path: Path, *, max_bytes: int | None) -> tuple[int, os.stat_result]:
+    """Open ``path`` safely with ``O_NOFOLLOW`` and verify it matches ``lstat``."""
     try:
         lst = os.lstat(path)
     except OSError as exc:
@@ -109,7 +104,7 @@ def read_regular_file_nofollow_strict(path: Path, *, max_bytes: int) -> bytes:
         raise PathConfinementError("symlink", f"Symlinked file disallowed: {path.name}")
     if not stat.S_ISREG(lst.st_mode):
         raise PathConfinementError("not_regular", f"Not a regular file: {path.name}")
-    if lst.st_size > max_bytes:
+    if max_bytes is not None and lst.st_size > max_bytes:
         raise PathConfinementError(
             "too_large",
             f"File exceeds {max_bytes} byte limit ({lst.st_size} bytes): {path.name}",
@@ -136,11 +131,27 @@ def read_regular_file_nofollow_strict(path: Path, *, max_bytes: int) -> bytes:
             raise PathConfinementError("not_regular", f"Not a regular file: {path.name}")
         if (lst.st_ino or fst.st_ino) and (lst.st_ino, lst.st_dev) != (fst.st_ino, fst.st_dev):
             raise PathConfinementError("changed", f"File changed while opening: {path.name}")
-        if fst.st_size > max_bytes:
+        if max_bytes is not None and fst.st_size > max_bytes:
             raise PathConfinementError(
                 "too_large",
                 f"File exceeds {max_bytes} byte limit ({fst.st_size} bytes): {path.name}",
             )
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd, fst
+
+
+def read_regular_file_nofollow_strict(path: Path, *, max_bytes: int) -> bytes:
+    """Read ``path`` as a regular, non-symlink file of at most ``max_bytes``.
+
+    The final component is checked with ``lstat`` and opened with ``O_NOFOLLOW``
+    (and ``O_BINARY`` on Windows) where the platform provides it; the opened
+    descriptor must be the same regular file ``(st_ino, st_dev)`` that was
+    ``lstat``-ed. Raises :class:`PathConfinementError` on failure.
+    """
+    fd, _fst = _open_regular_file_nofollow(path, max_bytes=max_bytes)
+    try:
         chunks: list[bytes] = []
         total = 0
         while True:
@@ -155,6 +166,37 @@ def read_regular_file_nofollow_strict(path: Path, *, max_bytes: int) -> bytes:
                 )
             chunks.append(chunk)
         return b"".join(chunks)
+    except PathConfinementError:
+        raise
+    except OSError as exc:
+        raise PathConfinementError("not_accessible", f"Error reading file: {path.name}") from exc
+    finally:
+        os.close(fd)
+
+
+def sha256_regular_file_nofollow(path: Path, *, max_bytes: int | None = None) -> str:
+    """Stream-hash ``path`` with SHA-256 via a single ``O_NOFOLLOW`` file descriptor.
+
+    Avoids buffering large files (e.g. ``compile_commands.json``) in memory while
+    still rejecting symlinks, non-regular files, inode swaps, and oversized inputs.
+    """
+    fd, _fst = _open_regular_file_nofollow(path, max_bytes=max_bytes)
+    h = hashlib.sha256()
+    try:
+        total = 0
+        while True:
+            read_sz = 65536 if max_bytes is None else min(65536, max(1, max_bytes - total + 1))
+            chunk = os.read(fd, read_sz)
+            if not chunk:
+                break
+            total += len(chunk)
+            if max_bytes is not None and total > max_bytes:
+                raise PathConfinementError(
+                    "too_large",
+                    f"File exceeds {max_bytes} byte limit: {path.name}",
+                )
+            h.update(chunk)
+        return h.hexdigest()
     except PathConfinementError:
         raise
     except OSError as exc:

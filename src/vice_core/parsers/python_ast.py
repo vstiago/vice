@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ast
 import re
+import threading
 
 from vice_core.parsers.gas import ParsedAssembly
 from vice_core.schema import AsmLine, LineKind, LineMappings
@@ -45,8 +46,21 @@ def _node_header(node: ast.AST) -> str:
     return cls_name
 
 
-def _walk_ast(node: ast.AST, out: list[str], *, depth: int = 0) -> None:
+def _walk_ast(
+    node: ast.AST,
+    out: list[str],
+    *,
+    depth: int = 0,
+    max_nodes: int | None = None,
+    cancel_event: threading.Event | None = None,
+    _emitted: list[int] | None = None,
+) -> None:
+    if cancel_event is not None and cancel_event.is_set():
+        raise InterruptedError("Compilation cancelled")
     if depth > 48:
+        return
+    emitted = _emitted if _emitted is not None else [0]
+    if max_nodes is not None and emitted[0] >= max_nodes:
         return
     lineno = getattr(node, "lineno", None)
     col_offset = getattr(node, "col_offset", None)
@@ -63,19 +77,44 @@ def _walk_ast(node: ast.AST, out: list[str], *, depth: int = 0) -> None:
     kind_tag = "L" if is_label else "I"
     indent = "" if is_label and depth <= 1 else ("  " * depth)
     out.append(f"{loc} | {kind_tag} | {indent}{_node_header(node)}")
+    emitted[0] += 1
 
     for child in ast.iter_child_nodes(node):
+        if max_nodes is not None and emitted[0] >= max_nodes:
+            return
         # Skip empty marker nodes (Load, Store, Mult, Add, etc.) already inlined above.
         if not list(ast.iter_child_nodes(child)) and not getattr(child, "_fields", ()):
             continue
-        _walk_ast(child, out, depth=depth + 1)
+        _walk_ast(
+            child,
+            out,
+            depth=depth + 1,
+            max_nodes=max_nodes,
+            cancel_event=cancel_event,
+            _emitted=emitted,
+        )
 
 
-def format_python_ast_to_text(source_text: str, *, filename: str = "<stdin>") -> str:
+def format_python_ast_to_text(
+    source_text: str,
+    *,
+    filename: str = "<stdin>",
+    max_nodes: int | None = None,
+    cancel_event: threading.Event | None = None,
+) -> str:
     """Statically parse Python source into annotated AST lines (never executes code)."""
+    if cancel_event is not None and cancel_event.is_set():
+        raise InterruptedError("Compilation cancelled")
     tree = ast.parse(source_text, filename=filename)
     lines: list[str] = [f"; file: {filename}"]
-    _walk_ast(tree, lines, depth=0)
+    _walk_ast(
+        tree,
+        lines,
+        depth=0,
+        max_nodes=max_nodes,
+        cancel_event=cancel_event,
+        _emitted=[0],
+    )
     return "\n".join(lines) + "\n"
 
 
