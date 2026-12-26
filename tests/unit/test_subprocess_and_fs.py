@@ -119,8 +119,14 @@ class TestFsConfinement:
         assert exc_info.value.reason == "changed"
 
     def test_config_reexports_fs_helpers(self) -> None:
+        assert not hasattr(config, "__all__")
         assert config.is_symlink_path is _fs.is_symlink_path
         assert config.read_regular_file_nofollow is _fs.read_regular_file_nofollow
+        assert hasattr(config, "WorkspaceTrustStore")
+        assert hasattr(config, "SecurityBoundaryError")
+        # Public non-underscore names are not hidden by a narrow __all__.
+        assert "WorkspaceTrustStore" in dir(config)
+        assert "SecurityBoundaryError" in dir(config)
 
 
 class TestRunCapturedSubprocess:
@@ -285,21 +291,70 @@ class TestSingleProcessTreeOwnership:
 
         job = _ActiveJob(request_id=1, pane_id="pane-1")
 
+        timers: list[threading.Timer] = []
+
         def _on_start(proc: subprocess.Popen[bytes]) -> None:
             job.attach_process(proc)
             # Trigger cancellation while the process is active and registered.
-            threading.Timer(0.05, job.cancel).start()
+            timer = threading.Timer(0.05, job.cancel)
+            timers.append(timer)
+            timer.start()
 
-        res = runner.run_captured_subprocess(
-            [sys.executable, "-c", "import time; time.sleep(10)"],
-            timeout_ms=5000,
-            cancel_event=job.cancel_event,
-            on_process_start=_on_start,
-        )
+        try:
+            res = runner.run_captured_subprocess(
+                [sys.executable, "-c", "import time; time.sleep(10)"],
+                timeout_ms=5000,
+                cancel_event=job.cancel_event,
+                on_process_start=_on_start,
+            )
+        finally:
+            for timer in timers:
+                timer.cancel()
         assert res.cancelled is True
         assert len(created) == 1
         assert killed
         assert proctree._ACTIVE_TREES == {}
+
+    def test_process_tree_kill_after_close_is_noop(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        calls: list[str] = []
+
+        class FakeProc:
+            def __init__(self) -> None:
+                self.pid = 424242
+
+            def poll(self) -> int | None:
+                return None
+
+            def wait(self, timeout: float | None = None) -> int:
+                return 0
+
+            def kill(self) -> None:
+                calls.append("proc.kill")
+
+        monkeypatch.setattr(os, "killpg", lambda *_a: calls.append("killpg"), raising=False)
+        monkeypatch.setattr(
+            subprocess,
+            "run",
+            lambda *_a, **_k: calls.append("taskkill"),
+        )
+
+        # POSIX path
+        monkeypatch.setattr(proctree.sys, "platform", "linux")
+        posix_tree = proctree.ProcessTree(FakeProc())  # type: ignore[arg-type]
+        posix_tree.close()
+        posix_tree.kill()
+        assert calls == []
+
+        # Windows path (must not fall through to taskkill.exe after close)
+        monkeypatch.setattr(proctree.sys, "platform", "win32")
+        win_tree = proctree.ProcessTree.__new__(proctree.ProcessTree)
+        win_tree.proc = FakeProc()  # type: ignore[assignment]
+        win_tree._job_lock = threading.Lock()
+        win_tree._closed = False
+        win_tree._job = None
+        win_tree.close()
+        win_tree.kill()
+        assert calls == []
 
     def test_kill_registered_tree_fallback_without_creating_tree(
         self, monkeypatch: pytest.MonkeyPatch

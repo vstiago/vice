@@ -12,6 +12,7 @@ import pytest
 from vice_core import binary_inspect, cli
 from vice_core.parsers.debug_lines import parse_dwarfdump_debug_line
 from vice_core.rpc import RpcServer
+from vice_core.runner import CapturedRun
 from vice_core.schema import AsmLine
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "debug_lines"
@@ -49,9 +50,7 @@ def test_cli_inspect_json_and_rpc_validation(
     objdump_out = (FIXTURES / "objdump_lines.txt").read_text(encoding="utf-8")
     dwarfdump_out = (FIXTURES / "elf_dwarf5.dwarfdump.txt").read_text(encoding="utf-8")
 
-    def fake_run(argv: list[str], **_: Any) -> Any:
-        from vice_core.runner import CapturedRun
-
+    def fake_run(argv: list[str], **_: Any) -> CapturedRun:
         exe = Path(argv[0]).name
         out = dwarfdump_out if "dwarfdump" in exe else objdump_out
         return CapturedRun(exit_code=0, stdout_bytes=out.encode("utf-8"), stderr_bytes=b"")
@@ -103,9 +102,7 @@ def test_cli_inspect_json_and_rpc_validation(
     # --no-debug-lines skips dwarfdump/pdbutil completely.
     called_tools: list[str] = []
 
-    def track_run(argv: list[str], **_: Any) -> Any:
-        from vice_core.runner import CapturedRun
-
+    def track_run(argv: list[str], **_: Any) -> CapturedRun:
         called_tools.append(Path(argv[0]).name)
         return CapturedRun(exit_code=0, stdout_bytes=objdump_out.encode("utf-8"), stderr_bytes=b"")
 
@@ -137,9 +134,7 @@ def test_load_debug_line_table_and_mcp_block_symlinked_sibling_pdb(
 
     invoked: list[list[str]] = []
 
-    def spy_run(argv: list[str], **_: Any) -> Any:
-        from vice_core.runner import CapturedRun
-
+    def spy_run(argv: list[str], **_: Any) -> CapturedRun:
         invoked.append(argv)
         return CapturedRun(exit_code=0, stdout_bytes=b"", stderr_bytes=b"")
 

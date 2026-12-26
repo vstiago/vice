@@ -35,8 +35,9 @@ def test_load_profile_rejects_escape_symlink_and_oversized(tmp_path: Path) -> No
     # 3. Oversized text file.
     big = ws / "big.csv"
     big.write_text("symbol,offset,samples\n" + ("fn,0x0,1\n" * 50), encoding="utf-8")
-    with pytest.raises(ProfileSecurityError, match="byte limit"):
+    with pytest.raises(ProfileSecurityError, match="byte limit") as exc_info:
         load_profile_file(big, workspace_root=ws, max_bytes=100)
+    assert str(exc_info.value).count(str(big)) == 1
 
 
 def test_load_perf_data_uses_script_only_never_record(
