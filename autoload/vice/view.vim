@@ -472,7 +472,12 @@ function! vice#view#toggle_metrics() abort
     call vice#compat#notify('No active vice session for current buffer.', 'warn')
     return 0
   endif
-  let l:sess.show_metrics = !get(l:sess, 'show_metrics', 0)
+  let l:next = !get(l:sess, 'show_metrics', 0)
+  if l:next && !vice#compat#has_virtual_text()
+    call vice#compat#notify('Inline instruction counts require Neovim or Vim 9.0.0185+ virtual text support.', 'warn')
+    return 0
+  endif
+  let l:sess.show_metrics = l:next
   call vice#view#render_metrics(l:sess)
   call vice#compat#notify('Inline instruction counts ' . (l:sess.show_metrics ? 'enabled' : 'disabled'), 'info')
   return l:sess.show_metrics
@@ -971,6 +976,15 @@ function! vice#view#on_compile_response(src_bufnr, pane_id, sent_tick, err, res,
   endif
 endfunction
 
+function! s:to_int(val, default) abort
+  if type(a:val) == v:t_number
+    return a:val
+  elseif type(a:val) == v:t_string
+    return str2nr(a:val)
+  endif
+  return a:default
+endfunction
+
 function! s:safe_move_win_cursor(winid, bufnr, target_line) abort
   if a:winid <= 0 || !bufexists(a:bufnr) || a:target_line < 1
     return
@@ -1017,6 +1031,15 @@ function! vice#view#on_cursor_moved(bufnr) abort
           call s:safe_move_win_cursor(l:winid, l:pane.dst_bufnr, l:targets[0])
         endif
       endfor
+      let l:ibuf = vice#core#get_inspect_buf(l:sess.src_bufnr)
+      if l:ibuf > 0 && bufexists(l:ibuf)
+        let l:imaps = getbufvar(l:ibuf, 'vice_inspect_mappings', {})
+        let l:is2a = type(l:imaps) == v:t_dict ? get(l:imaps, 'source_to_asm', {}) : {}
+        let l:itargets = get(l:is2a, l:line_key, [])
+        if !empty(l:itargets)
+          call s:safe_move_win_cursor(bufwinid(l:ibuf), l:ibuf, l:itargets[0])
+        endif
+      endif
     else
       " Mirror -> sync back to primary source buffer (only when file_id == 0).
       let l:pane = vice#core#get_pane_for_buf(a:bufnr)
@@ -1026,7 +1049,7 @@ function! vice#view#on_cursor_moved(bufnr) abort
       let l:a2s = get(get(l:pane.last_result, 'mappings', {}), 'asm_to_source', {})
       let l:loc = get(l:a2s, string(l:cur_line), {})
       if type(l:loc) == v:t_dict && get(l:loc, 'file_id', -1) == 0
-        let l:src_line = get(l:loc, 'line', 0)
+        let l:src_line = s:to_int(get(l:loc, 'line', 0), 0)
         if l:src_line >= 1
           let l:src_winid = bufwinid(l:sess.src_bufnr)
           call s:safe_move_win_cursor(l:src_winid, l:sess.src_bufnr, l:src_line)
@@ -1036,6 +1059,61 @@ function! vice#view#on_cursor_moved(bufnr) abort
   finally
     let s:syncing = 0
   endtry
+endfunction
+
+function! vice#view#on_src_inspect_cursor_moved(src_bufnr) abort
+  if bufnr('%') != a:src_bufnr || s:syncing || !get(g:, 'vice_sync_cursor', 1)
+    return
+  endif
+  if !empty(vice#core#get_session(a:src_bufnr))
+    return
+  endif
+  let l:ibuf = vice#core#get_inspect_buf(a:src_bufnr)
+  if l:ibuf <= 0 || !bufexists(l:ibuf)
+    return
+  endif
+  let l:imaps = getbufvar(l:ibuf, 'vice_inspect_mappings', {})
+  let l:is2a = type(l:imaps) == v:t_dict ? get(l:imaps, 'source_to_asm', {}) : {}
+  let l:itargets = get(l:is2a, string(line('.')), [])
+  if !empty(l:itargets)
+    let l:target_line = s:to_int(l:itargets[0], 0)
+    if l:target_line >= 1
+      let s:syncing = 1
+      try
+        call s:safe_move_win_cursor(bufwinid(l:ibuf), l:ibuf, l:target_line)
+      finally
+        let s:syncing = 0
+      endtry
+    endif
+  endif
+endfunction
+
+function! vice#view#on_inspect_cursor_moved(bufnr) abort
+  if bufnr('%') != a:bufnr || !bufexists(a:bufnr)
+    return
+  endif
+  call vice#view#highlight_reg_under_cursor(a:bufnr)
+  if s:syncing || !get(g:, 'vice_sync_cursor', 1)
+    return
+  endif
+  let l:src_bufnr = getbufvar(a:bufnr, 'vice_inspect_src_bufnr', -1)
+  if l:src_bufnr <= 0 || !bufexists(l:src_bufnr)
+    return
+  endif
+  let l:mappings = getbufvar(a:bufnr, 'vice_inspect_mappings', {})
+  let l:a2s = type(l:mappings) == v:t_dict ? get(l:mappings, 'asm_to_source', {}) : {}
+  let l:loc = get(l:a2s, string(line('.')), {})
+  if type(l:loc) == v:t_dict && get(l:loc, 'file_id', -1) == 0
+    let l:src_line = s:to_int(get(l:loc, 'line', 0), 0)
+    if l:src_line >= 1
+      let s:syncing = 1
+      try
+        call s:safe_move_win_cursor(bufwinid(l:src_bufnr), l:src_bufnr, l:src_line)
+      finally
+        let s:syncing = 0
+      endtry
+    endif
+  endif
 endfunction
 
 function! vice#view#refresh_snapshot_diff(sess, pane) abort
@@ -1190,6 +1268,12 @@ function! vice#view#explain_opcode(query) abort
         let l:comp_id = l:comp_info.id
       endif
       let l:target = get(l:comp_info, 'target', '')
+    endif
+  endif
+  if empty(l:target)
+    let l:itarget = getbufvar(l:cur_buf, 'vice_inspect_target', '')
+    if type(l:itarget) == v:t_string && !empty(l:itarget)
+      let l:target = l:itarget
     endif
   endif
 
@@ -1354,7 +1438,12 @@ function! vice#view#render_jumps(pane) abort
 endfunction
 
 function! vice#view#toggle_jumps() abort
-  let g:vice_show_jumps = get(g:, 'vice_show_jumps', 0) ? 0 : 1
+  let l:next = get(g:, 'vice_show_jumps', 0) ? 0 : 1
+  if l:next && !vice#compat#has_virtual_text()
+    call vice#compat#notify('CFG jump arrows require Neovim or Vim 9.0.0185+ virtual text support.', 'warn')
+    return 0
+  endif
+  let g:vice_show_jumps = l:next
   for l:sess in values(vice#core#all_sessions())
     for l:p in values(l:sess.mirrors)
       call vice#view#render_jumps(l:p)
@@ -1542,7 +1631,12 @@ function! vice#view#render_inlined(pane) abort
 endfunction
 
 function! vice#view#toggle_inlined() abort
-  let g:vice_show_inlined = get(g:, 'vice_show_inlined', 0) ? 0 : 1
+  let l:next = get(g:, 'vice_show_inlined', 0) ? 0 : 1
+  if l:next && !vice#compat#has_virtual_text()
+    call vice#compat#notify('Inlined-function annotations require Neovim or Vim 9.0.0185+ virtual text support.', 'warn')
+    return 0
+  endif
+  let g:vice_show_inlined = l:next
   for l:sess in values(vice#core#all_sessions())
     for l:p in values(l:sess.mirrors)
       call vice#view#render_inlined(l:p)
@@ -1567,8 +1661,11 @@ function! vice#view#goto_inlined_source() abort
     call vice#compat#notify('No source mapping on current assembly line.', 'info')
     return 0
   endif
-  let l:fid = get(l:loc, 'file_id', 0)
-  let l:sline = get(l:loc, 'line', 1)
+  let l:fid = s:to_int(get(l:loc, 'file_id', 0), -1)
+  let l:sline = s:to_int(get(l:loc, 'line', 1), 0)
+  if l:sline < 1
+    let l:sline = 1
+  endif
   let l:files = get(l:pane.last_result, 'files', [])
   if l:fid < 0 || l:fid >= len(l:files)
     return 0
