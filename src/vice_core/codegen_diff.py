@@ -13,6 +13,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from vice_core._md import md_code
 from vice_core.adapters.base import CompilerAdapter
 from vice_core.config import WorkspaceTrustStore
 from vice_core.diff import SemanticDiffResult, semantic_diff
@@ -537,14 +538,14 @@ def _fmt_signed_int(val: int) -> str:
 def format_markdown_report(res: CodegenDiffResult) -> str:
     """Render a clean GitHub PR-ready Markdown summary table for ``vice diff``."""
     if not res.ok or res.left_metrics is None or res.right_metrics is None:
-        return f"### vice Codegen Diff: ERROR\n\n`{res.error or 'Unknown error'}`\n"
+        return f"### vice Codegen Diff: ERROR\n\n{md_code(res.error or 'Unknown error')}\n"
 
     status = "REGRESSION DETECTED" if res.regressed else "PASS"
     flags_str = " ".join(res.args) if res.args else "(default)"
     lines = [
-        f"### vice Codegen Diff — `{res.compiler}` `{flags_str}` ({status})",
+        f"### vice Codegen Diff — {md_code(res.compiler)} {md_code(flags_str)} ({status})",
         "",
-        f"| Metric | `{res.left_label}` | `{res.right_label}` | Delta |",
+        f"| Metric | {md_code(res.left_label)} | {md_code(res.right_label)} | Delta |",
         "|---|---:|---:|---:|",
         f"| Instructions | {res.left_metrics.instruction_count} | {res.right_metrics.instruction_count} | {_fmt_signed_int(res.instruction_delta)} ({res.instruction_delta_pct:+.1f}%) |",
         f"| Branches | {res.left_metrics.branch_count} | {res.right_metrics.branch_count} | {_fmt_signed_int(res.branch_delta)} |",
@@ -580,7 +581,7 @@ def format_markdown_report(res: CodegenDiffResult) -> str:
         lines.append("")
         lines.append("**Regression checks failed:**")
         for reason in res.regression_reasons:
-            lines.append(f"- {reason}")
+            lines.append(f"- {md_code(reason)}")
 
     return "\n".join(lines) + "\n"
 

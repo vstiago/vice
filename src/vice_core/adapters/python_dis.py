@@ -138,6 +138,18 @@ class PythonDisAdapter:
                 req.source_text,
                 filename=filename,
                 optimize=opt,
+                max_lines=max(1, req.max_lines) + 2,
+                cancel_event=cancel_event,
+            )
+        except InterruptedError:
+            elapsed_ms = int((time.perf_counter() - start) * 1000)
+            return RunResult(
+                exit_code=-1,
+                stdout="",
+                stderr="Compilation cancelled",
+                compile_ms=elapsed_ms,
+                raw_bytes=0,
+                cancelled=True,
             )
         except SyntaxError as exc:
             elapsed_ms = int((time.perf_counter() - start) * 1000)

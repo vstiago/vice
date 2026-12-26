@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from vice_core._fs import PathConfinementError, confine_regular_file
+from vice_core._md import md_code
 from vice_core.parsers.binary_size import (
     SectionSize,
     SymbolSize,
@@ -326,10 +327,10 @@ def format_size_markdown(report: SizeReport, *, top_n: int = 20) -> str:
         "|---|---:|",
     ]
     for sec in report.sections[:top_n]:
-        lines.append(f"| `{sec.name}` | {sec.size} |")
+        lines.append(f"| {md_code(sec.name)} | {sec.size} |")
     lines.extend(["", "| Symbol | Namespace | Bytes |", "|---|---|---:|"])
     for sym in report.symbols[:top_n]:
-        lines.append(f"| `{sym.demangled}` | `{sym.namespace}` | {sym.size} |")
+        lines.append(f"| {md_code(sym.demangled)} | {md_code(sym.namespace)} | {sym.size} |")
     return "\n".join(lines) + "\n"
 
 
@@ -345,5 +346,5 @@ def format_size_diff_markdown(diff: SizeDiffReport) -> str:
     ]
     for d in diff.section_deltas:
         ds = "+" if d.delta_bytes > 0 else ""
-        lines.append(f"| `{d.name}` | {d.base_bytes} | {d.cand_bytes} | {ds}{d.delta_bytes} |")
+        lines.append(f"| {md_code(d.name)} | {d.base_bytes} | {d.cand_bytes} | {ds}{d.delta_bytes} |")
     return "\n".join(lines) + "\n"
