@@ -161,3 +161,35 @@ test("source heat decorations map mocked `vice serve` source_cost results onto p
   }
 });
 
+test("vice.pythonPath is restricted to application scope and untrustedWorkspaces", () => {
+  const { resolveGlobalPythonPath } = require("../dist/protocol");
+  const pkg = require("../package.json");
+
+  assert.equal(
+    pkg.contributes.configuration.properties["vice.pythonPath"].scope,
+    "application",
+  );
+  assert.equal(pkg.capabilities.untrustedWorkspaces.supported, "limited");
+  assert.ok(
+    pkg.capabilities.untrustedWorkspaces.restrictedConfigurations.includes("vice.pythonPath"),
+  );
+
+  assert.equal(
+    resolveGlobalPythonPath({
+      globalValue: "  /usr/bin/python3  ",
+      workspaceValue: "/workspace/bin/python",
+    }),
+    "/usr/bin/python3",
+  );
+  assert.equal(
+    resolveGlobalPythonPath({
+      workspaceValue: "/workspace/bin/python",
+      workspaceFolderValue: "/folder/bin/python",
+      defaultValue: "python3",
+    }),
+    "",
+  );
+  assert.equal(resolveGlobalPythonPath({ globalValue: "   " }), "");
+  assert.equal(resolveGlobalPythonPath(undefined), "");
+  assert.equal(resolveGlobalPythonPath(null), "");
+});
