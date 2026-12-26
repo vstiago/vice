@@ -23,7 +23,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Literal
 
 FlagStyle = Literal["gnu", "msvc", "raw"]
 ValueValidator = Callable[[str], bool]
