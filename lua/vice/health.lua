@@ -15,7 +15,13 @@ function M.check()
     if engine.python and engine.python ~= "" then
       health.ok("Python " .. tostring(engine.python_version) .. ": " .. tostring(engine.python))
     end
+    for _, note in ipairs(engine.notes or {}) do
+      health.info(tostring(note))
+    end
   else
+    for _, note in ipairs(engine.notes or {}) do
+      health.info(tostring(note))
+    end
     health.error(
       tostring(engine.error or "vice-core engine unavailable"),
       { "Install Python 3.11+ or set g:vice_python_cmd / require('vice').setup({ python_cmd = '...' })" }

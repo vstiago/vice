@@ -21,7 +21,7 @@ function! s:ensure_size_buf(label) abort
   rightbelow vnew
   execute 'silent file ' . fnameescape(l:name)
   let l:buf = bufnr('%')
-  setlocal buftype=nofile bufhidden=wipe nobuflisted noswapfile nowrap
+  setlocal buftype=nofile bufhidden=wipe nobuflisted noswapfile nowrap nomodeline
   setlocal filetype=vice_size
   setlocal foldmethod=expr foldexpr=vice#size#foldexpr(v:lnum) foldenable foldlevel=1
   nnoremap <buffer> <silent> <CR> :call vice#size#open_current()<CR>

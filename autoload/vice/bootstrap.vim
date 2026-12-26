@@ -271,58 +271,60 @@ endfunction
 
 function! vice#bootstrap#check_health() abort
   let l:r = vice#bootstrap#collect_health()
-  echohl Title
-  echo '=== vice Health Check ==='
-  echohl None
-  echo 'Editor:      ' . l:r.editor . ' (' . l:r.platform . ')'
-  echo 'Plugin root: ' . l:r.plugin_root
+  let l:out = [
+        \ '=== vice Health Check ===',
+        \ 'Editor:      ' . l:r.editor . ' (' . l:r.platform . ')',
+        \ 'Plugin root: ' . l:r.plugin_root,
+        \ ]
 
   if l:r.engine.ok
-    echohl MoreMsg
-    echo 'Engine:      OK (' . l:r.engine.mode . ') -> ' . join(l:r.engine.argv, ' ')
+    call add(l:out, 'Engine:      OK (' . l:r.engine.mode . ') -> ' . join(l:r.engine.argv, ' '))
     if !empty(l:r.engine.python)
-      echo 'Python:      ' . l:r.engine.python . ' (' . l:r.engine.python_version . ')'
+      call add(l:out, 'Python:      ' . l:r.engine.python . ' (' . l:r.engine.python_version . ')')
     endif
-    echohl None
   else
-    echohl ErrorMsg
-    echo 'Engine:      ERROR — ' . l:r.engine.error
-    echohl None
+    call add(l:out, 'Engine:      ERROR — ' . l:r.engine.error)
+  endif
+
+  let l:notes = get(l:r.engine, 'notes', [])
+  if !empty(l:notes)
+    call add(l:out, 'Notes:')
+    for l:note in l:notes
+      call add(l:out, '  ' . l:note)
+    endfor
   endif
 
   if !empty(l:r.cli_error)
-    echohl WarningMsg
-    echo 'Probe error: ' . l:r.cli_error
-    echohl None
+    call add(l:out, 'Probe error: ' . l:r.cli_error)
   endif
 
-  echo 'Compilers:'
+  call add(l:out, 'Compilers:')
   if empty(l:r.compilers)
-    echo '  (none detected)'
+    call add(l:out, '  (none detected)')
   else
     for l:c in l:r.compilers
       let l:status = get(l:c, 'available', 0) ? 'OK     ' : 'MISSING'
       let l:target = empty(get(l:c, 'target', '')) ? '' : (' [' . l:c.target . ']')
-      echo '  ' . l:status . ' ' . l:c.id . l:target . ' -> ' . get(l:c, 'executable', '')
+      call add(l:out, '  ' . l:status . ' ' . l:c.id . l:target . ' -> ' . get(l:c, 'executable', ''))
     endfor
   endif
 
   if !empty(l:r.demanglers)
-    echo 'Demanglers:'
+    call add(l:out, 'Demanglers:')
     for [l:dname, l:dpath] in items(l:r.demanglers)
       let l:dstatus = empty(l:dpath) ? 'MISSING' : ('OK      -> ' . l:dpath)
-      echo '  ' . l:dname . ': ' . l:dstatus
+      call add(l:out, '  ' . l:dname . ': ' . l:dstatus)
     endfor
   endif
 
   for l:cerr in get(l:r, 'config_errors', [])
-    echohl WarningMsg
-    echo 'Config warning: ' . l:cerr
-    echohl None
+    call add(l:out, 'Config warning: ' . l:cerr)
   endfor
   for l:perr in get(l:r, 'plugin_errors', [])
-    echohl WarningMsg
-    echo 'Plugin warning: ' . get(l:perr, 'plugin', '') . ': ' . get(l:perr, 'error', '')
-    echohl None
+    call add(l:out, 'Plugin warning: ' . get(l:perr, 'plugin', '') . ': ' . get(l:perr, 'error', ''))
   endfor
+
+  call add(l:out, '')
+  call add(l:out, '; Press q to close.')
+  return vice#compat#show_text_pane('vice://health', l:out)
 endfunction
