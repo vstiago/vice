@@ -192,10 +192,11 @@ def is_allowed(args: Sequence[str], policy: FlagPolicy | None) -> bool:
 
 def adapter_flag_policy(adapter: Any) -> FlagPolicy | None:
     """Return the optional ``flag_policy()`` declared by an adapter (``None`` = reject)."""
-    hook = getattr(adapter, "flag_policy", None)
-    if not callable(hook):
+    from vice_core.adapters.base import FlagPolicyAdapter
+
+    if not isinstance(adapter, FlagPolicyAdapter):
         return None
-    policy = hook()
+    policy = adapter.flag_policy()
     return policy if isinstance(policy, FlagPolicy) else None
 
 

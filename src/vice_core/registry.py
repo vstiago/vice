@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import inspect
 import json
 import re
 import subprocess
@@ -11,10 +10,18 @@ import tomllib
 from collections.abc import Callable, Sequence
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol, runtime_checkable
 
 from vice_core.adapters.amdgpu import AmdgpuAdapter
-from vice_core.adapters.base import CompilerAdapter, CompilerDescriptor
+from vice_core.adapters.base import (
+    CompilerAdapter,
+    CompilerDescriptor,
+    ExecutableAdapter,
+    ProjectNoticesAdapter,
+    RemarksAdapter,
+    RemarksUnsupportedInfo,
+    SupportsRemarksFlag,
+)
 from vice_core.adapters.c_cpp import ClangAdapter, GccAdapter, infer_c_cpp_language
 from vice_core.adapters.cuda import CudaPtxAdapter, CudaSassAdapter
 from vice_core.adapters.custom import CustomAdapter
@@ -490,6 +497,11 @@ def _demangle_remarks(
     )
 
 
+@runtime_checkable
+class _DemanglerAware(Protocol):
+    _demangler: Demangler | None
+
+
 def _collect_remarks(
     adapter: CompilerAdapter,
     req: CompileRequest,
@@ -499,10 +511,14 @@ def _collect_remarks(
     """Parse, filter, resolve and demangle opt-in optimization remarks."""
     if req.remarks == "off":
         return (), files, ()
-    parse_fn = getattr(adapter, "parse_remarks", None)
-    if not callable(parse_fn) or not getattr(adapter, "supports_remarks", True):
-        reason = getattr(adapter, "remarks_unsupported_reason", "") or (
-            "the adapter does not implement parse_remarks()"
+    supports_remarks = (
+        adapter.supports_remarks if isinstance(adapter, SupportsRemarksFlag) else True
+    )
+    if not isinstance(adapter, RemarksAdapter) or not supports_remarks:
+        reason = (
+            adapter.remarks_unsupported_reason
+            if isinstance(adapter, RemarksUnsupportedInfo) and adapter.remarks_unsupported_reason
+            else "the adapter does not implement parse_remarks()"
         )
         return (
             (),
@@ -517,12 +533,13 @@ def _collect_remarks(
                 ),
             ),
         )
-    raw = parse_fn(getattr(run_res, "remarks_text", ""), run_res.stderr, req)
+    raw = adapter.parse_remarks(getattr(run_res, "remarks_text", ""), run_res.stderr, req)
     raw = filter_remarks(raw, req.remarks)
     remarks, files = resolve_remarks(raw, files, source_path=req.source_path, limit=MAX_REMARKS)
     cap_hit = len(raw) > MAX_REMARKS and len(remarks) >= MAX_REMARKS
     if req.demangle and remarks:
-        remarks = _demangle_remarks(remarks, getattr(adapter, "_demangler", None))
+        demangler = adapter._demangler if isinstance(adapter, _DemanglerAware) else None
+        remarks = _demangle_remarks(remarks, demangler)
     note_list: list[Diagnostic] = []
     if getattr(run_res, "remarks_truncated", False):
         note_list.append(
@@ -696,11 +713,20 @@ def compile_source(
     if validate_extra_args is not None:
         validate_extra_args(req.extra_args, adapter_flag_policy(adapter))
 
-    build_kwargs: dict[str, Any] = {"project_args": project_args, "cwd_override": cwd_override}
-    if "trusted_root" in inspect.signature(adapter.build_command).parameters:
-        build_kwargs["trusted_root"] = trusted_root
     try:
-        spec = adapter.build_command(req, **build_kwargs)
+        if isinstance(adapter, JavaAdapter):
+            spec = adapter.build_command(
+                req,
+                project_args=project_args,
+                cwd_override=cwd_override,
+                trusted_root=trusted_root,
+            )
+        else:
+            spec = adapter.build_command(
+                req,
+                project_args=project_args,
+                cwd_override=cwd_override,
+            )
     except SecurityBoundaryError as exc:
         return CompilationResult.failure(
             compiler=CompilerInfo(id=adapter.id, executable=""),
@@ -720,20 +746,25 @@ def compile_source(
             request_id=req.request_id,
             buffer_tick=req.buffer_tick,
         )
-    notices_fn = getattr(adapter, "project_notices", None)
-    if callable(notices_fn):
-        untrusted_notices.extend(notices_fn(req, trusted_root=trusted_root))
+    if isinstance(adapter, ProjectNoticesAdapter):
+        untrusted_notices.extend(adapter.project_notices(req, trusted_root=trusted_root))
     comp_info = adapter.compiler_info(spec)
 
-    custom_exec = getattr(adapter, "execute", None)
-    if callable(custom_exec):
-        exec_kwargs: dict[str, object] = {
-            "cancel_event": cancel_event,
-            "on_process_start": on_process_start,
-        }
-        if "project_args" in inspect.signature(custom_exec).parameters:
-            exec_kwargs["project_args"] = project_args
-        run_res = custom_exec(req, spec, **exec_kwargs)
+    if isinstance(adapter, LlvmMcaAdapter):
+        run_res = adapter.execute(
+            req,
+            spec,
+            project_args=project_args,
+            cancel_event=cancel_event,
+            on_process_start=on_process_start,
+        )
+    elif isinstance(adapter, ExecutableAdapter):
+        run_res = adapter.execute(
+            req,
+            spec,
+            cancel_event=cancel_event,
+            on_process_start=on_process_start,
+        )
     else:
         run_res = run_command_spec(
             spec,
