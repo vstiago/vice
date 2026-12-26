@@ -53,6 +53,7 @@ def test_nim_execute_forwards_project_args_and_reads_cache(
         timeout_ms: int,
         max_output_bytes: int,
         cancel_event: object = None,
+        on_process_start: object = None,
     ) -> RunResult:
         captured.append(spec)
         cache_arg = next(a for a in spec.argv if a.startswith("--nimcache:"))

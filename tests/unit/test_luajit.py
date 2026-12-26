@@ -65,6 +65,7 @@ def test_luajit_execute_forwards_project_args(monkeypatch: pytest.MonkeyPatch) -
         timeout_ms: int,
         max_output_bytes: int,
         cancel_event: object = None,
+        on_process_start: object = None,
     ) -> RunResult:
         captured.append(spec)
         return RunResult(exit_code=0, stdout="", stderr="", raw_bytes=0)

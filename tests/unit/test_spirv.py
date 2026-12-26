@@ -59,6 +59,7 @@ def test_spirv_execute_forwards_project_args(monkeypatch: pytest.MonkeyPatch) ->
         timeout_ms: int,
         max_output_bytes: int,
         cancel_event: object = None,
+        on_process_start: object = None,
     ) -> RunResult:
         captured.append(spec)
         if "-o" in spec.argv:
@@ -117,6 +118,7 @@ def test_spirv_execute_preserves_stage_and_profile_flags(
         timeout_ms: int,
         max_output_bytes: int,
         cancel_event: object = None,
+        on_process_start: object = None,
     ) -> RunResult:
         captured.append(spec)
         for flag in ("-o", "-Fo"):
