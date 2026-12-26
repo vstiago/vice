@@ -198,6 +198,7 @@ class JavaAdapter:
             cwd=cwd_override or req.cwd,
             stdin_filename=filename,
             temp_suffix=".java",
+            template_indices=(len(argv) - 2, len(argv) - 1),
         )
 
     def project_notices(
@@ -252,9 +253,18 @@ class JavaAdapter:
             src_file = tmp_dir / filename
             src_file.write_text(req.source_text, encoding="utf-8")
 
+            eligible = (
+                frozenset(spec.template_indices) if spec.template_indices is not None else None
+            )
             javac_argv = tuple(
-                str(src_file) if tok == "{input}" else (str(tmp_dir) if tok == "{outdir}" else tok)
-                for tok in spec.argv
+                (
+                    str(src_file)
+                    if tok == "{input}"
+                    else (str(tmp_dir) if tok == "{outdir}" else tok)
+                )
+                if (eligible is None or i in eligible)
+                else tok
+                for i, tok in enumerate(spec.argv)
             )
             javac_spec = CommandSpec(
                 argv=javac_argv,

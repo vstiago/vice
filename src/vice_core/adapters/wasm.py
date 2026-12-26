@@ -128,6 +128,7 @@ class WasmAdapter:
             cwd=cwd_override or req.cwd,
             stdin_filename=req.source_path or "<stdin>",
             temp_suffix=".cpp" if lang == "c++" else ".c",
+            template_indices=(len(argv) - 1,),
         )
 
     def execute(
@@ -151,7 +152,13 @@ class WasmAdapter:
 
         with tempfile.TemporaryDirectory(prefix="vice_wasm_", ignore_cleanup_errors=True) as tmp:
             obj_path = Path(tmp) / "module.wasm.o"
-            compile_argv = tuple(str(obj_path) if tok == "{output}" else tok for tok in spec.argv)
+            eligible = (
+                frozenset(spec.template_indices) if spec.template_indices is not None else None
+            )
+            compile_argv = tuple(
+                str(obj_path) if (eligible is None or i in eligible) and tok == "{output}" else tok
+                for i, tok in enumerate(spec.argv)
+            )
             step1_spec = CommandSpec(
                 argv=compile_argv,
                 input_mode="stdin",
