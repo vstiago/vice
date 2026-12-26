@@ -1135,6 +1135,9 @@ local vice = require("vice")
 vice.setup({
   debounce_ms = 250,
   diagnostics_loclist = false,
+  show_jumps = true,
+  show_heatmap = true,
+  show_inlined = true,
   bogus_option = true,
   keymaps = {
     trust = "<leader>vt",
@@ -1147,6 +1150,9 @@ vim.notify = orig_notify
 local res = {
   debounce_ms = vim.g.vice_debounce_ms,
   diagnostics_loclist = vim.g.vice_diagnostics_loclist,
+  show_jumps = vim.g.vice_show_jumps,
+  show_heatmap = vim.g.vice_show_heatmap,
+  show_inlined = vim.g.vice_show_inlined,
   has_check_health = type(vice.check_health) == "function",
   warn_count = #warns,
   warns = warns,
@@ -1162,6 +1168,9 @@ qa!
     res = _run_editor_script("nvim", script_path, out_json)
     assert res["debounce_ms"] == 250, res
     assert res["diagnostics_loclist"] == 0, res
+    assert res["show_jumps"] == 1, res
+    assert res["show_heatmap"] == 1, res
+    assert res["show_inlined"] == 1, res
     assert res["has_check_health"] is True, res
     assert res["warn_count"] == 2, res
     assert "<Plug>(ViceTrust)" in str(res["trust_map"]), res
@@ -2128,3 +2137,164 @@ qa!
     assert res["sign_count_disabled"] == 0, res
     assert res["sign_count_after"] == 0 and res["state_after_empty"] == 1, res
     assert res["has_dst_before_wipe"] == 1 and res["has_dst_after_wipe"] == 0, res
+
+
+@pytest.mark.parametrize("editor", ["nvim", "vim"])
+def test_headless_editor_trust_discovery_and_rpc_error_status(editor: str, tmp_path: Path) -> None:
+    """Verify :ViceTrust discovers nested build dirs and RPC errors clear […] status."""
+    proj_preset = tmp_path / "proj_preset"
+    (proj_preset / "src").mkdir(parents=True)
+    src_preset = proj_preset / "src" / "app.cpp"
+    src_preset.write_text("int f() { return 1; }\n", encoding="utf-8")
+    db_preset = proj_preset / "out" / "build" / "x64-debug" / "compile_commands.json"
+    db_preset.parent.mkdir(parents=True)
+    db_preset.write_text("[]", encoding="utf-8")
+
+    proj_cmake = tmp_path / "proj_cmake"
+    proj_cmake.mkdir(parents=True)
+    src_cmake = proj_cmake / "main.cpp"
+    src_cmake.write_text("int g() { return 2; }\n", encoding="utf-8")
+    db_cmake = proj_cmake / "cmake-build-debug" / "compile_commands.json"
+    db_cmake.parent.mkdir(parents=True)
+    db_cmake.write_text("[]", encoding="utf-8")
+
+    out_json = tmp_path / f"{editor}_trust_and_rpc_err.json"
+    script_path = tmp_path / f"run_{editor}_trust_and_rpc_err.vim"
+    script_path.write_text(
+        _FAKE_WORKER_PRELUDE
+        + r"""
+let s:res = {}
+
+" 1. :ViceTrust fallback finds out/build/<preset>/compile_commands.json.
+execute 'edit ' . fnameescape($VICE_TEST_SRC)
+ViceTrust
+" Poll last_trust from fake_worker (discover_untrusted returns -32601 -> fallback).
+let s:poll_got = {'done': 0, 'path': ''}
+function! s:poll_trust(expected_substr) abort
+  let l:waited = 0
+  while l:waited < 3000
+    let s:poll_got = {'done': 0, 'path': ''}
+    call vice#rpc#request('last_trust', {}, {err, res -> extend(s:poll_got, {'done': 1, 'path': type(res) == v:t_dict ? get(res, 'path', '') : ''})})
+    call s:wait('s:poll_got.done == 1', 1000)
+    if !empty(s:poll_got.path) && (empty(a:expected_substr) || stridx(s:poll_got.path, a:expected_substr) >= 0)
+      return s:poll_got.path
+    endif
+    sleep 20m
+    let l:waited += 20
+  endwhile
+  return s:poll_got.path
+endfunction
+let s:res.trusted_preset = s:poll_trust('out/build/x64-debug')
+
+" 2. :ViceTrust fallback also finds cmake-build-debug/compile_commands.json.
+execute 'edit ' . fnameescape($VICE_TEST_CMAKE_SRC)
+ViceTrust
+let s:res.trusted_cmake = s:poll_trust('cmake-build-debug')
+
+" 3. Non-cancelled RPC error resets compiling=0, marks stale=1, and clears […] statusline.
+execute 'edit ' . fnameescape($VICE_TEST_SRC)
+let s:src_buf = bufnr('%')
+ViceOpen
+call s:wait('!empty(vice#core#get_session(s:src_buf)) && type(values(vice#core#get_session(s:src_buf).mirrors)[0].last_result) == v:t_dict', 5000)
+let s:pane = values(vice#core#get_session(s:src_buf).mirrors)[0]
+let s:dst_buf = s:pane.dst_bufnr
+
+let s:pane.compiling = 1
+let s:pane.stale = 0
+let s:res.status_before = vice#view#update_pane_status(s:pane)
+
+" Cancelled (-32800) error must leave compiling=1 untouched.
+call vice#view#on_compile_response(s:src_buf, s:pane.pane_id, 1, {'code': -32800, 'message': 'cancelled'}, v:null)
+let s:res.compiling_after_cancel = s:pane.compiling
+
+" Real RPC error must clear compiling, mark stale, and remove […].
+call vice#view#on_compile_response(s:src_buf, s:pane.pane_id, 1, {'code': -32603, 'message': 'boom'}, v:null)
+let s:res.compiling_after_err = s:pane.compiling
+let s:res.stale_after_err = s:pane.stale
+let s:res.status_after_err = getbufvar(s:dst_buf, 'vice_status', '')
+
+" Non-dict response must also clear compiling and mark stale.
+let s:pane.compiling = 1
+let s:pane.stale = 0
+call vice#view#update_pane_status(s:pane)
+call vice#view#on_compile_response(s:src_buf, s:pane.pane_id, 1, v:null, v:null)
+let s:res.compiling_after_nondict = s:pane.compiling
+let s:res.stale_after_nondict = s:pane.stale
+let s:res.status_after_nondict = getbufvar(s:dst_buf, 'vice_status', '')
+
+call writefile([json_encode(s:res)], $VICE_TEST_OUT)
+qa!
+""",
+        encoding="utf-8",
+    )
+    res = _run_editor_script(
+        editor,
+        script_path,
+        out_json,
+        source_file=src_preset,
+        extra_env={
+            "VICE_FAKE_COMPILE_FIXTURE": str(REMARKS_COMPILE_FIXTURE),
+            "VICE_TEST_CMAKE_SRC": str(src_cmake),
+        },
+    )
+    assert Path(str(res["trusted_preset"])).resolve() == db_preset.resolve(), res
+    assert Path(str(res["trusted_cmake"])).resolve() == db_cmake.resolve(), res
+    assert "…" in str(res["status_before"]), res
+    assert res["compiling_after_cancel"] == 1, res
+    assert res["compiling_after_err"] == 0, res
+    assert res["stale_after_err"] == 1, res
+    assert "…" not in str(res["status_after_err"]), res
+    assert "STALE: rpc_error" in str(res["status_after_err"]), res
+    assert res["compiling_after_nondict"] == 0, res
+    assert res["stale_after_nondict"] == 1, res
+    assert "…" not in str(res["status_after_nondict"]), res
+
+
+def test_headless_vim_cursor_moved_does_not_eagerly_autoload_core(tmp_path: Path) -> None:
+    """Classic Vim CursorMoved must not autoload core.vim or debug.vim when vice is inactive."""
+    src = tmp_path / "plain.c"
+    src.write_text("int a = 1;\nint b = 2;\n", encoding="utf-8")
+    out_json = tmp_path / "vim_lazy_termdebug.json"
+    script_path = tmp_path / "run_vim_lazy_termdebug.vim"
+    script_path.write_text(
+        r"""
+set nocompatible
+execute 'set rtp+=' . fnameescape($VICE_TEST_REPO)
+runtime plugin/vice.vim
+
+execute 'edit ' . fnameescape($VICE_TEST_SRC)
+normal! j
+normal! k
+doautocmd CursorMoved
+
+let s:scripts = execute('scriptnames')
+let s:res = {
+      \ 'has_loaded_core': exists('g:vice_loaded_core'),
+      \ 'core_in_scripts': s:scripts =~# 'autoload[/\\]vice[/\\]core\.vim' ? 1 : 0,
+      \ 'debug_in_scripts': s:scripts =~# 'autoload[/\\]vice[/\\]debug\.vim' ? 1 : 0,
+      \ }
+
+" Even after TermdebugStopPost fires without any vice session, core.vim stays unloaded.
+doautocmd User TermdebugStopPost
+let s:scripts2 = execute('scriptnames')
+let s:res.core_after_stoppost = s:scripts2 =~# 'autoload[/\\]vice[/\\]core\.vim' ? 1 : 0
+
+" Once core is loaded AND :Termdebug exists, CursorMoved engages sync_termdebug_pc().
+command! Termdebug echo 1
+let g:vice_loaded_core = 1
+call sign_define('debugPC', {'text': '>>', 'linehl': 'Search'})
+doautocmd CursorMoved
+let s:scripts3 = execute('scriptnames')
+let s:res.debug_when_active = s:scripts3 =~# 'autoload[/\\]vice[/\\]debug\.vim' ? 1 : 0
+
+call writefile([json_encode(s:res)], $VICE_TEST_OUT)
+qa!
+""",
+        encoding="utf-8",
+    )
+    res = _run_editor_script("vim", script_path, out_json, source_file=src)
+    assert res["has_loaded_core"] == 0, res
+    assert res["core_in_scripts"] == 0, res
+    assert res["debug_in_scripts"] == 0, res
+    assert res["core_after_stoppost"] == 0, res
+    assert res["debug_when_active"] == 1, res

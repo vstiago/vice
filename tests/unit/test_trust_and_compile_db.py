@@ -213,3 +213,116 @@ def test_rsp_trust_enforcement_and_path_traversal_blocked(tmp_path: Path) -> Non
     assert store.revoke(local_rsp) is True
     assert store.revoke(local_rsp) is False
     assert len(store.list_trusted()) >= 1
+
+
+def test_registry_trust_notices_are_editor_neutral(tmp_path: Path) -> None:
+    """Untrusted config/db notices must not hardcode Vim's :ViceTrust command."""
+    from vice_core.registry import _load_project_context
+    from vice_core.schema import CompileRequest
+
+    store = WorkspaceTrustStore(tmp_path / "state/trust.json")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    src = repo / "app.cpp"
+    src.write_text("int f() { return 0; }\n", encoding="utf-8")
+    (repo / ".vice.toml").write_text('flags = ["-O2"]\n', encoding="utf-8")
+    (repo / "compile_commands.json").write_text(
+        json.dumps(
+            [{"directory": str(repo), "file": str(src), "arguments": ["clang++", str(src)]}]
+        ),
+        encoding="utf-8",
+    )
+
+    req = CompileRequest(source_text="int f() { return 0; }\n", source_path=str(src))
+    _cid, _args, _cwd, _root, notices, _err = _load_project_context(req, store)
+    assert len(notices) == 2
+    for notice in notices:
+        assert ":ViceTrust" not in notice.message
+        assert "vice trust" in notice.message
+
+
+def test_rpc_discover_untrusted_finds_all_build_dirs_and_skips_trusted(tmp_path: Path) -> None:
+    """discover_untrusted mirrors compile_db.py build-dir discovery and skips trusted files."""
+    import io
+
+    from vice_core.rpc import ERR_INVALID_PARAMS, RpcServer
+
+    store = WorkspaceTrustStore(tmp_path / "state/trust.json")
+    server = RpcServer(trust_store=store)
+
+    def _call(method: str, params: dict[str, object]) -> dict[str, object]:
+        out = io.BytesIO()
+        raw = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode(
+            "utf-8"
+        )
+        server.handle_line(raw, out)
+        return dict(json.loads(out.getvalue().decode("utf-8")))
+
+    # Reject missing/invalid path param.
+    err_resp = _call("discover_untrusted", {})
+    assert err_resp["error"]["code"] == ERR_INVALID_PARAMS  # type: ignore[index]
+
+    # Nonexistent path returns empty lists cleanly.
+    empty_resp = _call("discover_untrusted", {"path": str(tmp_path / "does_not_exist")})
+    assert empty_resp["result"] == {"untrusted": [], "candidates": []}
+
+    repo = tmp_path / "repo"
+    (repo / "src").mkdir(parents=True)
+    src = repo / "src" / "main.cpp"
+    src.write_text("int main() {}\n", encoding="utf-8")
+
+    cfg = repo / ".vice.toml"
+    cfg.write_text('flags = ["-O2"]\n', encoding="utf-8")
+    db_dbg = repo / "cmake-build-debug" / "compile_commands.json"
+    db_dbg.parent.mkdir(parents=True)
+    db_dbg.write_text("[]", encoding="utf-8")
+    db_preset = repo / "out" / "build" / "x64-debug" / "compile_commands.json"
+    db_preset.parent.mkdir(parents=True)
+    db_preset.write_text("[]", encoding="utf-8")
+
+    resp = _call("discover_untrusted", {"path": str(src)})
+    result = resp["result"]
+    assert isinstance(result, dict)
+    expected = [str(cfg.resolve()), str(db_dbg.resolve()), str(db_preset.resolve())]
+    assert result["candidates"] == expected
+    assert result["untrusted"] == expected
+
+    # Trust .vice.toml and cmake-build-debug; only out/build/x64-debug remains untrusted.
+    store.trust(cfg)
+    store.trust(db_dbg)
+    resp2 = _call("discover_untrusted", {"path": str(repo / "src")})
+    result2 = resp2["result"]
+    assert isinstance(result2, dict)
+    assert result2["candidates"] == expected
+    assert result2["untrusted"] == [str(db_preset.resolve())]
+
+    # Trust remaining DB; untrusted becomes empty while candidates stay intact.
+    store.trust(db_preset)
+    resp3 = _call("discover_untrusted", {"path": str(repo)})
+    result3 = resp3["result"]
+    assert isinstance(result3, dict)
+    assert result3["candidates"] == expected
+    assert result3["untrusted"] == []
+
+
+def test_lua_init_exposes_visual_toggle_options() -> None:
+    """lua/vice/init.lua OPTION_MAP and BOOL_KEYS include show_jumps, show_heatmap, show_inlined."""
+    import re
+
+    repo_root = Path(__file__).resolve().parent.parent.parent
+    lua_src = (repo_root / "lua/vice/init.lua").read_text(encoding="utf-8")
+    plugin_src = (repo_root / "plugin/vice.vim").read_text(encoding="utf-8")
+
+    opt_match = re.search(r"local OPTION_MAP = \{(.*?)\n\}", lua_src, re.DOTALL)
+    bool_match = re.search(r"local BOOL_KEYS = \{(.*?)\n\}", lua_src, re.DOTALL)
+    assert opt_match is not None
+    assert bool_match is not None
+
+    opt_map = dict(re.findall(r'^\s*(\w+)\s*=\s*"(\w+)"', opt_match.group(1), re.MULTILINE))
+    bool_keys = set(re.findall(r"^\s*(\w+)\s*=\s*true", bool_match.group(1), re.MULTILINE))
+
+    for key in ("show_jumps", "show_heatmap", "show_inlined"):
+        g_name = f"vice_{key}"
+        assert opt_map.get(key) == g_name, f"missing {key} in OPTION_MAP"
+        assert key in bool_keys, f"missing {key} in BOOL_KEYS"
+        assert f"g:{g_name}" in plugin_src, f"missing g:{g_name} in plugin/vice.vim"

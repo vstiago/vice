@@ -83,6 +83,7 @@ def main() -> int:
 
     held: list[object] = []
     last_compile: dict[str, object] = {}
+    last_trust: dict[str, object] = {}
     while True:
         raw = sys.stdin.buffer.readline()
         if not raw:
@@ -125,6 +126,12 @@ def main() -> int:
             _write(_result(req_id, _fake_compile(req_id, last_compile)))
         elif method == "last_compile":
             _write(_result(req_id, last_compile))
+        elif method == "trust":
+            params = msg.get("params")
+            last_trust = dict(params) if isinstance(params, dict) else {}
+            _write(_result(req_id, {"trusted": True, "path": last_trust.get("path", "")}))
+        elif method == "last_trust":
+            _write(_result(req_id, last_trust))
         elif method == "source_cost":
             _write(
                 _result(
