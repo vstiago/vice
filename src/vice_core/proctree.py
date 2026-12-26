@@ -22,6 +22,7 @@ import os
 import signal
 import subprocess
 import sys
+import threading
 from typing import Any
 
 from vice_core.process_utils import creation_flags
@@ -155,6 +156,8 @@ class ProcessTree:
 
     def __init__(self, proc: subprocess.Popen[bytes]) -> None:
         self.proc = proc
+        self._job_lock = threading.Lock()
+        self._closed = False
         self._job: _WindowsJob | None = None
         if sys.platform == "win32":
             job = _WindowsJob()
@@ -165,7 +168,8 @@ class ProcessTree:
 
     @property
     def uses_job_object(self) -> bool:
-        return self._job is not None
+        with self._job_lock:
+            return self._job is not None
 
     def kill(self, grace_s: float = 0.5) -> None:
         """Terminate the child and all of its descendants (idempotent)."""
@@ -175,6 +179,9 @@ class ProcessTree:
             self._kill_posix(grace_s)
 
     def _kill_posix(self, grace_s: float) -> None:
+        with self._job_lock:
+            if self._closed:
+                return
         pgid = self.proc.pid
         killpg = getattr(os, "killpg", None)
         if killpg is None:  # pragma: no cover - non-POSIX fallback
@@ -202,7 +209,11 @@ class ProcessTree:
             self.proc.wait(timeout=grace_s)
 
     def _kill_windows(self) -> None:
-        if self._job is not None and self._job.terminate():
+        with self._job_lock:
+            if self._closed:
+                return
+            terminated = self._job is not None and self._job.terminate()
+        if terminated:
             with contextlib.suppress(subprocess.TimeoutExpired):
                 self.proc.wait(timeout=1.0)
             return
@@ -228,6 +239,51 @@ class ProcessTree:
 
     def close(self) -> None:
         """Release OS resources; on Windows closing the job kills any survivors."""
-        if self._job is not None:
-            self._job.close()
-            self._job = None
+        with self._job_lock:
+            self._closed = True
+            if self._job is not None:
+                self._job.close()
+                self._job = None
+
+
+_ACTIVE_TREES_LOCK = threading.Lock()
+_ACTIVE_TREES: dict[int, tuple[subprocess.Popen[bytes], ProcessTree]] = {}
+
+
+def register_process_tree(tree: ProcessTree) -> None:
+    """Register the single active :class:`ProcessTree` owning ``tree.proc``."""
+    with _ACTIVE_TREES_LOCK:
+        _ACTIVE_TREES[id(tree.proc)] = (tree.proc, tree)
+
+
+def unregister_process_tree(tree: ProcessTree) -> None:
+    """Unregister ``tree`` if it is still the active tree for ``tree.proc``."""
+    key = id(tree.proc)
+    with _ACTIVE_TREES_LOCK:
+        entry = _ACTIVE_TREES.get(key)
+        if entry is not None and entry[1] is tree:
+            del _ACTIVE_TREES[key]
+
+
+def kill_registered_tree(proc: subprocess.Popen[bytes], *, grace_s: float = 0.1) -> None:
+    """Kill ``proc`` via its registered :class:`ProcessTree` without creating a duplicate.
+
+    Falls back to direct ``terminate()``/``kill()`` only if no tree is registered
+    (never constructs a second ``ProcessTree`` or Windows Job Object).
+    """
+    with _ACTIVE_TREES_LOCK:
+        entry = _ACTIVE_TREES.get(id(proc))
+        tree = entry[1] if (entry is not None and entry[0] is proc) else None
+    if tree is not None:
+        with contextlib.suppress(OSError):
+            tree.kill(grace_s=grace_s)
+        return
+    if proc.poll() is not None:
+        return
+    with contextlib.suppress(OSError):
+        proc.terminate()
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        proc.wait(timeout=grace_s)
+    if proc.poll() is None:
+        with contextlib.suppress(OSError):
+            proc.kill()

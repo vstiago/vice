@@ -228,13 +228,15 @@ def test_diff_binary_sizes_edge_cases() -> None:
 
 
 def test_run_size_tool_timeout_and_overflow(monkeypatch: pytest.MonkeyPatch) -> None:
+    from vice_core import runner
+
     killed: list[float] = []
 
     class FakeTree:
         def __init__(self, proc: Any) -> None:
             self.proc = proc
 
-        def kill(self, grace_s: float = 0.1) -> None:
+        def kill(self, grace_s: float = 0.5) -> None:
             killed.append(grace_s)
 
         def close(self) -> None:
@@ -242,16 +244,22 @@ def test_run_size_tool_timeout_and_overflow(monkeypatch: pytest.MonkeyPatch) -> 
 
     class FakeProc:
         def __init__(self, payload: bytes, timeout: bool) -> None:
+            self.stdin = None
             self.stdout = io.BytesIO(payload)
             self.stderr = io.BytesIO(b"")
             self._timeout = timeout
+            self.returncode: int | None = None if timeout else 0
+
+        def poll(self) -> int | None:
+            return self.returncode
 
         def wait(self, timeout: float | None = None) -> int:
             if self._timeout:
                 raise subprocess.TimeoutExpired(cmd=["nm"], timeout=timeout or 1.0)
+            self.returncode = 0
             return 0
 
-    monkeypatch.setattr(binary_size, "ProcessTree", FakeTree)
+    monkeypatch.setattr(runner, "ProcessTree", FakeTree)
 
     # Timeout kills process tree and returns "".
     monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: FakeProc(b"ok", timeout=True))

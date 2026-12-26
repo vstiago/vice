@@ -8,7 +8,6 @@ from typing import Any
 
 import pytest
 
-from vice_core import profile
 from vice_core.profile import ProfileSecurityError, load_profile_file
 
 
@@ -36,8 +35,9 @@ def test_load_profile_rejects_escape_symlink_and_oversized(tmp_path: Path) -> No
     # 3. Oversized text file.
     big = ws / "big.csv"
     big.write_text("symbol,offset,samples\n" + ("fn,0x0,1\n" * 50), encoding="utf-8")
-    with pytest.raises(ProfileSecurityError, match="byte limit"):
+    with pytest.raises(ProfileSecurityError, match="byte limit") as exc_info:
         load_profile_file(big, workspace_root=ws, max_bytes=100)
+    assert str(exc_info.value).count(str(big)) == 1
 
 
 def test_load_perf_data_uses_script_only_never_record(
@@ -61,7 +61,7 @@ def test_load_perf_data_uses_script_only_never_record(
             **kwargs,
         )
 
-    monkeypatch.setattr(profile.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
     parsed = load_profile_file(perf_data, workspace_root=ws, perf_override="/usr/bin/perf")
     assert parsed.format == "perf_script"
     assert parsed.total_samples == 100.0
@@ -96,7 +96,7 @@ def test_load_perf_data_streaming_overflow_kills_process(
             **kwargs,
         )
 
-    monkeypatch.setattr(profile.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
     with pytest.raises(ProfileSecurityError, match="byte limit"):
         load_profile_file(
             perf_data,

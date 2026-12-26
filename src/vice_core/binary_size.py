@@ -3,14 +3,11 @@
 from __future__ import annotations
 
 import math
-import os
-import stat
-import subprocess
-import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from vice_core._fs import PathConfinementError, confine_regular_file
 from vice_core.parsers.binary_size import (
     SectionSize,
     SymbolSize,
@@ -19,7 +16,7 @@ from vice_core.parsers.binary_size import (
     parse_readobj_sections,
 )
 from vice_core.process_utils import find_llvm_tool
-from vice_core.proctree import ProcessTree, popen_creation_flags, popen_new_session
+from vice_core.runner import run_captured_subprocess
 
 _MAX_TOOL_STDOUT_BYTES = 16 * 1024 * 1024
 _MAX_TOOL_STDERR_BYTES = 64 * 1024
@@ -120,100 +117,29 @@ class SizeDiffReport:
 def _confine_binary_path(raw_path: str | Path, workspace_root: str | Path | None) -> Path:
     if "\x00" in str(raw_path):
         raise BinarySizeError("Invalid NUL byte in binary path")
-    candidate = Path(raw_path)
-    root = Path(workspace_root).resolve() if workspace_root is not None else None
-    if not candidate.is_absolute() and root is not None:
-        candidate = root / candidate
     try:
-        st = os.lstat(candidate)
-    except OSError as exc:
-        raise BinarySizeError(f"Binary not accessible: {raw_path}") from exc
-    if stat.S_ISLNK(st.st_mode):
-        raise BinarySizeError(f"Symlinked binary path disallowed: {raw_path}")
-    if not stat.S_ISREG(st.st_mode):
-        raise BinarySizeError(f"Binary path is not a regular file: {raw_path}")
-    resolved = candidate.resolve()
-    if root is not None:
-        try:
-            resolved.relative_to(root)
-        except ValueError as exc:
+        resolved, _st = confine_regular_file(raw_path, workspace_root)
+    except PathConfinementError as exc:
+        if exc.reason == "symlink":
+            raise BinarySizeError(f"Symlinked binary path disallowed: {raw_path}") from exc
+        if exc.reason == "not_regular":
+            raise BinarySizeError(f"Binary path is not a regular file: {raw_path}") from exc
+        if exc.reason == "escape":
             raise BinarySizeError(f"Binary path escapes workspace root: {raw_path}") from exc
+        raise BinarySizeError(f"Binary not accessible: {raw_path}") from exc
     return resolved
 
 
-def _read_stream_capped(
-    stream: Any,
-    limit: int,
-    buf: list[bytes],
-    overflow: threading.Event,
-    on_overflow: Any,
-) -> None:
-    total = 0
-    while True:
-        chunk = stream.read(65536)
-        if not chunk:
-            break
-        remaining = limit - total
-        if remaining > 0:
-            buf.append(chunk[:remaining])
-        total += len(chunk)
-        if total > limit and on_overflow is not None:
-            overflow.set()
-            on_overflow()
-            break
-
-
 def _run_size_tool(argv: list[str], timeout_ms: int) -> str:
-    try:
-        proc = subprocess.Popen(  # noqa: S603
-            argv,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            shell=False,
-            creationflags=popen_creation_flags(),
-            start_new_session=popen_new_session(),
-        )
-    except OSError:
-        return ""
-    tree = ProcessTree(proc)
-    out_chunks: list[bytes] = []
-    err_chunks: list[bytes] = []
-    overflow = threading.Event()
-
-    def _kill() -> None:
-        tree.kill(grace_s=0.1)
-
-    t_out = threading.Thread(
-        target=_read_stream_capped,
-        args=(proc.stdout, _MAX_TOOL_STDOUT_BYTES, out_chunks, overflow, _kill),
-        daemon=True,
+    res = run_captured_subprocess(
+        argv,
+        timeout_ms=max(1000, timeout_ms),
+        max_output_bytes=_MAX_TOOL_STDOUT_BYTES,
+        max_stderr_bytes=_MAX_TOOL_STDERR_BYTES,
     )
-    t_err = threading.Thread(
-        target=_read_stream_capped,
-        args=(proc.stderr, _MAX_TOOL_STDERR_BYTES, err_chunks, threading.Event(), None),
-        daemon=True,
-    )
-    t_out.start()
-    t_err.start()
-    timeout_s = max(1.0, timeout_ms / 1000.0)
-    timed_out = False
-    try:
-        rc = proc.wait(timeout=timeout_s)
-    except subprocess.TimeoutExpired:
-        timed_out = True
-        tree.kill(grace_s=0.2)
-        rc = -1
-    finally:
-        t_out.join(timeout=1.0)
-        t_err.join(timeout=1.0)
-        tree.close()
-        for st_obj in (proc.stdout, proc.stderr):
-            if st_obj is not None:
-                st_obj.close()
-    if timed_out or overflow.is_set() or rc != 0:
+    if res.not_found or res.error or res.timed_out or res.stdout_truncated or res.exit_code != 0:
         return ""
-    return b"".join(out_chunks).decode("utf-8", errors="replace")
+    return res.stdout_bytes.decode("utf-8", errors="replace")
 
 
 def _group_symbols(symbols: tuple[SymbolSize, ...], key: str) -> tuple[GroupSize, ...]:

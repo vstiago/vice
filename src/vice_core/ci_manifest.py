@@ -10,12 +10,16 @@ from __future__ import annotations
 import math
 import os
 import re
-import stat
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from vice_core._fs import (
+    PathConfinementError,
+    confine_regular_file,
+    read_regular_file_nofollow_strict,
+)
 from vice_core.adapters.base import CompilerAdapter, is_safe_for_untrusted
 from vice_core.binary_size import (
     BinarySizeError,
@@ -142,55 +146,32 @@ def _md_code(value: str) -> str:
 
 
 def _confine_regular_file(raw_path: str | Path, workspace_root: Path, *, label: str) -> Path:
-    s = str(raw_path)
-    if not s or "\x00" in s:
-        raise CiManifestError(f"Invalid {label} path: {raw_path!r}")
-    root = workspace_root.resolve()
-    cand = Path(s)
-    if not cand.is_absolute():
-        cand = root / cand
     try:
-        st = os.lstat(cand)
-    except OSError as exc:
+        resolved, _st = confine_regular_file(raw_path, workspace_root)
+    except PathConfinementError as exc:
+        if exc.reason == "invalid":
+            raise CiManifestError(f"Invalid {label} path: {raw_path!r}") from exc
+        if exc.reason == "symlink":
+            raise CiManifestError(f"Symlinked {label} path disallowed: {raw_path}") from exc
+        if exc.reason == "not_regular":
+            raise CiManifestError(f"{label} path is not a regular file: {raw_path}") from exc
+        if exc.reason == "escape":
+            raise CiManifestError(f"{label} path escapes workspace root: {raw_path}") from exc
         raise CiManifestError(f"{label} not accessible: {raw_path}") from exc
-    if stat.S_ISLNK(st.st_mode):
-        raise CiManifestError(f"Symlinked {label} path disallowed: {raw_path}")
-    if not stat.S_ISREG(st.st_mode):
-        raise CiManifestError(f"{label} path is not a regular file: {raw_path}")
-    resolved = cand.resolve()
-    try:
-        resolved.relative_to(root)
-    except ValueError as exc:
-        raise CiManifestError(f"{label} path escapes workspace root: {raw_path}") from exc
     return resolved
 
 
 def _read_regular_text_bounded(path: Path, *, max_bytes: int, label: str) -> str:
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
     try:
-        fd = os.open(path, flags)
-    except OSError as exc:
+        data = read_regular_file_nofollow_strict(path, max_bytes=max_bytes)
+    except PathConfinementError as exc:
+        if exc.reason == "not_regular":
+            raise CiManifestError(f"{label} is not a regular file: {path.name}") from exc
+        if exc.reason == "too_large":
+            raise CiManifestError(f"{label} exceeds {max_bytes} byte limit") from exc
         raise CiManifestError(f"{label} not readable (symlink or OS error): {path.name}") from exc
     try:
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode):
-            raise CiManifestError(f"{label} is not a regular file: {path.name}")
-        if st.st_size > max_bytes:
-            raise CiManifestError(f"{label} exceeds {max_bytes} byte limit ({st.st_size} bytes)")
-        chunks: list[bytes] = []
-        total = 0
-        while True:
-            chunk = os.read(fd, 65536)
-            if not chunk:
-                break
-            total += len(chunk)
-            if total > max_bytes:
-                raise CiManifestError(f"{label} exceeds {max_bytes} byte limit")
-            chunks.append(chunk)
-    finally:
-        os.close(fd)
-    try:
-        return b"".join(chunks).decode("utf-8")
+        return data.decode("utf-8")
     except UnicodeDecodeError as exc:
         raise CiManifestError(f"{label} is not valid UTF-8: {exc}") from exc
 
