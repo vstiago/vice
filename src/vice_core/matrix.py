@@ -24,6 +24,7 @@ from vice_core.codegen_diff import (
     extract_mca_metrics,
 )
 from vice_core.config import WorkspaceTrustStore
+from vice_core.flag_policy import LLVM_MCA_POLICY, is_allowed
 from vice_core.process_utils import creation_flags, find_llvm_tool, probe_compiler_cached
 from vice_core.proctree import kill_registered_tree
 from vice_core.registry import CompilerRegistry, compile_source, infer_source_language
@@ -337,6 +338,7 @@ _MCA_UNSUPPORTED_COMPILERS: frozenset[str] = frozenset(
         "sqlite",
         "llvm-ir",
         "llvm-mca",
+        "objdump",
         "wasm",
         "mlir",
         "preprocess",
@@ -345,7 +347,9 @@ _MCA_UNSUPPORTED_COMPILERS: frozenset[str] = frozenset(
         "spirv",
         "node-v8",
         "luajit",
+        "haskell",
         "haskell-core",
+        "ocaml",
     }
 )
 _MCA_UNSUPPORTED_TARGET_MARKERS: tuple[str, ...] = (
@@ -355,7 +359,10 @@ _MCA_UNSUPPORTED_TARGET_MARKERS: tuple[str, ...] = (
     "spir64",
     "spir32",
 )
-_SAFE_TRIPLE_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+_MCA_SEPARATE_VALUE_FLAGS: frozenset[str] = frozenset(
+    {"-mcpu", "--mcpu", "-mtriple", "--mtriple", "-iterations", "--iterations"}
+)
+_SAFE_TRIPLE_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]*$")
 _MAX_MCA_STDOUT_BYTES = 4 * 1024 * 1024
 _MAX_MCA_STDERR_BYTES = 1 * 1024 * 1024
 
@@ -395,10 +402,29 @@ def _is_mca_compatible_entry(compiler_id: str, target: str) -> bool:
     )
 
 
+def _mca_extra_is_safe(mca_extra: Sequence[str]) -> bool:
+    if not mca_extra:
+        return True
+    if not is_allowed(mca_extra, LLVM_MCA_POLICY):
+        return False
+    idx = 0
+    count = len(mca_extra)
+    while idx < count:
+        tok = mca_extra[idx]
+        if tok in _MCA_SEPARATE_VALUE_FLAGS:
+            if idx + 1 >= count or not mca_extra[idx + 1] or mca_extra[idx + 1].startswith("-"):
+                return False
+            idx += 2
+            continue
+        idx += 1
+    return True
+
+
 def _analyze_entry_mca(
     res: CompilationResult,
     *,
-    extra_args: Sequence[str],
+    comp_args: Sequence[str] = (),
+    mca_extra: Sequence[str] = (),
     syntax: SyntaxFlavor,
     timeout_ms: int,
     cancel_event: threading.Event | None,
@@ -409,6 +435,8 @@ def _analyze_entry_mca(
         return None
     if not _is_mca_compatible_entry(res.compiler.id, res.compiler.target):
         return None
+    if not _mca_extra_is_safe(mca_extra):
+        return None
     insn_lines = [ln.text for ln in res.lines if ln.kind == "instruction" and ln.text.strip()]
     if not insn_lines:
         return None
@@ -417,7 +445,6 @@ def _analyze_entry_mca(
         return None
 
     target = res.compiler.target.strip()
-    _, mca_extra = split_mca_args(extra_args)
     mca_argv: list[str] = [mca_exe]
     if (
         target
@@ -427,8 +454,14 @@ def _analyze_entry_mca(
         mca_argv.append(f"-mtriple={target}")
     mca_argv.extend(mca_extra)
 
+    forced_att = any(a == "-masm=att" for a in comp_args)
     asm_text = "\n".join(insn_lines) + "\n"
-    if syntax == "intel" and is_x86_target(target) and ".intel_syntax" not in asm_text.lower():
+    if (
+        syntax == "intel"
+        and not forced_att
+        and is_x86_target(target)
+        and ".intel_syntax" not in asm_text.lower()
+    ):
         asm_text = ".intel_syntax noprefix\n" + asm_text
 
     mca_run = run_captured_subprocess(
@@ -558,12 +591,19 @@ def _run_one_entry(
             ok=False,
             error="cancelled",
         )
+    comp_args = spec.extra_args
+    mca_extra: tuple[str, ...] = ()
+    if include_mca and _is_mca_compatible_entry(spec.compiler_id, ""):
+        split_comp, split_mca = split_mca_args(spec.extra_args)
+        comp_args = tuple(split_comp)
+        mca_extra = tuple(split_mca)
+
     req = CompileRequest(
         source_text=source_text,
         source_path=source_path,
         filetype=filetype,
         compiler_id=spec.compiler_id,
-        extra_args=spec.extra_args,
+        extra_args=comp_args,
         syntax=syntax,
         # Keep symbol tokens raw when feeding compiled assembly to llvm-mca.
         demangle=False if include_mca else demangle,
@@ -590,11 +630,13 @@ def _run_one_entry(
 
     mca_metrics = None
     if include_mca and (cancel_event is None or not cancel_event.is_set()):
+        remaining_ms = max(1000, timeout_ms - res.stats.compile_ms)
         mca_metrics = _analyze_entry_mca(
             res,
-            extra_args=spec.extra_args,
+            comp_args=comp_args,
+            mca_extra=mca_extra,
             syntax=syntax,
-            timeout_ms=timeout_ms,
+            timeout_ms=remaining_ms,
             cancel_event=cancel_event,
             on_process_start=on_process_start,
         )
