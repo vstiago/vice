@@ -103,6 +103,7 @@ class CustomAdapter:
             cwd=cwd,
             temp_suffix=self._config.temp_suffix,
             target=self._config.target,
+            template_indices=tuple(range(1, 1 + len(rendered_args))),
         )
 
     def parse_assembly(self, raw_text: str, req: CompileRequest) -> ParsedAssembly:
