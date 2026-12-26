@@ -96,14 +96,9 @@ class _ActiveJob:
     def _kill_one(self, proc: subprocess.Popen[bytes]) -> None:
         if proc.poll() is not None:
             return
-        from vice_core.proctree import ProcessTree
+        from vice_core.proctree import kill_registered_tree
 
-        tree = ProcessTree(proc)
-        try:
-            with contextlib.suppress(OSError):
-                tree.kill(grace_s=0.1)
-        finally:
-            tree.close()
+        kill_registered_tree(proc, grace_s=0.1)
 
 
 class RpcServer:
