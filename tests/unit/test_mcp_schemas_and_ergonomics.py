@@ -429,7 +429,7 @@ def test_mcp_default_flags_pass_flag_policy_for_all_allowed_adapters_and_aliases
     assert _default_compare_args("swift", "swift", side="left", registry=reg) == ("-Onone",)
     assert _default_compare_args("ocaml", "ocaml", side="left", registry=reg) == ("-Oclassic",)
     assert _default_compare_args("odin", "odin", side="right", registry=reg) == ("-o:speed",)
-    assert _default_perf_args("nim", "nim", registry=reg) == ("-opt:speed",)
+    assert _default_perf_args("nim", "nim", registry=reg) == ("--opt:speed",)
 
 
 def test_mcp_rejects_workspace_root_as_source_path(tmp_path: Path) -> None:

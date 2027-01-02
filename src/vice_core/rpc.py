@@ -17,7 +17,7 @@ import threading
 import time
 from collections import OrderedDict
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, BinaryIO
 
@@ -52,6 +52,7 @@ MAX_CONCURRENT_JOBS = 16
 #: Safe bounds for ``opt_pipeline`` parameters.
 MIN_OPT_PIPELINE_PASSES = 1
 MAX_OPT_PIPELINE_PASSES = 1000
+MAX_OPT_ARG_CHARS = 4096
 MIN_OPT_PIPELINE_TIMEOUT_MS = 500
 MAX_OPT_PIPELINE_TIMEOUT_MS = MAX_TIMEOUT_MS
 
@@ -1030,6 +1031,7 @@ class RpcServer:
             )
             return True
 
+        pre_truncated = len(raw_lines) > MAX_SYMBOL_LINES
         bounded_lines = raw_lines[:MAX_SYMBOL_LINES]
         if all(isinstance(item, str) for item in bounded_lines):
             symbols = extract_pane_symbols(bounded_lines, compiler_id=compiler_id)
@@ -1049,6 +1051,8 @@ class RpcServer:
             )
             return True
 
+        if pre_truncated and not symbols.truncated:
+            symbols = replace(symbols, truncated=True)
         self._send_result(out, req_id, symbols.to_dict())
         return True
 
@@ -1070,13 +1074,14 @@ class RpcServer:
         if (
             not isinstance(raw_args, list)
             or len(raw_args) > 1024
-            or not all(isinstance(arg, str) for arg in raw_args)
+            or not all(isinstance(arg, str) and len(arg) <= MAX_OPT_ARG_CHARS for arg in raw_args)
         ):
             self._send_error(
                 out,
                 req_id,
                 ERR_INVALID_PARAMS,
-                "rewrite_opt_level requires 'args' as a list of up to 1024 strings",
+                "rewrite_opt_level requires 'args' as a list of up to 1024 strings "
+                f"(each <= {MAX_OPT_ARG_CHARS} chars)",
             )
             return True
         level = params.get("level")

@@ -158,13 +158,13 @@ def supports_opt_level(compiler_id: str) -> bool:
 def normalize_opt_level(level: str) -> str:
     """Validate and normalize an optimization level to one of ``0, 1, 2, 3, s, z, g``.
 
-    Accepts bare levels (e.g. ``"2"``, ``"s"``) as well as optional ``-O`` or
-    ``/O`` prefixes (e.g. ``"-O2"``, ``"/Os"``). Raises :class:`ValueError` for
-    any other input.
+    Accepts exact bare levels (e.g. ``"2"``, ``"s"``) as well as optional ``-O``
+    or ``/O`` prefixes (e.g. ``"-O2"``, ``"/Os"``) without surrounding
+    whitespace. Raises :class:`ValueError` for any other input.
     """
     if not isinstance(level, str):
         raise ValueError("Optimization level must be a string")
-    raw = level.strip()
+    raw = level
     if raw.startswith(("-O", "/O")):
         raw = raw[2:]
     if raw not in _VALID_OPT_LEVEL_SET:
