@@ -142,7 +142,7 @@ _SPIRV_LINE_RE = re.compile(r"^\s*OpLine\s+(?P<fid>%\S+)\s+(?P<line>\d+)\b")
 _SPIRV_NOLINE_RE = re.compile(r"^\s*OpNoLine\b")
 _GO_LINE_RE = re.compile(r"^\s*0x[0-9a-fA-F]+\s+\d+\s+\((?P<path>[^:)]+):(?P<line>\d+)\)")
 _RAW_SECTION_RE = re.compile(
-    r'^\s*(?:\.section\s+"?(?P<sec>[^\s",]+)(?:,\s*"?(?P<subsec>[^\s",]+))?'
+    r'^\s*(?:\.section\s+"?(?P<sec>[^\s",]+)"?(?:,\s*"?(?P<subsec>[^\s",]+))?'
     r"|(?P<dir>\.(?:data|rodata|bss|rdata|tdata|tbss|cstring)(?:\.[^\s,;]+)?)\s*(?:[#/;@].*)?$)"
 )
 _NON_CODE_SECTION_PREFIXES: tuple[str, ...] = (
@@ -230,7 +230,8 @@ class PaneSymbols:
     map. Top-level ``labels`` includes only labels whose names are unique across
     all functions in the pane, annotated with ``func_index``. ``truncated`` is
     ``True`` whenever ``MAX_SYMBOL_LINES``, ``MAX_FUNCTIONS``, ``MAX_LABELS``,
-    or ``MAX_LABEL_REFS`` is reached.
+    ``MAX_LABEL_REFS``, or the ``colliding_labels`` cap (``MAX_LABELS * 2``) is
+    exceeded.
     """
 
     ok: bool = True
@@ -389,6 +390,7 @@ class _OpenFunc:
     brace_depth: int = 0
     has_parens: bool = False
     paren_depth: int = 0
+    mlir_attr_depth: int = 0
     label_defs: dict[str, int] = field(default_factory=dict)
     label_refs: dict[str, list[int]] = field(default_factory=dict)
     label_ref_sets: dict[str, set[int]] = field(default_factory=dict)
@@ -450,7 +452,7 @@ def _normalize_compiler_hint(compiler_id: str | None) -> str:
     return _BUILTIN_ALIASES.get(raw, raw)
 
 
-def _strip_inline_comment(line: str) -> str:
+def _strip_inline_comment(line: str, *, strip_at_comment: bool = True) -> str:
     out = line.split("//", 1)[0].split(";", 1)[0]
     # Avoid truncating ARM/ARM64 immediate literals (`#0`, `#0x10`, `#-4`).
     hash_idx = out.find("#")
@@ -458,14 +460,15 @@ def _strip_inline_comment(line: str) -> str:
         nxt = out[hash_idx + 1 : hash_idx + 2]
         if not nxt or (not nxt.isdigit() and nxt not in "-+"):
             out = out[:hash_idx]
-    # Strip ARM32 `@` inline comments after code/labels while preserving
-    # leading PTX predicate guards (`@%p1`) and symbol suffixes (`$LN4@foo`, `fn@PLT`).
-    at_idx = out.find("@")
-    while at_idx != -1:
-        if at_idx > 0 and out[at_idx - 1] in (" ", "\t") and out[:at_idx].strip():
-            out = out[:at_idx]
-            break
-        at_idx = out.find("@", at_idx + 1)
+    if strip_at_comment:
+        # Strip ARM32 `@` inline comments after code/labels while preserving
+        # leading PTX predicate guards (`@%p1`) and symbol suffixes (`$LN4@foo`, `fn@PLT`).
+        at_idx = out.find("@")
+        while at_idx != -1:
+            if at_idx > 0 and out[at_idx - 1] in (" ", "\t") and out[:at_idx].strip():
+                out = out[:at_idx]
+                break
+            at_idx = out.find("@", at_idx + 1)
     return out
 
 
@@ -507,13 +510,26 @@ def _count_delims_outside_strings(
     return opens, closes
 
 
-def _mlir_inline_body(text: str) -> str:
-    """Return text following the first ``{`` (up to matching ``}``) outside strings/comments."""
+def _is_mlir_ident_char(ch: str) -> bool:
+    return ch.isalnum() or ch in "_.$"
+
+
+def _scan_mlir_sig_braces(text: str, attr_depth: int = 0) -> tuple[int, int, str, int]:
+    """Scan MLIR signature braces while skipping strings, ``//`` comments, and ``attributes {...}``.
+
+    Returns ``(opens, closes, inline_body, new_attr_depth)`` in a single O(n) pass.
+    """
+    opens = 0
+    closes = 0
     in_str = False
     escaped = False
     n = len(text)
     body_start: int | None = None
-    depth = 0
+    body_end: int | None = None
+    body_depth = 0
+    comment_start = n
+    attr_kw = "attributes"
+    attr_len = len(attr_kw)
     i = 0
     while i < n:
         ch = text[i]
@@ -524,23 +540,51 @@ def _mlir_inline_body(text: str) -> str:
                 escaped = True
             elif ch == '"':
                 in_str = False
-        else:
-            if ch == "/" and i + 1 < n and text[i + 1] == "/":
-                return text[body_start:i].strip() if body_start is not None else ""
-            if ch == '"':
-                in_str = True
-            elif ch == "{":
-                if body_start is None:
-                    body_start = i + 1
-                    depth = 1
-                else:
-                    depth += 1
-            elif ch == "}" and body_start is not None:
-                depth -= 1
-                if depth == 0:
-                    return text[body_start:i].strip()
+        elif ch == "/" and i + 1 < n and text[i + 1] == "/":
+            comment_start = i
+            break
+        elif ch == '"':
+            in_str = True
+        elif attr_depth > 0:
+            if ch == "{":
+                attr_depth += 1
+            elif ch == "}":
+                attr_depth -= 1
+        elif (
+            body_start is None
+            and ch == "a"
+            and text[i : i + attr_len] == attr_kw
+            and (i == 0 or not (_is_mlir_ident_char(text[i - 1]) or text[i - 1] in "@%"))
+            and (i + attr_len == n or not _is_mlir_ident_char(text[i + attr_len]))
+        ):
+            j = i + attr_len
+            while j < n and text[j] in (" ", "\t"):
+                j += 1
+            if j < n and text[j] == "{":
+                attr_depth = 1
+                i = j + 1
+                continue
+            i += attr_len - 1
+        elif ch == "{":
+            opens += 1
+            if body_start is None:
+                body_start = i + 1
+                body_depth = 1
+            elif body_end is None:
+                body_depth += 1
+        elif ch == "}":
+            closes += 1
+            if body_start is not None and body_end is None:
+                body_depth -= 1
+                if body_depth == 0:
+                    body_end = i
         i += 1
-    return text[body_start:].strip() if body_start is not None else ""
+    inline_body = (
+        text[body_start : body_end if body_end is not None else comment_start].strip()
+        if body_start is not None
+        else ""
+    )
+    return opens, closes, inline_body, attr_depth
 
 
 _WAT_HEADER_FORMS: frozenset[str] = frozenset(
@@ -929,7 +973,7 @@ def _collect_refs_and_offsets(cur: _OpenFunc, row: _Row, text: str) -> None:
             cur.add_ref(_strip_quotes(m.group("label")), row.line_no)
         return
     if cur.flavor == "mlir":
-        for m in _MLIR_BB_REF_RE.finditer(_strip_inline_comment(text)):
+        for m in _MLIR_BB_REF_RE.finditer(_strip_inline_comment(text, strip_at_comment=False)):
             cur.add_ref(m.group("label"), row.line_no)
         return
     if cur.flavor == "spirv":
@@ -1154,7 +1198,15 @@ def _extract_rows(
                     continue
                 else:
                     was_in_body = cur.saw_brace
-                    opens, closes = _count_delims_outside_strings(text, "{", "}", line_comment="//")
+                    if was_in_body:
+                        opens, closes = _count_delims_outside_strings(
+                            text, "{", "}", line_comment="//"
+                        )
+                        inline_body = ""
+                    else:
+                        opens, closes, inline_body, cur.mlir_attr_depth = _scan_mlir_sig_braces(
+                            text, cur.mlir_attr_depth
+                        )
                     if opens > 0:
                         cur.saw_brace = True
                     cur.brace_depth += opens - closes
@@ -1168,10 +1220,8 @@ def _extract_rows(
                             or (row.kind is None and _is_raw_instruction(text, "mlir"))
                         ):
                             cur.insn_count += 1
-                    elif cur.saw_brace:
-                        inline_body = _mlir_inline_body(text)
-                        if inline_body and _is_raw_instruction(inline_body, "mlir"):
-                            cur.insn_count += 1
+                    elif cur.saw_brace and inline_body and _is_raw_instruction(inline_body, "mlir"):
+                        cur.insn_count += 1
                     if cur.saw_brace and cur.brace_depth <= 0:
                         _finalize_func(cur, state)
                         cur = None
@@ -1227,8 +1277,10 @@ def _extract_rows(
                 header_line = hdr_src if hdr_src is not None and hdr_src >= 1 else None
                 if header_line is None and row.kind is not None:
                     header_line = _primary_source_line(row, None)
+                mlir_inline_body = ""
+                mlir_attr_depth = 0
                 if flavor == "mlir":
-                    opens, closes = _count_delims_outside_strings(text, "{", "}", line_comment="//")
+                    opens, closes, mlir_inline_body, mlir_attr_depth = _scan_mlir_sig_braces(text)
                     saw_brace = opens > 0
                     brace_depth = opens - closes
                     has_parens = False
@@ -1255,11 +1307,15 @@ def _extract_rows(
                     brace_depth=brace_depth,
                     has_parens=has_parens,
                     paren_depth=paren_depth,
+                    mlir_attr_depth=mlir_attr_depth,
                 )
-                if flavor == "mlir" and saw_brace:
-                    inline_body = _mlir_inline_body(text)
-                    if inline_body and _is_raw_instruction(inline_body, "mlir"):
-                        cur.insn_count += 1
+                if (
+                    flavor == "mlir"
+                    and saw_brace
+                    and mlir_inline_body
+                    and _is_raw_instruction(mlir_inline_body, "mlir")
+                ):
+                    cur.insn_count += 1
                 elif flavor == "wat" and has_parens and paren_depth <= 0:
                     cur.insn_count = _count_wat_inline_insns(text)
                 # Close single-line MLIR (`func.func @f() { return }`) or WAT (`(func $f (nop))`).
