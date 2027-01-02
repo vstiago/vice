@@ -112,7 +112,9 @@ class NimAdapter:
         exe = self._exe_override or shutil.which("nim") or "nim"
         combined = (*project_args, *req.extra_args)
         opt = (
-            () if any(a.startswith(("-d:", "--opt:", "-opt:")) for a in combined) else ("-d:release",)
+            ()
+            if any(a.startswith(("-d:", "--opt:", "-opt:")) for a in combined)
+            else ("-d:release",)
         )
         src = req.source_path or "main.nim"
         argv = (

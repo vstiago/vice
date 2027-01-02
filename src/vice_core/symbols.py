@@ -899,7 +899,9 @@ def _infer_label_flavor(compiler_hint: str, name: str) -> str:
             and "::" not in name
             and (
                 " throws " in name
-                or name.startswith(("public ", "private ", "protected ", "synchronized ", "native "))
+                or name.startswith(
+                    ("public ", "private ", "protected ", "synchronized ", "native ")
+                )
             )
         )
     ):
@@ -1152,18 +1154,26 @@ def _extract_rows(
                     continue
                 else:
                     was_in_body = cur.saw_brace
-                    opens, closes = _count_delims_outside_strings(
-                        text, "{", "}", line_comment="//"
-                    )
+                    opens, closes = _count_delims_outside_strings(text, "{", "}", line_comment="//")
                     if opens > 0:
                         cur.saw_brace = True
                     cur.brace_depth += opens - closes
                     cur.last_line = row.line_no
+                    bb_label = (
+                        _detect_local_label(text, "mlir", in_func=True) if was_in_body else None
+                    )
                     if was_in_body:
-                        if row.kind == "instruction" or (
-                            row.kind is None and _is_raw_instruction(text, "mlir")
-                        ):
-                            cur.insn_count += 1
+                        if bb_label is not None:
+                            cur.add_def(bb_label, row.line_no)
+                        else:
+                            if row.kind == "instruction" or (
+                                row.kind is None and _is_raw_instruction(text, "mlir")
+                            ):
+                                cur.insn_count += 1
+                            _collect_refs_and_offsets(cur, row, text)
+                        cur.record_body_source_line(
+                            _primary_source_line(row, raw_files.current_hint)
+                        )
                     elif cur.saw_brace:
                         inline_body = _mlir_inline_body(text)
                         if inline_body and _is_raw_instruction(inline_body, "mlir"):
@@ -1172,15 +1182,6 @@ def _extract_rows(
                         _finalize_func(cur, state)
                         cur = None
                         continue
-                    if was_in_body:
-                        bb_label = _detect_local_label(text, "mlir", in_func=True)
-                        if bb_label is not None:
-                            cur.add_def(bb_label, row.line_no)
-                        else:
-                            _collect_refs_and_offsets(cur, row, text)
-                        cur.record_body_source_line(
-                            _primary_source_line(row, raw_files.current_hint)
-                        )
                     continue
             elif cur.flavor == "wat" and cur.has_parens and ("(" in text or ")" in text):
                 opens, closes = _count_delims_outside_strings(text, "(", ")", line_comment=";;")
@@ -1225,17 +1226,13 @@ def _extract_rows(
                 if header_line is None and row.kind is not None:
                     header_line = _primary_source_line(row, None)
                 if flavor == "mlir":
-                    opens, closes = _count_delims_outside_strings(
-                        text, "{", "}", line_comment="//"
-                    )
+                    opens, closes = _count_delims_outside_strings(text, "{", "}", line_comment="//")
                     saw_brace = opens > 0
                     brace_depth = opens - closes
                     has_parens = False
                     paren_depth = 0
                 elif flavor == "wat":
-                    opens, closes = _count_delims_outside_strings(
-                        text, "(", ")", line_comment=";;"
-                    )
+                    opens, closes = _count_delims_outside_strings(text, "(", ")", line_comment=";;")
                     saw_brace = False
                     brace_depth = 0
                     has_parens = opens > 0 or closes > 0
