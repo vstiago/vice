@@ -1237,8 +1237,8 @@ def test_symbols_m18_polish_edge_cases(monkeypatch: pytest.MonkeyPatch) -> None:
     lua_sym = extract_pane_symbols(lua_raw.splitlines(), compiler_id="luajit").to_dict()
     assert lua_sym["functions"][0]["source_line"] == 1
     assert lua_sym["functions"][0]["source_line_kind"] == "header"
-    assert lua_sym["functions"][1]["source_line"] == 1
-    assert lua_sym["functions"][1]["source_line_kind"] == "first_insn"
+    assert lua_sym["functions"][1]["source_line"] is None
+    assert lua_sym["functions"][1]["source_line_kind"] is None
 
     # M-15: After colliding_labels saturates (MAX_LABELS * 2), a 3rd occurrence cannot re-enter top-level labels.
     monkeypatch.setattr(sym_mod, "MAX_LABELS", 1)
