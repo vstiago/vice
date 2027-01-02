@@ -12,7 +12,7 @@ Zero runtime dependencies (Python stdlib only).
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any, Literal
@@ -165,7 +165,13 @@ class LabelSymbol:
 
 @dataclass(frozen=True)
 class FunctionSymbol:
-    """Single function/method/kernel span inside a pane buffer."""
+    """Single function/method/kernel span inside a pane buffer.
+
+    When no header source line is available, ``source_line_kind`` is set to
+    ``"first_insn"`` (retained for Schema v1 compatibility) and ``source_line``
+    carries the minimum primary-file body source line (``min_body_source_line``)
+    observed across instructions in the function.
+    """
 
     name: str
     asm_start: int
@@ -199,12 +205,15 @@ class PaneSymbols:
 
     Each entry in ``functions`` carries its complete intra-function ``labels``
     map. Top-level ``labels`` includes only labels whose names are unique across
-    all functions in the pane, annotated with ``func_index``.
+    all functions in the pane, annotated with ``func_index``. ``truncated`` is
+    ``True`` whenever ``MAX_SYMBOL_LINES``, ``MAX_FUNCTIONS``, ``MAX_LABELS``,
+    or ``MAX_LABEL_REFS`` is reached.
     """
 
     ok: bool = True
     functions: tuple[FunctionSymbol, ...] = ()
     labels: Mapping[str, LabelSymbol] = field(default_factory=lambda: MappingProxyType({}))
+    truncated: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.labels, MappingProxyType):
@@ -215,6 +224,7 @@ class PaneSymbols:
             "ok": self.ok,
             "functions": [fn.to_dict() for fn in self.functions],
             "labels": {name: info.to_dict() for name, info in self.labels.items()},
+            "truncated": self.truncated,
         }
 
 
@@ -361,6 +371,7 @@ class _OpenFunc:
     label_ref_sets: dict[str, set[int]] = field(default_factory=dict)
     offset_lines: dict[str, int] = field(default_factory=dict)
     jump_target_offsets: set[str] = field(default_factory=set)
+    truncated: bool = False
 
     def record_body_source_line(self, line: int | None) -> None:
         if line is None or line < 1:
@@ -369,21 +380,31 @@ class _OpenFunc:
             self.min_body_source_line = line
 
     def add_def(self, label: str, line_no: int) -> None:
-        if label not in self.label_defs and len(self.label_defs) < MAX_LABELS:
-            self.label_defs[label] = line_no
+        if label not in self.label_defs:
+            if len(self.label_defs) < MAX_LABELS:
+                self.label_defs[label] = line_no
+            else:
+                self.truncated = True
 
     def add_ref(self, label: str, line_no: int) -> None:
         if len(self.label_ref_sets) >= MAX_LABELS and label not in self.label_ref_sets:
+            self.truncated = True
             return
         seen = self.label_ref_sets.setdefault(label, set())
-        if line_no in seen or len(seen) >= MAX_LABEL_REFS:
+        if line_no in seen:
+            return
+        if len(seen) >= MAX_LABEL_REFS:
+            self.truncated = True
             return
         seen.add(line_no)
         self.label_refs.setdefault(label, []).append(line_no)
 
     def add_jump_target_offset(self, off: str) -> None:
-        if off not in self.jump_target_offsets and len(self.jump_target_offsets) < MAX_LABELS:
-            self.jump_target_offsets.add(off)
+        if off not in self.jump_target_offsets:
+            if len(self.jump_target_offsets) < MAX_LABELS:
+                self.jump_target_offsets.add(off)
+            else:
+                self.truncated = True
 
 
 def _strip_quotes(name: str) -> str:
@@ -730,8 +751,11 @@ def _collect_refs_and_offsets(cur: _OpenFunc, row: _Row, text: str) -> None:
         m_py_off = _PY_OFF_RE.match(text)
         if m_py_off is not None:
             off = m_py_off.group("off")
-            if off not in cur.offset_lines and len(cur.offset_lines) < MAX_LABELS:
-                cur.offset_lines[off] = row.line_no
+            if off not in cur.offset_lines:
+                if len(cur.offset_lines) < MAX_LABELS:
+                    cur.offset_lines[off] = row.line_no
+                else:
+                    cur.truncated = True
             if m_py_off.group("mark") == ">>":
                 cur.add_jump_target_offset(off)
         m_to = _PY_TO_REF_RE.search(text)
@@ -744,8 +768,11 @@ def _collect_refs_and_offsets(cur: _OpenFunc, row: _Row, text: str) -> None:
         m_joff = _JAVAP_OFF_RE.match(text)
         if m_joff is not None:
             off = m_joff.group("off")
-            if off not in cur.offset_lines and len(cur.offset_lines) < MAX_LABELS:
-                cur.offset_lines[off] = row.line_no
+            if off not in cur.offset_lines:
+                if len(cur.offset_lines) < MAX_LABELS:
+                    cur.offset_lines[off] = row.line_no
+                else:
+                    cur.truncated = True
         m_jbr = _JAVAP_BRANCH_REF_RE.match(text)
         if m_jbr is not None:
             off = m_jbr.group("off")
@@ -766,29 +793,39 @@ def _collect_refs_and_offsets(cur: _OpenFunc, row: _Row, text: str) -> None:
             cur.add_ref(tok, row.line_no)
 
 
-def _finalize_func(
-    cur: _OpenFunc,
-    functions: list[FunctionSymbol],
-    out_labels: dict[str, LabelSymbol],
-    colliding_labels: set[str],
-) -> None:
-    if len(functions) >= MAX_FUNCTIONS:
+@dataclass
+class _SymbolState:
+    functions: list[FunctionSymbol] = field(default_factory=list)
+    out_labels: dict[str, LabelSymbol] = field(default_factory=dict)
+    colliding_labels: set[str] = field(default_factory=set)
+    colliding_overflow: bool = False
+    truncated: bool = False
+
+
+def _finalize_func(cur: _OpenFunc, state: _SymbolState) -> None:
+    if len(state.functions) >= MAX_FUNCTIONS:
+        state.truncated = True
         return
+    if cur.truncated:
+        state.truncated = True
 
     # Materialize jump-target offsets for Python / JVM bytecode.
     for off in cur.jump_target_offsets:
         def_ln = cur.offset_lines.get(off)
         if def_ln is not None:
             cur.add_def(off, def_ln)
+    if cur.truncated:
+        state.truncated = True
 
     fn_labels: dict[str, LabelSymbol] = {}
     for label, def_line in cur.label_defs.items():
         if len(fn_labels) >= MAX_LABELS:
+            state.truncated = True
             break
         refs = tuple(sorted(cur.label_refs.get(label, ())))
         fn_labels[label] = LabelSymbol(def_line=def_line, ref_lines=refs)
 
-    func_index = len(functions)
+    func_index = len(state.functions)
     if cur.header_source_line is not None:
         src_line: int | None = cur.header_source_line
         src_kind: SourceLineKind | None = "header"
@@ -799,7 +836,7 @@ def _finalize_func(
         src_line = None
         src_kind = None
 
-    functions.append(
+    state.functions.append(
         FunctionSymbol(
             name=cur.name,
             asm_start=cur.asm_start,
@@ -814,34 +851,44 @@ def _finalize_func(
 
     # Top-level labels retain ONLY names unique across all functions in the pane.
     for label, sym in fn_labels.items():
-        if label in colliding_labels:
+        if label in state.colliding_labels:
             continue
-        if label in out_labels:
-            del out_labels[label]
-            if len(colliding_labels) < MAX_LABELS * 2:
-                colliding_labels.add(label)
-        elif len(out_labels) < MAX_LABELS:
-            out_labels[label] = LabelSymbol(
+        if label in state.out_labels:
+            del state.out_labels[label]
+            if len(state.colliding_labels) < MAX_LABELS * 2:
+                state.colliding_labels.add(label)
+            else:
+                state.colliding_overflow = True
+                state.truncated = True
+        elif state.colliding_overflow:
+            # Once colliding_labels is saturated we cannot prove uniqueness safely.
+            state.truncated = True
+        elif len(state.out_labels) < MAX_LABELS:
+            state.out_labels[label] = LabelSymbol(
                 def_line=sym.def_line,
                 ref_lines=sym.ref_lines,
                 func_index=func_index,
             )
+        else:
+            state.truncated = True
 
 
 def _extract_rows(
-    rows: Sequence[_Row],
+    rows: Iterable[_Row],
     *,
     compiler_id: str | None = None,
+    truncated: bool = False,
 ) -> PaneSymbols:
     compiler_hint = (compiler_id or "").strip().lower()
-    functions: list[FunctionSymbol] = []
-    out_labels: dict[str, LabelSymbol] = {}
-    colliding_labels: set[str] = set()
+    state = _SymbolState(truncated=truncated)
     cur: _OpenFunc | None = None
     in_debug_section = False
     raw_files = _RawFileTracker()
 
-    for row in rows[:MAX_SYMBOL_LINES]:
+    for idx, row in enumerate(rows, start=1):
+        if idx > MAX_SYMBOL_LINES:
+            state.truncated = True
+            break
         text = row.text[:MAX_LINE_SCAN_CHARS]
         stripped = text.strip()
 
@@ -849,7 +896,7 @@ def _extract_rows(
             if stripped == ".amdgpu_metadata":
                 in_debug_section = True
                 if cur is not None:
-                    _finalize_func(cur, functions, out_labels, colliding_labels)
+                    _finalize_func(cur, state)
                     cur = None
                 continue
             if stripped == ".end_amdgpu_metadata":
@@ -863,7 +910,7 @@ def _extract_rows(
                     or "__debug" in sec
                 )
                 if in_debug_section and cur is not None:
-                    _finalize_func(cur, functions, out_labels, colliding_labels)
+                    _finalize_func(cur, state)
                     cur = None
                 continue
             if stripped in (".text", ".code"):
@@ -876,37 +923,37 @@ def _extract_rows(
         if cur is not None:
             if cur.flavor == "masm" and _MASM_ENDP_RE.match(text):
                 cur.last_line = row.line_no
-                _finalize_func(cur, functions, out_labels, colliding_labels)
+                _finalize_func(cur, state)
                 cur = None
                 continue
             if cur.flavor == "spirv" and _SPIRV_END_RE.match(text):
                 cur.last_line = row.line_no
                 if row.kind == "instruction":
                     cur.insn_count += 1
-                _finalize_func(cur, functions, out_labels, colliding_labels)
+                _finalize_func(cur, state)
                 cur = None
                 continue
             if cur.flavor == "v8" and _V8_END_RE.match(stripped):
-                _finalize_func(cur, functions, out_labels, colliding_labels)
+                _finalize_func(cur, state)
                 cur = None
                 continue
             if cur.flavor == "llvm" and stripped == "}":
                 cur.last_line = row.line_no
-                _finalize_func(cur, functions, out_labels, colliding_labels)
+                _finalize_func(cur, state)
                 cur = None
                 continue
             if cur.flavor == "ptx" and text.startswith("}"):
                 cur.last_line = row.line_no
-                _finalize_func(cur, functions, out_labels, colliding_labels)
+                _finalize_func(cur, state)
                 cur = None
                 continue
             if cur.flavor == "mlir":
                 # Body-less forward declarations (`func.func private @ext(i32)`) end before next decl or `}`.
                 if not cur.saw_brace and _MLIR_FUNC_RE.match(text):
-                    _finalize_func(cur, functions, out_labels, colliding_labels)
+                    _finalize_func(cur, state)
                     cur = None
                 elif not cur.saw_brace and stripped == "}":
-                    _finalize_func(cur, functions, out_labels, colliding_labels)
+                    _finalize_func(cur, state)
                     cur = None
                     continue
                 else:
@@ -920,7 +967,7 @@ def _extract_rows(
                     ):
                         cur.insn_count += 1
                     if cur.saw_brace and cur.brace_depth <= 0:
-                        _finalize_func(cur, functions, out_labels, colliding_labels)
+                        _finalize_func(cur, state)
                         cur = None
                         continue
                     bb_label = _detect_local_label(text, "mlir", in_func=True)
@@ -939,7 +986,7 @@ def _extract_rows(
                 ):
                     cur.insn_count += 1
                 if cur.paren_depth <= 0:
-                    _finalize_func(cur, functions, out_labels, colliding_labels)
+                    _finalize_func(cur, state)
                     cur = None
                 continue
 
@@ -964,7 +1011,7 @@ def _extract_rows(
             if cur is not None and not (
                 flavor == "spirv" and cur.flavor == "spirv" and cur.name == name
             ):
-                _finalize_func(cur, functions, out_labels, colliding_labels)
+                _finalize_func(cur, state)
             if cur is None or cur.name != name or cur.flavor != flavor:
                 if row.kind is None:
                     raw_files.current_hint = None
@@ -991,7 +1038,7 @@ def _extract_rows(
                 if (flavor == "mlir" and saw_brace and brace_depth <= 0) or (
                     flavor == "wat" and has_parens and paren_depth <= 0
                 ):
-                    _finalize_func(cur, functions, out_labels, colliding_labels)
+                    _finalize_func(cur, state)
                     cur = None
             continue
 
@@ -1014,9 +1061,14 @@ def _extract_rows(
                 cur.last_line = row.line_no
 
     if cur is not None:
-        _finalize_func(cur, functions, out_labels, colliding_labels)
+        _finalize_func(cur, state)
 
-    return PaneSymbols(ok=True, functions=tuple(functions), labels=out_labels)
+    return PaneSymbols(
+        ok=True,
+        functions=tuple(state.functions),
+        labels=state.out_labels,
+        truncated=state.truncated,
+    )
 
 
 def extract_pane_symbols(
@@ -1025,35 +1077,34 @@ def extract_pane_symbols(
     compiler_id: str | None = None,
 ) -> PaneSymbols:
     """Extract function spans and intra-function local labels from lines or ``AsmLine`` objects."""
-    rows: list[_Row] = []
-    for idx, item in enumerate(lines, start=1):
-        if idx > MAX_SYMBOL_LINES:
-            break
-        if isinstance(item, AsmLine):
-            rows.append(
-                _Row(
+    truncated_input = len(lines) > MAX_SYMBOL_LINES
+
+    def _iter_rows() -> Iterable[_Row]:
+        for idx, item in enumerate(lines, start=1):
+            if idx > MAX_SYMBOL_LINES:
+                break
+            if isinstance(item, AsmLine):
+                yield _Row(
                     line_no=item.asm_line,
                     text=item.text,
                     kind=item.kind,
                     source_file_id=item.source_file_id,
                     source_line=item.source_line,
                 )
-            )
-        elif isinstance(item, str):
-            rows.append(
-                _Row(
+            elif isinstance(item, str):
+                yield _Row(
                     line_no=idx,
                     text=item,
                     kind=None,
                     source_file_id=None,
                     source_line=None,
                 )
-            )
-        else:
-            raise TypeError(
-                f"Expected AsmLine or str at index {idx - 1}, got {type(item).__name__}"
-            )
-    return _extract_rows(rows, compiler_id=compiler_id)
+            else:
+                raise TypeError(
+                    f"Expected AsmLine or str at index {idx - 1}, got {type(item).__name__}"
+                )
+
+    return _extract_rows(_iter_rows(), compiler_id=compiler_id, truncated=truncated_input)
 
 
 def extract_pane_symbols_from_result(result: CompilationResult) -> PaneSymbols:
