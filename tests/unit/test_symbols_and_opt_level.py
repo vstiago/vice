@@ -1241,9 +1241,6 @@ def test_symbols_m18_polish_edge_cases(monkeypatch: pytest.MonkeyPatch) -> None:
     assert lua_sym["functions"][1]["source_line_kind"] is None
 
     # M-15: After colliding_labels saturates (MAX_LABELS * 2), a 3rd occurrence cannot re-enter top-level labels.
-    monkeypatch.setattr(sym_mod, "MAX_LABELS", 1)
-    # MAX_LABELS=1 => colliding_labels cap is 2 (holds .La, .Lb); .Lc overflows colliding_labels in f5,
-    # so f6's 3rd occurrence of .Lc must NOT re-enter top-level labels.
     collide_lines = [
         "f0:",
         ".La:",
@@ -1260,7 +1257,71 @@ def test_symbols_m18_polish_edge_cases(monkeypatch: pytest.MonkeyPatch) -> None:
         "f6:",
         ".Lc:",
     ]
-    c_sym = sym_mod.extract_pane_symbols(collide_lines).to_dict()
+    # MAX_LABELS=1 => colliding_labels cap is 2 (holds .La, .Lb); .Lc overflows colliding_labels in f5,
+    # so f6's 3rd occurrence of .Lc must NOT re-enter top-level labels.
+    with monkeypatch.context() as mp:
+        mp.setattr(sym_mod, "MAX_LABELS", 1)
+        c_sym = sym_mod.extract_pane_symbols(collide_lines).to_dict()
     assert ".Lc" not in c_sym["labels"]
     assert c_sym["labels"] == {}
     assert c_sym["truncated"] is True
+
+    # Review fix 1: MLIR `@symbol` must not trigger ARM32 `@` comment stripping.
+    mlir_invoke = [
+        "module {",
+        "  llvm.func @invoker(%0: i32) {",
+        "    llvm.invoke @might_throw(%0) to ^bb1 unwind ^bb2 : (i32) -> ()",
+        "  ^bb1:",
+        "    llvm.return",
+        "  ^bb2:",
+        "    llvm.unreachable",
+        "  }",
+        "}",
+    ]
+    inv_sym = extract_pane_symbols(mlir_invoke, compiler_id="mlir").to_dict()
+    assert inv_sym["functions"][0]["labels"] == {
+        "bb1": {"def_line": 4, "ref_lines": [3]},
+        "bb2": {"def_line": 6, "ref_lines": [3]},
+    }
+
+    # Review fix 2: MLIR `attributes { ... }` dicts are never miscounted as function bodies.
+    mlir_attrs = [
+        "module {",
+        "  func.func private @ext(i32) attributes {no_unwind}",
+        "  func.func @foo(%a: i32) -> i32 attributes {llvm.emit_c_interface} {",
+        "    return %a : i32",
+        "  }",
+        "  func.func @one(%a: i32) -> i32 attributes {no_inline} { return %a : i32 }",
+        "  func.func @multi_attr(",
+        "      %a: i32) -> i32 attributes {",
+        "    no_inline,",
+        "    llvm.emit_c_interface",
+        "  } {",
+        "    return %a : i32",
+        "  }",
+        "}",
+    ]
+    attr_sym = extract_pane_symbols(mlir_attrs, compiler_id="mlir").to_dict()
+    assert [
+        (f["name"], f["asm_start"], f["asm_end"], f["insn_count"]) for f in attr_sym["functions"]
+    ] == [
+        ("ext", 2, 2, 0),
+        ("foo", 3, 5, 1),
+        ("one", 6, 6, 1),
+        ("multi_attr", 7, 13, 1),
+    ]
+
+    # Review fix 3: Quoted Mach-O `.section "__TEXT","__cstring",cstring_literals`.
+    quoted_sec = [
+        ".text",
+        "before:",
+        "\tret",
+        '.section "__TEXT","__cstring",cstring_literals',
+        "fake_cstr:",
+        '\t.asciz "hello"',
+        '.section "__TEXT","__text",regular,pure_instructions',
+        "after:",
+        "\tret",
+    ]
+    q_sym = extract_pane_symbols(quoted_sec).to_dict()
+    assert [f["name"] for f in q_sym["functions"]] == ["before", "after"]
