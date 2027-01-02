@@ -17,9 +17,9 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any, Literal
 
-from vice_core.cfg import _FUNC_LABEL_RE, _LABEL_REF_RE, _LOCAL_LABEL_RE, _PRED_GUARD_RE
+from vice_core.cfg import FUNC_LABEL_RE, LABEL_REF_RE, LOCAL_LABEL_RE, PRED_GUARD_RE
 from vice_core.schema import AsmLine, CompilationResult, LineKind
-from vice_core.source_cost import _infer_encoded_bytes
+from vice_core.source_cost import infer_encoded_bytes
 
 SourceLineKind = Literal["header", "first_insn"]
 
@@ -411,7 +411,7 @@ def _strip_inline_comment(line: str) -> str:
 
 
 def _infer_raw_bytes(text: str) -> int:
-    count = _infer_encoded_bytes(text)
+    count = infer_encoded_bytes(text)
     if count > 0:
         return count
     m_masm = _MASM_RAW_BYTES_RE.match(text)
@@ -466,7 +466,7 @@ def _is_raw_instruction(text: str, flavor: str) -> bool:
 
 
 def _detect_local_label(text: str, flavor: str, *, in_func: bool) -> str | None:
-    m_local = _LOCAL_LABEL_RE.match(text)
+    m_local = LOCAL_LABEL_RE.match(text)
     if m_local is not None:
         return m_local.group("label")
     m_msvc = _MSVC_LOCAL_LABEL_RE.match(text)
@@ -612,7 +612,7 @@ def _match_function_start(
         if _SPIRV_NORM_LABEL_RE.match(stripped) and cur_func is None:
             return _normalize_label_name(stripped), "spirv", None
         if (
-            _LOCAL_LABEL_RE.match(text)
+            LOCAL_LABEL_RE.match(text)
             or _MSVC_LOCAL_LABEL_RE.match(text)
             or _MACHO_INTERNAL_LABEL_RE.match(text)
         ):
@@ -633,9 +633,9 @@ def _match_function_start(
             return name, _infer_label_flavor(compiler_hint, name), None
         return None
 
-    # 6. Raw top-level assembly function label (reuses cfg._FUNC_LABEL_RE).
+    # 6. Raw top-level assembly function label (reuses cfg.FUNC_LABEL_RE).
     if (
-        _LOCAL_LABEL_RE.match(text)
+        LOCAL_LABEL_RE.match(text)
         or _MSVC_LOCAL_LABEL_RE.match(text)
         or _MACHO_INTERNAL_LABEL_RE.match(text)
     ):
@@ -649,7 +649,7 @@ def _match_function_start(
         and head.endswith(":")
         and not head.endswith("::")
     )
-    if _FUNC_LABEL_RE.match(text) or is_demangled_ns:
+    if FUNC_LABEL_RE.match(text) or is_demangled_ns:
         if "; @line " in stripped:
             m_py_lbl = _PY_LABEL_HDR_RE.match(stripped)
             if m_py_lbl is not None:
@@ -755,11 +755,11 @@ def _collect_refs_and_offsets(cur: _OpenFunc, row: _Row, text: str) -> None:
 
     # General assembly local label references (ELF, COFF, MSVC, Mach-O, ARM64, RISC-V, PTX, AMDGPU).
     body = stripped
-    pred_m = _PRED_GUARD_RE.match(body)
+    pred_m = PRED_GUARD_RE.match(body)
     if pred_m is not None:
         body = pred_m.group("rest").strip()
     body = _strip_inline_comment(body)
-    for tok in _LABEL_REF_RE.findall(body):
+    for tok in LABEL_REF_RE.findall(body):
         cur.add_ref(tok, row.line_no)
     for tok in _MSVC_LABEL_REF_RE.findall(body):
         if "@" in tok:

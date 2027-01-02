@@ -297,7 +297,7 @@ class SourceCostReport:
         }
 
 
-def _infer_encoded_bytes(text: str) -> int:
+def infer_encoded_bytes(text: str) -> int:
     m_bytes = _OBJDUMP_BYTES_RE.match(text)
     if m_bytes is not None:
         return len(m_bytes.group("hex").split())
@@ -1150,7 +1150,7 @@ def aggregate_asm_lines(
         n_bytes = (
             byte_counts.get(ln.asm_line, 0)
             if byte_counts is not None
-            else _infer_encoded_bytes(ln.text)
+            else infer_encoded_bytes(ln.text)
         )
         mca = mca_by_line.get(ln.asm_line)
         lat = mca.latency if mca is not None else 0

@@ -18,11 +18,11 @@ from typing import Any, Literal
 JumpKind = Literal["unconditional", "conditional", "backward"]
 
 # Local basic-block labels across ELF GAS, Mach-O, COFF/MSVC, PTX, and SASS.
-_LOCAL_LABEL_RE = re.compile(
+LOCAL_LABEL_RE = re.compile(
     r"^\s*(?P<label>(?:\.L|LBB|Ltmp|\$L|\$LN|\$BB)[A-Za-z0-9_$.-]+):\s*(?:[#/;].*)?$"
 )
 # Top-level function boundary label (starts at col 0, ends with `:`, not a local label).
-_FUNC_LABEL_RE = re.compile(r"^[^ \t.#;$][^:]*:\s*(?:[#/;].*)?$")
+FUNC_LABEL_RE = re.compile(r"^[^ \t.#;$][^:]*:\s*(?:[#/;].*)?$")
 
 # Unconditional branch mnemonics (lowercase) across x86-64, ARM64, PTX, RISC-V.
 _UNCOND_BRANCHES: frozenset[str] = frozenset({"jmp", "jmpq", "b", "bra", "bra.uni", "j"})
@@ -83,9 +83,9 @@ _COND_BRANCHES: frozenset[str] = frozenset(
 )
 
 # Leading PTX/SASS predicate guard: `@%p1`, `@!%p2`, `@P0`
-_PRED_GUARD_RE = re.compile(r"^\s*(?P<pred>@!?[%\w]+)\s+(?P<rest>.+)$")
+PRED_GUARD_RE = re.compile(r"^\s*(?P<pred>@!?[%\w]+)\s+(?P<rest>.+)$")
 # Local label reference inside an operand list.
-_LABEL_REF_RE = re.compile(r"(?:\.L|LBB|Ltmp|\$L|\$LN|\$BB)[A-Za-z0-9_$.-]+")
+LABEL_REF_RE = re.compile(r"(?:\.L|LBB|Ltmp|\$L|\$LN|\$BB)[A-Za-z0-9_$.-]+")
 
 
 @dataclass(frozen=True)
@@ -131,7 +131,7 @@ def _classify_branch(line: str) -> tuple[bool, bool, str] | None:
         return None
 
     has_pred = False
-    pred_m = _PRED_GUARD_RE.match(stripped)
+    pred_m = PRED_GUARD_RE.match(stripped)
     if pred_m is not None:
         has_pred = True
         stripped = pred_m.group("rest").strip()
@@ -148,7 +148,7 @@ def _classify_branch(line: str) -> tuple[bool, bool, str] | None:
         return None
 
     # Take the last local label token in the operands (handles RISC-V `bne a0, a1, .LBB0_2`).
-    matches = _LABEL_REF_RE.findall(operands)
+    matches = LABEL_REF_RE.findall(operands)
     if not matches:
         return None
     return True, (is_cond or has_pred), matches[-1]
@@ -160,7 +160,7 @@ def _extract_raw_edges(lines: Sequence[str]) -> list[tuple[int, int, str, JumpKi
     scopes: list[tuple[int, int]] = []
     cur_start = 0
     for idx, line in enumerate(lines):
-        if idx > cur_start and _FUNC_LABEL_RE.match(line):
+        if idx > cur_start and FUNC_LABEL_RE.match(line):
             scopes.append((cur_start, idx))
             cur_start = idx
     if lines:
@@ -170,7 +170,7 @@ def _extract_raw_edges(lines: Sequence[str]) -> list[tuple[int, int, str, JumpKi
     for start, end in scopes:
         label_lines: dict[str, int] = {}
         for idx in range(start, end):
-            m = _LOCAL_LABEL_RE.match(lines[idx])
+            m = LOCAL_LABEL_RE.match(lines[idx])
             if m is not None:
                 label_lines[m.group("label")] = idx + 1  # 1-based
 
