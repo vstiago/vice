@@ -1163,17 +1163,11 @@ def _extract_rows(
                         _detect_local_label(text, "mlir", in_func=True) if was_in_body else None
                     )
                     if was_in_body:
-                        if bb_label is not None:
-                            cur.add_def(bb_label, row.line_no)
-                        else:
-                            if row.kind == "instruction" or (
-                                row.kind is None and _is_raw_instruction(text, "mlir")
-                            ):
-                                cur.insn_count += 1
-                            _collect_refs_and_offsets(cur, row, text)
-                        cur.record_body_source_line(
-                            _primary_source_line(row, raw_files.current_hint)
-                        )
+                        if bb_label is None and (
+                            row.kind == "instruction"
+                            or (row.kind is None and _is_raw_instruction(text, "mlir"))
+                        ):
+                            cur.insn_count += 1
                     elif cur.saw_brace:
                         inline_body = _mlir_inline_body(text)
                         if inline_body and _is_raw_instruction(inline_body, "mlir"):
@@ -1182,6 +1176,14 @@ def _extract_rows(
                         _finalize_func(cur, state)
                         cur = None
                         continue
+                    if was_in_body:
+                        if bb_label is not None:
+                            cur.add_def(bb_label, row.line_no)
+                        else:
+                            _collect_refs_and_offsets(cur, row, text)
+                        cur.record_body_source_line(
+                            _primary_source_line(row, raw_files.current_hint)
+                        )
                     continue
             elif cur.flavor == "wat" and cur.has_parens and ("(" in text or ")" in text):
                 opens, closes = _count_delims_outside_strings(text, "(", ")", line_comment=";;")
