@@ -17,12 +17,12 @@ from typing import Any, Literal
 
 JumpKind = Literal["unconditional", "conditional", "backward"]
 
-# Local basic-block labels across ELF GAS, Mach-O, COFF/MSVC, PTX, and SASS.
+# Local basic-block labels across ELF GAS, Mach-O, COFF/MSVC, PTX, SASS, and ARM32.
 LOCAL_LABEL_RE = re.compile(
-    r"^\s*(?P<label>(?:\.L|LBB|Ltmp|\$L|\$LN|\$BB)[A-Za-z0-9_$.-]+):\s*(?:[#/;].*)?$"
+    r"^\s*(?P<label>(?:\.L|LBB|Ltmp|\$L|\$LN|\$BB)[A-Za-z0-9_$.-]+):\s*(?:[#/;@].*)?$"
 )
 # Top-level function boundary label (starts at col 0, ends with `:`, not a local label).
-FUNC_LABEL_RE = re.compile(r"^[^ \t.#;$][^:]*:\s*(?:[#/;].*)?$")
+FUNC_LABEL_RE = re.compile(r"^[^ \t.#;$@][^:]*:\s*(?:[#/;@].*)?$")
 
 # Unconditional branch mnemonics (lowercase) across x86-64, ARM64, PTX, RISC-V.
 _UNCOND_BRANCHES: frozenset[str] = frozenset({"jmp", "jmpq", "b", "bra", "bra.uni", "j"})
