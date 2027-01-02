@@ -799,7 +799,7 @@ _DEFAULT_ARGS_BY_ADAPTER: dict[str, tuple[tuple[str, ...], tuple[str, ...], tupl
     "swift": (("-Onone",), ("-O",), ("-O",)),
     "ocaml": (("-Oclassic",), ("-O3",), ("-O2",)),
     "odin": (("-o:none",), ("-o:speed",), ("-o:speed",)),
-    "nim": (("-opt:none",), ("-opt:speed",), ("-opt:speed",)),
+    "nim": (("--opt:none",), ("--opt:speed",), ("--opt:speed",)),
 }
 
 _DEFAULT_ARGS_BY_LANG: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]] = {
@@ -812,7 +812,7 @@ _DEFAULT_ARGS_BY_LANG: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[s
     "swift": (("-Onone",), ("-O",), ("-O",)),
     "ocaml": (("-Oclassic",), ("-O3",), ("-O2",)),
     "odin": (("-o:none",), ("-o:speed",), ("-o:speed",)),
-    "nim": (("-opt:none",), ("-opt:speed",), ("-opt:speed",)),
+    "nim": (("--opt:none",), ("--opt:speed",), ("--opt:speed",)),
 }
 
 _MCA_COMPATIBLE_COMPILERS: frozenset[str] = frozenset({"clang", "gcc", "llvm-ir", "llvm-mca"})

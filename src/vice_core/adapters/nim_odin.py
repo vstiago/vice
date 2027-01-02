@@ -111,7 +111,9 @@ class NimAdapter:
     ) -> CommandSpec:
         exe = self._exe_override or shutil.which("nim") or "nim"
         combined = (*project_args, *req.extra_args)
-        opt = () if any(a.startswith(("-d:", "--opt:")) for a in combined) else ("-d:release",)
+        opt = (
+            () if any(a.startswith(("-d:", "--opt:", "-opt:")) for a in combined) else ("-d:release",)
+        )
         src = req.source_path or "main.nim"
         argv = (
             exe,
@@ -148,7 +150,11 @@ class NimAdapter:
         exe = self._exe_override or shutil.which("nim") or "nim"
         if project_args is not None:
             combined = (*project_args, *req.extra_args)
-            opt = () if any(a.startswith(("-d:", "--opt:")) for a in combined) else ("-d:release",)
+            opt = (
+                ()
+                if any(a.startswith(("-d:", "--opt:", "-opt:")) for a in combined)
+                else ("-d:release",)
+            )
             extra: tuple[str, ...] = (*opt, *combined)
         else:
             argv_list = list(spec.argv)
