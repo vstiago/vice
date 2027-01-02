@@ -715,10 +715,17 @@ def test_symbols_python_nested_mlir_wat_and_source_line_rules() -> None:
     assert extract_pane_symbols(asm_with_comment).to_dict()["functions"][0]["labels"] == {}
 
     # Empty input and bounded refs/jump_target_offsets.
-    assert extract_pane_symbols([]).to_dict() == {"ok": True, "functions": [], "labels": {}}
+    assert extract_pane_symbols([]).to_dict() == {
+        "ok": True,
+        "functions": [],
+        "labels": {},
+        "truncated": False,
+    }
     huge = ["big:", ".L1:", *["\tjmp .L1" for _ in range(MAX_LABEL_REFS + 50)]]
-    huge_refs = extract_pane_symbols(huge).to_dict()["functions"][0]["labels"][".L1"]["ref_lines"]
+    huge_sym = extract_pane_symbols(huge).to_dict()
+    huge_refs = huge_sym["functions"][0]["labels"][".L1"]["ref_lines"]
     assert len(huge_refs) == MAX_LABEL_REFS
+    assert huge_sym["truncated"] is True
 
     many_py_targets = [
         "big_py: ; @line 1",
@@ -726,12 +733,14 @@ def test_symbols_python_nested_mlir_wat_and_source_line_rules() -> None:
     ]
     py_big = extract_pane_symbols(many_py_targets, compiler_id="python-dis").to_dict()
     assert len(py_big["functions"][0]["labels"]) == MAX_LABELS
+    assert py_big["truncated"] is True
 
     many_funcs: list[str] = []
     for i in range(MAX_FUNCTIONS + 2):
         many_funcs.extend([f"f_{i}:", f".L_u_{i}:", "\tret"])
     capped = extract_pane_symbols(many_funcs).to_dict()
     assert len(capped["functions"]) == MAX_FUNCTIONS
+    assert capped["truncated"] is True
     assert all(
         0 <= info["func_index"] < len(capped["functions"]) for info in capped["labels"].values()
     )
@@ -777,7 +786,7 @@ def test_rewrite_opt_level_across_toolchains_and_policy_parity(tmp_path: Path) -
     assert normalize_opt_level("2") == "2"
     assert normalize_opt_level("-Os") == "s"
     assert normalize_opt_level("/Og") == "g"
-    for bad in ("", "4", "fast", "S", "d", "-Od", "99"):
+    for bad in ("", "4", "fast", "S", "d", "-Od", "99", " 2", "2\n", "\n-O2\n", "-O2 ", "\t/Os"):
         with pytest.raises(ValueError, match="Invalid optimization level"):
             normalize_opt_level(bad)
     with pytest.raises(ValueError, match="compiler_id"):
@@ -819,6 +828,10 @@ def test_rewrite_opt_level_across_toolchains_and_policy_parity(tmp_path: Path) -
             lvl,
         ) == ["/std:c++20", flag, "/Oi", "/Oy-", "/Ob2", "/arch:AVX2", "/DWIN32"]
     assert rewrite_opt_level("cl", ["/W4"], "2") == ["/W4", "/O2"]
+    assert rewrite_opt_level("msvc", ["/Os", "/Ot", "/Og", "/W4"], "2") == ["/O2", "/W4"]
+    assert rewrite_opt_level("msvc", ["/Os"], "0") == ["/Od"]
+    assert rewrite_opt_level("msvc", ["/Ot"], "1") == ["/O1"]
+    assert rewrite_opt_level("msvc", ["/Og"], "2") == ["/O2"]
 
     # Rust separate, joined, --codegen, standalone -O, and duplicate collapsing.
     assert rewrite_opt_level(
@@ -837,6 +850,7 @@ def test_rewrite_opt_level_across_toolchains_and_policy_parity(tmp_path: Path) -
 
     # Python bytecode / AST.
     assert rewrite_opt_level("python-dis", ["-O", "-OO", "--optimize=1"], "0") == []
+    assert rewrite_opt_level("python-dis", ["-O0"], "0") == []
     assert rewrite_opt_level("python-dis", ["-OO"], "1") == ["-O"]
     assert rewrite_opt_level("python-ast", [], "2") == ["-OO"]
     assert rewrite_opt_level("py", ["-O"], "3") == ["-OO"]
@@ -930,6 +944,25 @@ def test_rpc_pane_symbols_and_rewrite_opt_level() -> None:
         {"lines": ["f:", *["\tnop" for _ in range(MAX_SYMBOL_LINES + 5)]]},
     )["result"]
     assert oversized["functions"][0]["insn_count"] == MAX_SYMBOL_LINES - 1
+    assert oversized["truncated"] is True
+
+    # Invalid dict past MAX_SYMBOL_LINES is never parsed because raw_lines is pre-sliced.
+    oversized_dicts = _rpc_call(
+        srv,
+        "pane_symbols",
+        {
+            "lines": [
+                {"asm_line": 1, "text": "f:", "kind": "label"},
+                *[
+                    {"asm_line": i, "text": "\tnop", "kind": "instruction"}
+                    for i in range(2, MAX_SYMBOL_LINES + 1)
+                ],
+                {"not": "valid-asmline"},
+            ]
+        },
+    )["result"]
+    assert oversized_dicts["truncated"] is True
+    assert oversized_dicts["functions"][0]["insn_count"] == MAX_SYMBOL_LINES - 1
 
     # Invalid pane_symbols params.
     for bad_params in (
@@ -954,6 +987,15 @@ def test_rpc_pane_symbols_and_rewrite_opt_level() -> None:
         "changed": True,
         "supported": True,
     }
+    opt_py_strip = _rpc_call(
+        srv, "rewrite_opt_level", {"compiler_id": "python-dis", "args": ["-O0"], "level": "0"}
+    )["result"]
+    assert opt_py_strip == {
+        "ok": True,
+        "args": [],
+        "changed": True,
+        "supported": True,
+    }
     opt_same = _rpc_call(
         srv, "rewrite_opt_level", {"compiler_id": "clang", "args": ["-O2", "-Wall"], "level": "2"}
     )["result"]
@@ -974,15 +1016,17 @@ def test_rpc_pane_symbols_and_rewrite_opt_level() -> None:
             "supported": False,
         }
 
-    # Invalid rewrite_opt_level params.
+    # Invalid rewrite_opt_level params (including oversized per-arg string).
     for bad_opt in (
         {"compiler_id": "", "args": [], "level": "2"},
         {"compiler_id": 1, "args": [], "level": "2"},
         {"compiler_id": "clang", "args": "-O2", "level": "2"},
         {"compiler_id": "clang", "args": [123], "level": "2"},
         {"compiler_id": "clang", "args": ["-x"] * 1025, "level": "2"},
+        {"compiler_id": "clang", "args": ["-D" + "A" * 4095], "level": "2"},
         {"compiler_id": "clang", "args": [], "level": 2},
         {"compiler_id": "clang", "args": [], "level": "invalid"},
+        {"compiler_id": "clang", "args": [], "level": "\nO2\n"},
     ):
         err = _rpc_call(srv, "rewrite_opt_level", bad_opt)["error"]
         assert err["code"] == ERR_INVALID_PARAMS, bad_opt
@@ -1011,3 +1055,212 @@ def test_symbols_degenerate_colons_and_untracked_fid_cap() -> None:
     assert tracker.handle_line("\t.loc 3 30 0") is True
     assert tracker.current_hint is None
     assert len(tracker.untracked_loc_fids) == 2
+
+
+def test_symbols_m18_polish_edge_cases(monkeypatch: pytest.MonkeyPatch) -> None:
+    import vice_core.symbols as sym_mod
+    from vice_core.symbols import _infer_label_flavor
+
+    # M-04 & M-18: MLIR spirv.func / tt.func, ^bb comments, multi-line sig insn_count, string literals.
+    mlir_lines = [
+        "module {",
+        "  spirv.func @spv_add(",
+        "      %a: i32,",
+        "      %b: i32) -> i32 {",
+        '    %s = "dialect.op"() {attr = "not { a // brace"} : () -> i32',
+        "  ^bb1(%0: i32): // trailing block comment",
+        "    spirv.ReturnValue %0 : i32",
+        "  }",
+        "  tt.func public @triton_k(%p: i32) { tt.return }",
+        "  func.func @empty() {}",
+        "}",
+    ]
+    ml = extract_pane_symbols(mlir_lines, compiler_id="mlir").to_dict()
+    assert [
+        (f["name"], f["asm_start"], f["asm_end"], f["insn_count"]) for f in ml["functions"]
+    ] == [
+        ("spv_add", 2, 8, 2),
+        ("triton_k", 9, 9, 1),
+        ("empty", 10, 10, 0),
+    ]
+    assert ml["functions"][0]["labels"] == {"bb1": {"def_line": 6, "ref_lines": []}}
+
+    # M-05: Go TEXT pseudo-op is excluded from insn_count, real CALL to symbol containing TEXT is kept.
+    go_raw = (FIXTURES / "go/math_go.s").read_text(encoding="utf-8")
+    go_sym = extract_pane_symbols(go_raw.splitlines(), compiler_id="go").to_dict()
+    assert go_sym["functions"][0]["insn_count"] == 2
+    go_call_sym = extract_pane_symbols(
+        [
+            "main.caller STEXT nosplit size=8",
+            "\t0x0000 00000 (main.go:1)\tTEXT\tmain.caller(SB), NOSPLIT, $0-0",
+            "\t0x0000 00000 (main.go:2)\tCALL\tmain.TEXT(SB)",
+            "\t0x0004 00004 (main.go:3)\tRET",
+        ],
+        compiler_id="go",
+    ).to_dict()
+    assert go_call_sym["functions"][0]["insn_count"] == 2
+
+    # M-06: Data/rodata/bss/rdata/tdata/tbss/__cstring sections never emit fake functions.
+    sec_lines = [
+        ".text",
+        "real_fn:",
+        "\tret",
+        ".data",
+        "g_var:",
+        "\t.long 42",
+        '.section .rodata.str1.1,"aMS",@progbits,1',
+        "msg:",
+        '\t.asciz "hi"',
+        ".bss",
+        "buf:",
+        "\t.zero 16",
+        '.section .rdata,"dr"',
+        "r_const:",
+        "\t.long 1",
+        ".tdata",
+        "tls_var:",
+        "\t.long 2",
+        ".tbss",
+        "tls_buf:",
+        "\t.zero 4",
+        ".section __TEXT,__cstring,cstring_literals",
+        "cstr:",
+        '\t.asciz "hello"',
+        ".section __TEXT,__text,regular,pure_instructions",
+        "after_fn:",
+        "\tret",
+    ]
+    sec_sym = extract_pane_symbols(sec_lines).to_dict()
+    assert [f["name"] for f in sec_sym["functions"]] == ["real_fn", "after_fn"]
+
+    # M-07: javap `throws ...` and `static {};` in raw & normalized modes, including compiler_id=None.
+    javap_raw = [
+        'Compiled from "Demo.java"',
+        "public class Demo {",
+        "  static {};",
+        "    Code:",
+        "       0: goto 4",
+        "       4: return",
+        "  public void run() throws java.io.IOException, java.lang.RuntimeException;",
+        "    Code:",
+        "       0: goto 4",
+        "       4: return",
+        "}",
+    ]
+    jr = extract_pane_symbols(javap_raw).to_dict()
+    assert [f["name"] for f in jr["functions"]] == [
+        "static {}",
+        "public void run() throws java.io.IOException, java.lang.RuntimeException",
+    ]
+    assert jr["functions"][0]["labels"] == {"4": {"def_line": 6, "ref_lines": [5]}}
+    assert jr["functions"][1]["labels"] == {"4": {"def_line": 10, "ref_lines": [9]}}
+
+    javap_norm_lines = [
+        AsmLine(1, "public class Demo:", "label"),
+        AsmLine(2, "static {}:", "label"),
+        AsmLine(3, "     0: goto 4", "instruction", source_file_id=0, source_line=2),
+        AsmLine(4, "     4: return", "instruction", source_file_id=0, source_line=3),
+        AsmLine(5, "public void run() throws java.io.IOException:", "label"),
+        AsmLine(6, "     0: goto 4", "instruction", source_file_id=0, source_line=5),
+        AsmLine(7, "     4: return", "instruction", source_file_id=0, source_line=6),
+    ]
+    jn = extract_pane_symbols(javap_norm_lines, compiler_id=None).to_dict()
+    assert [f["name"] for f in jn["functions"]] == [
+        "static {}",
+        "public void run() throws java.io.IOException",
+    ]
+    assert jn["functions"][0]["labels"] == {"4": {"def_line": 4, "ref_lines": [3]}}
+    assert jn["functions"][1]["labels"] == {"4": {"def_line": 7, "ref_lines": [6]}}
+
+    # M-09 & M-18: indented PTX `}`, WAT source_line & single-line insn_count, string parens, aliases.
+    ptx_sym = extract_pane_symbols(
+        ["    .visible .entry k() {", "        ret;", "    }", "after_ptx:", "    ret"],
+        compiler_id="ptx",
+    ).to_dict()
+    assert [(f["name"], f["asm_start"], f["asm_end"]) for f in ptx_sym["functions"]] == [
+        ("k", 1, 3),
+        ("after_ptx", 4, 5),
+    ]
+    wat_lines = [
+        AsmLine(1, "(module", "directive"),
+        AsmLine(2, "  (func $id (param i32) (result i32) (local.get 0))", "label"),
+        AsmLine(3, "  (func $empty (param i32) (result i32))", "label"),
+        AsmLine(4, "  (func $multi (result i32)", "label"),
+        AsmLine(
+            5,
+            "    (i32.const 1)",
+            "instruction",
+            source_file_id=0,
+            source_line=12,
+        ),
+        AsmLine(6, '    ;; (string "(" ignored', "comment"),
+        AsmLine(7, "  )", "directive"),
+        AsmLine(8, ")", "directive"),
+    ]
+    wat_sym = extract_pane_symbols(wat_lines, compiler_id="wasm").to_dict()
+    assert [(f["name"], f["insn_count"], f["source_line"]) for f in wat_sym["functions"]] == [
+        ("$id", 1, None),
+        ("$empty", 0, None),
+        ("$multi", 1, 12),
+    ]
+    wat_str_raw = [
+        "(module",
+        "  (func $s (result i32)",
+        '    (data (i32.const 0) "unbalanced (")',
+        "    i32.const 0",
+        "  )",
+        "  (func $next (nop))",
+        ")",
+    ]
+    assert [
+        f["name"]
+        for f in extract_pane_symbols(wat_str_raw, compiler_id="wat").to_dict()["functions"]
+    ] == ["$s", "$next"]
+    assert _infer_label_flavor("ptx", "k") == "ptx"
+    assert _infer_label_flavor("spv", "%f") == "spirv"
+    assert _infer_label_flavor("cl", "f") == "masm"
+    assert _infer_label_flavor("golang", "main.f") == "go"
+
+    # M-11: ARM32 `@` inline comments stripped on labels/branches; LuaJIT raw start line.
+    arm32_lines = [
+        "arm_fn: @ entry point",
+        "\tbeq .L1 @ jump",
+        "\tmov r0, r1 @ fake .L99 ref",
+        ".L1: @ %bb.1",
+        "\tbx lr",
+    ]
+    arm_sym = extract_pane_symbols(arm32_lines).to_dict()
+    assert [f["name"] for f in arm_sym["functions"]] == ["arm_fn"]
+    assert arm_sym["functions"][0]["labels"] == {".L1": {"def_line": 4, "ref_lines": [2]}}
+
+    lua_raw = (FIXTURES / "luajit/sample.txt").read_text(encoding="utf-8")
+    lua_sym = extract_pane_symbols(lua_raw.splitlines(), compiler_id="luajit").to_dict()
+    assert lua_sym["functions"][0]["source_line"] == 1
+    assert lua_sym["functions"][0]["source_line_kind"] == "header"
+    assert lua_sym["functions"][1]["source_line"] == 1
+    assert lua_sym["functions"][1]["source_line_kind"] == "first_insn"
+
+    # M-15: After colliding_labels saturates (MAX_LABELS * 2), a 3rd occurrence cannot re-enter top-level labels.
+    monkeypatch.setattr(sym_mod, "MAX_LABELS", 1)
+    # MAX_LABELS=1 => colliding_labels cap is 2 (holds .La, .Lb); .Lc overflows colliding_labels in f5,
+    # so f6's 3rd occurrence of .Lc must NOT re-enter top-level labels.
+    collide_lines = [
+        "f0:",
+        ".La:",
+        "f1:",
+        ".La:",
+        "f2:",
+        ".Lb:",
+        "f3:",
+        ".Lb:",
+        "f4:",
+        ".Lc:",
+        "f5:",
+        ".Lc:",
+        "f6:",
+        ".Lc:",
+    ]
+    c_sym = sym_mod.extract_pane_symbols(collide_lines).to_dict()
+    assert ".Lc" not in c_sym["labels"]
+    assert c_sym["labels"] == {}
+    assert c_sym["truncated"] is True

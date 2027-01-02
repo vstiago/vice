@@ -74,6 +74,15 @@ def test_nim_execute_forwards_project_args_and_reads_cache(
     assert "-d:danger" in captured[0].argv and "--mm:orc" in captured[0].argv
     assert "--noLinking" in captured[0].argv and "--compileOnly" not in captured[0].argv
 
+    # Single-dash -opt: must prevent prepending -d:release in both build_command and execute.
+    req_opt = CompileRequest(
+        source_text="proc f() = discard\n", source_path="a.nim", extra_args=("-opt:size",)
+    )
+    spec_opt = nim.build_command(req_opt)
+    assert "-opt:size" in spec_opt.argv and "-d:release" not in spec_opt.argv
+    nim.execute(req_opt, spec_opt, project_args=())
+    assert "-opt:size" in captured[1].argv and "-d:release" not in captured[1].argv
+
 
 def test_nim_odin_policies_and_registry() -> None:
     nim_pol = NimAdapter().flag_policy()
